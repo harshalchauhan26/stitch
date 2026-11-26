@@ -20,8 +20,8 @@ export function createApp(config) {
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
   app.use(cors(config.corsOrigins.length ? { origin: config.corsOrigins } : { origin: !config.prod }));
-  // chat exports arrive as JSON text. The WhatsApp webhook also keeps the raw bytes: Meta signs those, not the parsed JSON
-  app.use(express.json({ limit: '8mb', verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/whatsapp/webhook')) req.rawBody = buf; } }));
+  // chat exports arrive as JSON text. The WhatsApp webhooks also keep the raw bytes: Meta and PayPerWA sign those, not the parsed JSON
+  app.use(express.json({ limit: '8mb', verify: (req, _res, buf) => { if (/^\/api\/whatsapp\/(webhook|payperwa)/.test(req.originalUrl)) req.rawBody = buf; } }));
 
   const api = express.Router();
   api.get('/health', (_req, res) => {

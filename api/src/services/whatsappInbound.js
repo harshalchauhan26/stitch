@@ -88,10 +88,66 @@ export function flatten(payload) {
   return { messages: out, ignored };
 }
 
+// ---------------------------------------------------------------- PayPerWA's format
+
+// ISO text (their timestamps), or a number read as seconds or milliseconds; the first usable value wins, else now
+function firstDate(...vals) {
+  for (const v of vals) {
+    if (v === null || v === undefined || v === '') continue;
+    const n = Number(v);
+    const d = new Date(Number.isNaN(n) ? v : (n < 1e12 ? n * 1000 : n));
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+const bodyText = (c) => (typeof c === 'string' ? c : String(c?.text ?? c?.body ?? c?.caption ?? ''));
+const PHONE_REPLY = '[reply typed on the phone, text not available]';
+
+/**
+ * PayPerWA's webhook, { event, timestamp, data } (https://payperwa.com/docs#webhooks), in the same flat shape flatten() gives, plus
+ * channelId (which of our numbers it is). Pure, so it is unit tested without a database.
+ *   message.received                     -> the customer's message
+ *   message.sent with sentFrom whatsapp_app -> the team's reply typed on the phone (customer = contactPhone)
+ *   status events (delivered, read, failed ...) and everything else -> ignored, counted in `ignored`
+ */
+export function flattenPayPerWA(payload) {
+  const out = [], ignored = {};
+  const skip = (why) => { ignored[why] = (ignored[why] ?? 0) + 1; };
+  const event = payload?.event;
+  const d = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  const push = (customer, customerName, role, text, media, ts) => {
+    if (!d.wamid || !customer) return skip('incomplete');
+    out.push({ business: null, phoneNumberId: null, channelId: d.channelId ? String(d.channelId) : null, customer, customerName: customerName ?? null,
+      wamid: String(d.wamid), ts, role, text, media, history: false });
+  };
+  if (event === 'message.received') {
+    const type = d.type || 'text';
+    const text = bodyText(d.content), media = type === 'text' ? null : type;
+    if (!text && !media) return { messages: out, ignored: { ...ignored, 'empty': 1 } };
+    push(e164(d.from), d.contactName, 'customer', text, media, firstDate(d.timestamp, d.receivedAt, payload.timestamp));
+  } else if (event === 'message.sent' && d.sentFrom === 'whatsapp_app') {
+    push(e164(d.contactPhone), null, 'staff', bodyText(d.text ?? d.caption ?? d.content) || PHONE_REPLY, null, firstDate(d.sentAt, d.timestamp, payload.timestamp));
+  } else skip(`event:${event ?? 'none'}`);
+  return { messages: out, ignored };
+}
+
+/**
+ * Is this call really from PayPerWA? X-PayPerWA-Signature = "sha256=" + hex HMAC-SHA256 of the RAW body, keyed with the whole
+ * secret (the "whsec_" prefix included). PAYPERWA_WEBHOOK_SECRET must be set, or the route refuses everything.
+ * Returns null when the call is allowed, else the reason.
+ */
+export function checkPayPerWA({ rawBody, signature }, env = process.env) {
+  const secret = env.PAYPERWA_WEBHOOK_SECRET;
+  if (!secret) return 'not_configured';
+  const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`;
+  return safeEqual(signature, expected) ? null : 'bad_signature';
+}
+
 // ---------------------------------------------------------------- storing
 
-// Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time
-async function findAccount(phoneNumberId, business) {
+// PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time
+async function findAccount(phoneNumberId, business, channelId) {
+  if (channelId) return WhatsappAccount.findOne({ payperwa_channel_id: channelId, active: true }).lean();
   let acc = phoneNumberId ? await WhatsappAccount.findOne({ wa_phone_number_id: phoneNumberId, active: true }).lean() : null;
   if (!acc && business) {
     acc = await WhatsappAccount.findOne({ phone_e164: business, active: true }).lean();
@@ -148,15 +204,19 @@ async function refreshCounts(conversationId) {
 
 /** One stored webhook call -> messages in Stitch. Returns { status, tenant_id, summary } for its wa_inbound row. */
 export async function processPayload(payload) {
-  const { messages, ignored } = flatten(payload);
-  const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [] };
+  const { messages, ignored } = typeof payload?.event === 'string' ? flattenPayPerWA(payload) : flatten(payload);   // PayPerWA's calls have an event name, Meta's do not
+  const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [] };
   if (!messages.length) return { status: 'processed', tenant_id: null, summary };
 
   let tenantId = null, matched = 0;
   const touched = new Map();                                // conversation id -> needs renumbering
   for (const m of messages) {
-    const acc = await findAccount(m.phoneNumberId, m.business);
-    if (!acc) { if (!summary.unmatched_numbers.includes(m.business)) summary.unmatched_numbers.push(m.business); continue; }
+    const acc = await findAccount(m.phoneNumberId, m.business, m.channelId);
+    if (!acc) {
+      if (m.channelId) { if (!summary.unmatched_channels.includes(m.channelId)) summary.unmatched_channels.push(m.channelId); }
+      else if (!summary.unmatched_numbers.includes(m.business)) summary.unmatched_numbers.push(m.business);
+      continue;
+    }
     matched++; tenantId = acc.tenant_id;
     const client = await findClient(acc.tenant_id, m.customer, m.role === 'customer' ? m.customerName : null);
     const conv = await findConversation(acc, client);

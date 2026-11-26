@@ -79,9 +79,12 @@ const WhatsappAccountSchema = new Schema({
   display_name: { type: String, default: null },
   // Meta's id for this number on the WhatsApp Business Platform; learnt from the first live message (services/whatsappInbound.js)
   wa_phone_number_id: { type: String, default: null },
+  // PayPerWA's id for this number: its webhook says which number a message is for by this (services/whatsappInbound.js)
+  payperwa_channel_id: { type: String, default: null },
   active: { type: Boolean, default: true },
 }, baseOptions('whatsapp_accounts'));
 WhatsappAccountSchema.index({ tenant_id: 1, phone_e164: 1 }, { unique: true });
+WhatsappAccountSchema.index({ tenant_id: 1, payperwa_channel_id: 1 }, { unique: true, ...whenString('payperwa_channel_id') });
 WhatsappAccountSchema.index({ brand_id: 1 });
 
 export const Tenant = mongoose.model('Tenant', TenantSchema);

@@ -80,9 +80,10 @@ MailOutboxSchema.index({ tenant_id: 1, created_at: -1 });
 // read to check them against what the code expects. No tenant: the tenant is only known once the number is matched.
 const WaInboundSchema = new Schema({
   payload: { type: Mixed, required: true },
+  provider: { type: String, enum: ['meta', 'payperwa'], default: 'meta' },   // whose format the payload is in
   status: { type: String, enum: ['pending', 'processed', 'unmatched', 'failed'], default: 'pending' },
   tenant_id: { type: ObjectId, ref: 'Tenant', default: null },
-  summary: { type: Mixed, default: null },                    // what processing did: { stored, skipped, fields, numbers }
+  summary: { type: Mixed, default: null },                    // what processing did: { stored, repeats, ignored, unmatched_numbers, unmatched_channels }
   error: { type: String, default: null },
   attempts: { type: Number, default: 0 },
 }, baseOptions('wa_inbound'));

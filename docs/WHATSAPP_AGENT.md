@@ -132,6 +132,16 @@ Our dev reports an account where data was lost and the account reset. From Meta'
 - **Only about the last 14 days of media** come over in the old chats.
 - **Embedded Signup v2 and v3 are deprecated,** so the provider must be on v4.
 
+### PayPerWA as the provider (26 Nov 2026)
+
+PayPerWA has its own webhook, so it has its own route. It uses the same queue, number matching, renumbering and retry as the Meta route above (`services/whatsappInbound.js`).
+
+1. **Public address.** Register `https://<api>/api/whatsapp/payperwa` in PayPerWA (Settings → API → Webhook Events). It must be the exact final URL: a redirect loses the event. PayPerWA sends each event once and **never retries**, so events sent while the API is down are lost. Use an API that stays awake.
+2. **Secret.** PayPerWA shows the endpoint's `whsec_…` secret once the endpoint exists. Put all of it, prefix included, in `PAYPERWA_WEBHOOK_SECRET` and restart. Every call carries `X-PayPerWA-Signature`, the HMAC-SHA256 of the raw body. A wrong signature gets 401. Without the secret set the route answers 503.
+3. **Map each number to its channel** (admin): `PUT /api/whatsapp-accounts/:id/payperwa-channel` with `{ "channel_id": "<PayPerWA channel id>" }`. A call for a channel no number has is kept as *unmatched* with `summary.unmatched_channels` naming it. After mapping, `POST /api/whatsapp/inbound/:id/retry` stores it.
+4. **What is read.** `message.received` is the customer's message. `message.sent` with `sentFrom: whatsapp_app` is a reply typed on the phone (stored as staff). Delivery and read statuses and every other event are accepted and ignored. Check what arrived with `GET /api/whatsapp/inbound` (each row says `provider`).
+5. **Open point.** A phone reply is matched by `data.channelId`. If PayPerWA's real `message.sent` payloads carry none, those replies stay unmatched. The raw call is kept, so the first real one settles it.
+
 ## 3. Cost (India, 2026)
 
 | What | Cost |
