@@ -53,8 +53,9 @@ whatsappRouter.put('/whatsapp-accounts/:id/payperwa-channel', requireAuth, async
   const channel = str(req.body?.channel_id, 'channel_id', { max: 100 });
   const acc = await WhatsappAccount.findOne({ _id: id(req.params.id), tenant_id: req.scope.tenantId });
   if (!acc || !req.scope.canSeeBrand(acc.brand_id)) throw notFound('WhatsApp account');
-  if (channel && await WhatsappAccount.exists({ tenant_id: req.scope.tenantId, payperwa_channel_id: channel, _id: { $ne: acc._id } })) {
-    throw conflict('This PayPerWA channel is already on another WhatsApp number', { code: 'duplicate_channel' });
+  // checked across tenants (the webhook knows no tenant); the answer does not say whose number has it
+  if (channel && await WhatsappAccount.exists({ payperwa_channel_id: channel, _id: { $ne: acc._id } })) {
+    throw conflict('This PayPerWA channel is already connected to another WhatsApp number', { code: 'duplicate_channel' });
   }
   acc.payperwa_channel_id = channel;
   await acc.save();

@@ -5,6 +5,7 @@ import { HttpError } from '../lib/errors.js';
 
 let override = null;
 export const setLlm = (fn) => { override = fn; };
+export const llmReady = () => Boolean(override || process.env.GROQ_API_KEY);
 
 /**
  * { system, user } -> { text, model, cutOff }. The model must answer with a JSON object.

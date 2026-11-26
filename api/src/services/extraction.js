@@ -352,6 +352,8 @@ export async function extractFromChat(scope, conversationId, body = {}) {
   // products: a new lead gets them now (through the normal createLead, so owner, duplicate and brand checks apply);
   // for an existing lead they come back as "Add product" suggestions
   const extra = [];
+  // an automatic read of a live chat (services/whatsappInbound.js) only starts a lead when the chat gave something ("hi" does not)
+  if (createNew && body.only_if_found === true && !out.new_items?.length && !out.suggestions?.length) return null;
   let addItems = null, warnings = [], created = false;
   if (createNew) {
     const ni = readNewItems(out, { products, msg });

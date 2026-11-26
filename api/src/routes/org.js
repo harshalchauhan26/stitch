@@ -64,7 +64,7 @@ orgRouter.get('/brands/:id/whatsapp-accounts', async (req, res) => {
   const brandId = id(req.params.id);
   requireBrand(req.scope, brandId);
   const list = await WhatsappAccount.find({ tenant_id: req.scope.tenantId, brand_id: brandId }).sort({ created_at: 1 }).lean();
-  res.json(list.map((a) => ({ id: a._id, brand_id: a.brand_id, phone: a.phone_e164, display_name: a.display_name, active: a.active })));
+  res.json(list.map((a) => ({ id: a._id, brand_id: a.brand_id, phone: a.phone_e164, display_name: a.display_name, active: a.active, payperwa_channel_id: a.payperwa_channel_id ?? null })));
 });
 
 orgRouter.post('/brands/:id/whatsapp-accounts', async (req, res) => {

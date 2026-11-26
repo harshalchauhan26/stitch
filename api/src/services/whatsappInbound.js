@@ -20,7 +20,10 @@
 // The payload shapes follow Meta's Cloud API webhook reference; the raw payloads are kept so the first real ones from the pilot
 // can be checked against this code.
 import crypto from 'node:crypto';
-import { Brand, Client, Conversation, Message, WaInbound, WhatsappAccount } from '../models/index.js';
+import { Brand, Client, Conversation, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
+import { extractFromChat } from './extraction.js';
+import { llmReady } from './llm.js';
+import { loadScope } from './scope.js';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
@@ -137,20 +140,28 @@ export function flattenPayPerWA(payload) {
  * Returns null when the call is allowed, else the reason.
  */
 export function checkPayPerWA({ rawBody, signature }, env = process.env) {
-  const secret = env.PAYPERWA_WEBHOOK_SECRET;
-  if (!secret) return 'not_configured';
-  const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`;
-  return safeEqual(signature, expected) ? null : 'bad_signature';
+  // comma separated when brands sit on separate PayPerWA accounts (each account's endpoint has its own secret)
+  const secrets = String(env.PAYPERWA_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!secrets.length) return 'not_configured';
+  const sig = (secret) => `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`;
+  return secrets.some((x) => safeEqual(signature, sig(x))) ? null : 'bad_signature';
 }
 
 // ---------------------------------------------------------------- storing
 
+// The webhook knows no tenant, so a key matching more than one account (two tenants with the same number) matches NONE:
+// the call stays unmatched instead of landing in the wrong company's CRM.
+async function only(filter) {
+  const found = await WhatsappAccount.find({ ...filter, active: true }).limit(2).lean();
+  return found.length === 1 ? found[0] : null;
+}
+
 // PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time
 async function findAccount(phoneNumberId, business, channelId) {
-  if (channelId) return WhatsappAccount.findOne({ payperwa_channel_id: channelId, active: true }).lean();
-  let acc = phoneNumberId ? await WhatsappAccount.findOne({ wa_phone_number_id: phoneNumberId, active: true }).lean() : null;
+  if (channelId) return only({ payperwa_channel_id: channelId });
+  let acc = phoneNumberId ? await only({ wa_phone_number_id: phoneNumberId }) : null;
   if (!acc && business) {
-    acc = await WhatsappAccount.findOne({ phone_e164: business, active: true }).lean();
+    acc = await only({ phone_e164: business });
     if (acc && phoneNumberId && !acc.wa_phone_number_id) await WhatsappAccount.updateOne({ _id: acc._id }, { $set: { wa_phone_number_id: phoneNumberId } });
   }
   return acc;
@@ -235,6 +246,7 @@ export async function processPayload(payload) {
       throw e;
     }
     summary.stored++;
+    if (m.role === 'customer' && !m.history) readSoon(conv._id);
     const needs = touched.get(String(conv._id)) ?? { id: conv._id, renumber: false };
     if (last && m.ts < last.ts) needs.renumber = true;      // older than what we had: an old chat arriving late
     touched.set(String(conv._id), needs);
@@ -277,6 +289,46 @@ export function drainInbound() {
 
 /** Fire and forget, used by the route after storing a call (and at start-up for calls left from before a restart) */
 export function kickInbound() { drainInbound().catch((e) => console.error('whatsapp inbound:', e?.message ?? e)); }
+
+// ---------------------------------------------------------------- reading new chats automatically
+
+// A customer sends bursts ("hi" / "need a lehenga" / photo / "budget 2L"), so a chat is read once it has been quiet for
+// AUTO_READ_DELAY_MS (default 2 minutes). Reads run one at a time: Groq's on-demand tier allows 8,000 tokens a minute.
+// A read (services/extraction.js) gives the customer's open lead on that brand suggestions to accept; with no open lead it
+// starts a new lead, but only when the chat named a product or a value ("hi" alone starts nothing).
+// Off with AUTO_READ=off or without GROQ_API_KEY. Old chats from `history` are not read automatically (use "Read chat").
+// ponytail: timers live in memory, so a restart drops reads still waiting; the next message schedules the chat again, or
+// "Read chat" does it by hand. Move to a stored queue if that ever matters.
+const timers = new Map();
+let reads = Promise.resolve();
+
+function readSoon(conversationId) {
+  if (process.env.AUTO_READ === 'off' || !llmReady()) return;
+  const key = String(conversationId);
+  clearTimeout(timers.get(key));
+  timers.set(key, setTimeout(() => {
+    timers.delete(key);
+    reads = reads.then(() => autoRead(conversationId)).catch((e) => console.error('auto read:', e?.message ?? e));
+  }, Number(process.env.AUTO_READ_DELAY_MS ?? 120_000)).unref());
+}
+
+/** Waits until every scheduled read has run (tests) */
+export async function drainReads() {
+  while (timers.size) await new Promise((ok) => setTimeout(ok, 10));
+  await reads;
+}
+
+/** Reads one chat as the tenant's first admin (shown as the actor in History; an admin or pod lead then hands the lead to sales) */
+export async function autoRead(conversationId) {
+  const conv = await Conversation.findById(conversationId).lean();
+  if (!conv || conv.status === 'archived') return null;
+  const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
+  if (!admin) return null;
+  const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
+  const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] })
+    .sort({ updated_at: -1 }).select('_id').lean();
+  return extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true, only_if_found: true });
+}
 
 // ---------------------------------------------------------------- checking who is calling
 

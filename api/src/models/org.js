@@ -84,7 +84,8 @@ const WhatsappAccountSchema = new Schema({
   active: { type: Boolean, default: true },
 }, baseOptions('whatsapp_accounts'));
 WhatsappAccountSchema.index({ tenant_id: 1, phone_e164: 1 }, { unique: true });
-WhatsappAccountSchema.index({ tenant_id: 1, payperwa_channel_id: 1 }, { unique: true, ...whenString('payperwa_channel_id') });
+// across tenants: the webhook knows no tenant, so one channel must point at exactly one number
+WhatsappAccountSchema.index({ payperwa_channel_id: 1 }, { unique: true, ...whenString('payperwa_channel_id') });
 WhatsappAccountSchema.index({ brand_id: 1 });
 
 export const Tenant = mongoose.model('Tenant', TenantSchema);
