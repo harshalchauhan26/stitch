@@ -11,9 +11,9 @@ const SECRET = 'whsec_pipeline_test_secret';
 const CUSTOMER = '+919876500001';
 let t, org, n = 0, answer = {}, calls = 0;
 
-const post = async (content) => {
+const post = async (content, extra = {}) => {
   const raw = JSON.stringify({ event: 'message.received', timestamp: new Date().toISOString(),
-    data: { from: CUSTOMER, contactName: 'Kavya Iyer', type: 'text', content, wamid: `wl${++n}`, channelId: 'ch_live' } });
+    data: { from: CUSTOMER, contactName: 'Kavya Iyer', type: 'text', content, wamid: `wl${++n}`, channelId: 'ch_live', ...extra } });
   const res = await fetch(`${t.url}/whatsapp/payperwa`, { method: 'POST', body: raw,
     headers: { 'content-type': 'application/json', 'x-payperwa-signature': `sha256=${crypto.createHmac('sha256', SECRET).update(raw).digest('hex')}` } });
   assert.equal(res.status, 200);
@@ -85,4 +85,19 @@ test('with AUTO_READ=off nothing is read', async () => {
   await post('One more thing');
   delete process.env.AUTO_READ;
   assert.equal(calls, before);
+});
+
+test('an unreadable message (type unknown) is stored but does not cost an AI read', async () => {
+  const before = calls;
+  await post('Message type unknown', { type: 'unsupported' });
+  assert.equal(calls, before);
+});
+
+test('the internal only-if-found switch cannot be sent by a client: the extract route still answers with a run', async () => {
+  answer = { suggestions: [], new_items: [] };
+  const [lead] = list(await leads());
+  const convs = (await t.api('GET', `/leads/${lead.id}/conversations`, undefined, org.admin)).body;
+  const r = await t.api('POST', `/conversations/${convs[0].id}/extract`, { lead_id: lead.id, only_if_found: true }, org.admin);
+  assert.equal(r.status, 201);
+  assert.ok(r.body?.id, 'a normal run, not null');
 });

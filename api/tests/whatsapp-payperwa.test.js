@@ -125,7 +125,7 @@ describe('the PayPerWA webhook', () => {
   });
 
   test("the team's reply typed on the phone is stored as staff, in time order", async () => {
-    assert.equal(await post(sent('a1', '2026-11-20T10:05:00Z', { text: 'Hi Riya! Sharing our bridal collection' })), 200);
+    assert.equal(await post(sent('a1', '2026-11-20T10:05:00Z', { text: 'Hi Riya! Sharing our bridal collection', channelId: undefined })), 200);   // real phone replies carry no channelId
     assert.equal(await post(received('w2', 'Lovely, the red one please', '2026-11-20T10:09:00Z')), 200);
     const c = await chat();
     assert.deepEqual(c.messages.map((m) => [m.idx, m.role, m.text.slice(0, 12)]), [[0, 'customer', 'Hi, need a l'], [1, 'staff', 'Hi Riya! Sha'], [2, 'customer', 'Lovely, the ']]);

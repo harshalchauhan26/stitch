@@ -1,11 +1,11 @@
 // Field values: parse what a person typed (PLAN §12), read a value from the right document, and decide "filled".
 import { CLIENT_PATHS, GATE_FIELDS, ITEM_PATHS, ORDER_PATHS } from '../catalogue.js';
+import { parseInches } from './amounts.js';
 import { badRequest } from './errors.js';
 import { parsePhone } from './normalise.js';
 import { isoDate } from './validate.js';
 
 const empty = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
-const CM_PER_IN = 2.54;
 
 /** Typed input -> stored value. null / '' clears the field. Throws a 400 naming the field. */
 export function parseFieldValue(def, input) {
@@ -43,10 +43,9 @@ export function parseFieldValue(def, input) {
     }
     case 'number': {
       const s = String(input).trim();
-      const cm = /cm$/i.test(s);
-      let n = Number(s.replace(/\s*(in|inch|inches|"|cm)$/i, ''));
-      if (!Number.isFinite(n)) throw badRequest(`${label} must be a number${def.unit ? ` in ${def.unit}` : ''}`);
-      if (cm && def.unit === 'in') n = Math.round((n / CM_PER_IN) * 4) / 4;      // to the nearest quarter inch (spec A11)
+      // measurements in inches also read cm, mm, fractions and feet-and-inches (lib/amounts.js); other numbers just strip a unit word
+      let n = def.unit === 'in' ? parseInches(s) : Number(s.replace(/\s*(in|inch|inches|"|cm)$/i, ''));
+      if (n === null || !Number.isFinite(n)) throw badRequest(`${label} must be a number${def.unit ? ` in ${def.unit}` : ''}`);
       if ((def.min != null && n < def.min) || (def.max != null && n > def.max)) {
         throw badRequest(`${label} must be between ${def.min} and ${def.max}${def.unit ? ` ${def.unit}` : ''}`);
       }

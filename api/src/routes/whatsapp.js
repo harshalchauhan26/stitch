@@ -39,6 +39,7 @@ whatsappRouter.post('/whatsapp/webhook', async (req, res) => {
 // retries, so the call is stored first and answered 200 at once; kickInbound() does the rest, with the same queue and retry as Meta's.
 whatsappRouter.post('/whatsapp/payperwa', async (req, res) => {
   const problem = checkPayPerWA({ rawBody: req.rawBody, signature: req.get('x-payperwa-signature') });
+  if (problem) console.warn(`payperwa webhook refused: ${problem}`);   // a refused call stores nothing, so this log line is its only trace (never the secret or the body)
   if (problem === 'not_configured') throw new HttpError(503, 'PayPerWA is not set up: set PAYPERWA_WEBHOOK_SECRET', { code: 'payperwa_not_configured' });
   if (problem) throw new HttpError(401, 'Invalid signature', { code: 'bad_signature' });
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) throw new HttpError(400, 'Expected a JSON object');

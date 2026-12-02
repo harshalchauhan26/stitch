@@ -121,7 +121,7 @@ export function flattenPayPerWA(payload) {
   const push = (customer, customerName, role, text, media, ts) => {
     if (!d.wamid || !customer) return skip('incomplete');
     out.push({ business: null, phoneNumberId: null, channelId: d.channelId ? String(d.channelId) : null, customer, customerName: customerName ?? null,
-      wamid: String(d.wamid), ts, role, text, media, history: false });
+      wamid: String(d.wamid), ts, role, text, media, history: false, byCustomer: !d.channelId });   // no channel (a reply typed on the phone): matched by the customer
   };
   if (event === 'message.received') {
     const type = d.type || 'text';
@@ -156,9 +156,23 @@ async function only(filter) {
   return found.length === 1 ? found[0] : null;
 }
 
-// PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time
-async function findAccount(phoneNumberId, business, channelId) {
+// PayPerWA's message.sent (a reply typed on the phone) names no channel, only the customer (seen in the pilot, 27 Nov 2026).
+// So it goes to the PayPerWA number this customer last chatted with. Customers spread over more than one tenant match nothing.
+// ponytail: a customer talking to two of our brands at once gets the reply on the most recent chat; fine until that happens.
+async function findAccountByCustomer(customer) {
+  const clients = await Client.find({ phone_e164: customer }).select('_id tenant_id').lean();
+  if (!clients.length || new Set(clients.map((c) => String(c.tenant_id))).size > 1) return null;
+  const accIds = (await WhatsappAccount.find({ tenant_id: clients[0].tenant_id, payperwa_channel_id: { $type: 'string' }, active: true }).select('_id').lean()).map((a) => a._id);
+  const conv = await Conversation.findOne({ client_id: { $in: clients.map((c) => c._id) }, whatsapp_account_id: { $in: accIds }, status: { $ne: 'archived' } })
+    .sort({ last_msg_at: -1 }).select('whatsapp_account_id').lean();
+  return conv ? WhatsappAccount.findById(conv.whatsapp_account_id).lean() : null;
+}
+
+// PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time.
+// A PayPerWA phone reply has none of these: it is matched by its customer.
+async function findAccount(phoneNumberId, business, channelId, customer) {
   if (channelId) return only({ payperwa_channel_id: channelId });
+  if (!phoneNumberId && !business) return customer ? findAccountByCustomer(customer) : null;
   let acc = phoneNumberId ? await only({ wa_phone_number_id: phoneNumberId }) : null;
   if (!acc && business) {
     acc = await only({ phone_e164: business });
@@ -213,26 +227,29 @@ async function refreshCounts(conversationId) {
   await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null } });
 }
 
+// which chats a call ended up in (the Live feed page links to them)
+const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };
+
 /** One stored webhook call -> messages in Stitch. Returns { status, tenant_id, summary } for its wa_inbound row. */
 export async function processPayload(payload) {
   const { messages, ignored } = typeof payload?.event === 'string' ? flattenPayPerWA(payload) : flatten(payload);   // PayPerWA's calls have an event name, Meta's do not
-  const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [] };
+  const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [], conversations: [] };
   if (!messages.length) return { status: 'processed', tenant_id: null, summary };
 
   let tenantId = null, matched = 0;
   const touched = new Map();                                // conversation id -> needs renumbering
   for (const m of messages) {
-    const acc = await findAccount(m.phoneNumberId, m.business, m.channelId);
+    const acc = await findAccount(m.phoneNumberId, m.business, m.channelId, m.byCustomer ? m.customer : null);
     if (!acc) {
       if (m.channelId) { if (!summary.unmatched_channels.includes(m.channelId)) summary.unmatched_channels.push(m.channelId); }
-      else if (!summary.unmatched_numbers.includes(m.business)) summary.unmatched_numbers.push(m.business);
+      else if (!summary.unmatched_numbers.includes(m.business ?? m.customer)) summary.unmatched_numbers.push(m.business ?? m.customer);
       continue;
     }
     matched++; tenantId = acc.tenant_id;
     const client = await findClient(acc.tenant_id, m.customer, m.role === 'customer' ? m.customerName : null);
     const conv = await findConversation(acc, client);
     const hash = sha(`wa:${m.wamid}`);
-    if (await Message.exists({ conversation_id: conv._id, msg_hash: hash })) { summary.repeats++; continue; }
+    if (await Message.exists({ conversation_id: conv._id, msg_hash: hash })) { summary.repeats++; pushConv(summary, conv); continue; }
     const brand = m.role === 'staff' ? await Brand.findById(acc.brand_id).select('name').lean() : null;
     const last = await Message.findOne({ conversation_id: conv._id }).sort({ idx: -1 }).select('idx ts').lean();
     try {
@@ -242,11 +259,11 @@ export async function processPayload(payload) {
         role: m.role, text: m.text, media: m.media, msg_hash: hash, wamid: m.wamid,
       });
     } catch (e) {
-      if (e?.code === 11000) { summary.repeats++; continue; }
+      if (e?.code === 11000) { summary.repeats++; pushConv(summary, conv); continue; }
       throw e;
     }
-    summary.stored++;
-    if (m.role === 'customer' && !m.history) readSoon(conv._id);
+    summary.stored++; pushConv(summary, conv);
+    if (m.role === 'customer' && !m.history && m.media !== 'unsupported') readSoon(conv._id);   // an unreadable message ("type unknown") says nothing to read
     const needs = touched.get(String(conv._id)) ?? { id: conv._id, renumber: false };
     if (last && m.ts < last.ts) needs.renumber = true;      // older than what we had: an old chat arriving late
     touched.set(String(conv._id), needs);
@@ -327,7 +344,7 @@ export async function autoRead(conversationId) {
   const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
   const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] })
     .sort({ updated_at: -1 }).select('_id').lean();
-  return extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true, only_if_found: true });
+  return extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true });
 }
 
 // ---------------------------------------------------------------- checking who is calling

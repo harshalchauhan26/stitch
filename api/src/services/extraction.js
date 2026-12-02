@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
+import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
 import { id, ids, int, str, todayIso } from '../lib/validate.js';
 import { Client, Extraction, Lead, Message, Product } from '../models/index.js';
@@ -38,13 +39,9 @@ const maxChars = () => Number(process.env.EXTRACT_MAX_CHARS) || 8_000;
 const same = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.trim().toLowerCase() === b.trim().toLowerCase() : JSON.stringify(a ?? null) === JSON.stringify(b ?? null));
 
 // The model talks in rupees ("2 lakh" -> 200000), the database stores paise (PLAN §5, money is the smallest unit).
-// A number is multiplied by 100; a string like "₹2,45,000" or "Rs. 245000" is cleaned first. Anything that is still not a
-// number is returned untouched so the normal parsing rejects it with a readable message.
-const money = (v) => {
-  if (typeof v === 'number') return Math.round(v * 100);
-  const n = Number(String(v).replace(/[₹,\s]|rs\.?|inr/gi, ''));
-  return Number.isFinite(n) ? Math.round(n * 100) : v;
-};
+// lib/amounts.js reads "₹2,45,000", "2.5L", "70k", "1.2 cr" and "Rs. 85,000/-" exactly; a range ("2-3 lakh") or anything
+// unclear is returned untouched so the normal parsing refuses it with a readable message instead of guessing.
+const money = toMinorUnits;
 
 // Item attributes live on the item itself, not inside item.fields (services/leads.js ITEM_ATTRS), and they are not all in
 // field_defs, so they get their own small validators. Each returns the cleaned value or throws a readable 400.
@@ -215,10 +212,26 @@ export function validateOutput(out, ctx) {
   const { rb, fill, client, lead, msg } = ctx;
   const items = activeItems(lead);
   const kept = new Map(), exceptions = [];
+
+  // Currency comes from each amount's own symbol or word ("$12200" is USD, "₹" / "Rs" is INR; lib/amounts.js), not from where the
+  // lead is. A lead holds ONE currency, so: the quote's currency (else the most common one) becomes the lead's `currency`
+  // suggestion, and an amount in a different currency is listed with the reason instead of being stored under the wrong one.
+  const asked = Array.isArray(out?.suggestions) ? out.suggestions : [];
+  const moneyDef = (s) => (rb.defs.get(String(s?.field ?? '').trim()) ?? EXTRA_ITEM.find((e) => e.key === String(s?.field ?? '').trim()));
+  const priced = asked.filter((s) => moneyDef(s)?.type === 'currency' && detectCurrency(s.value)).map((s) => ({ s, code: detectCurrency(s.value) }));
+  const tally = priced.reduce((m, p) => m.set(p.code, (m.get(p.code) ?? 0) + 1), new Map());
+  const main = priced.find((p) => p.s.field === 'quote_amount')?.code ?? [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const other = new Set(priced.filter((p) => p.code !== main).map((p) => p.s));
+  const suggestions0 = [...asked];
+  const first = priced.find((p) => p.code === main);
+  if (first && !asked.some((s) => String(s?.field).trim() === 'currency')) {
+    suggestions0.push({ field: 'currency', value: main, message: first.s.message, confidence: first.s.confidence, evidence: first.s.evidence });
+  }
   const raise = (s, code, reason, scope = null) => exceptions.push({ code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s) });
 
-  for (const s of Array.isArray(out?.suggestions) ? out.suggestions : []) {
+  for (const s of suggestions0) {
     if (s?.value === null || s?.value === undefined || String(s.value).trim() === '') continue;        // nothing found is not an error
+    if (other.has(s)) { raise(s, 'mixed_currency', `This lead has one currency (${main}) but this amount is in ${detectCurrency(s.value)}. Enter it by hand, or on its own lead`, 'lead'); continue; }
     const key = String(s.field ?? '').trim();
     const attr = ATTR[key];
     const def = rb.defs.get(key) ?? EXTRA_ITEM.find((e) => e.key === key);
@@ -318,7 +331,7 @@ export const extractionDto = (e) => ({
  * run BEFORE the model is called, so a refusal never costs an LLM call, and the lead is created only AFTER the model
  * answered, so a failed LLM call never leaves an empty lead behind.
  */
-export async function extractFromChat(scope, conversationId, body = {}) {
+export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false } = {}) {   // onlyIfFound: internal (automatic reads), never from a request
   const conv = await getConversation(scope, conversationId);          // 404 for another brand's chat
   const createNew = body.create_lead === true;
   if (!createNew && !body.lead_id) throw badRequest('Say which lead to fill (lead_id), or send create_lead: true to start a new lead from this chat');
@@ -353,7 +366,7 @@ export async function extractFromChat(scope, conversationId, body = {}) {
   // for an existing lead they come back as "Add product" suggestions
   const extra = [];
   // an automatic read of a live chat (services/whatsappInbound.js) only starts a lead when the chat gave something ("hi" does not)
-  if (createNew && body.only_if_found === true && !out.new_items?.length && !out.suggestions?.length) return null;
+  if (createNew && onlyIfFound && !out.new_items?.length && !out.suggestions?.length) return null;
   let addItems = null, warnings = [], created = false;
   if (createNew) {
     const ni = readNewItems(out, { products, msg });

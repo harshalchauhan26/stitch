@@ -17,6 +17,7 @@ const ClientSchema = new Schema({
   created_by: { type: ObjectId, ref: 'User' },
 }, baseOptions('clients'));
 ClientSchema.index({ tenant_id: 1, phone_e164: 1 }, { unique: true });
+ClientSchema.index({ phone_e164: 1 });                       // a live phone reply names only the customer: found across tenants (services/whatsappInbound.js)
 ClientSchema.index({ name: 'text', email: 'text' });
 
 // A product inside a lead. Embedded: a lead has few items and they are always read together.

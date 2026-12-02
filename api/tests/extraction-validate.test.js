@@ -162,3 +162,43 @@ describe('coverage', () => {
     assert.equal(state('duty_estimate'), undefined, 'duty only applies outside India');
   });
 });
+
+describe('currency is read from each amount, not from where the lead is', () => {
+  test('"$12200" is USD: the amount is stored and the lead\'s currency is proposed as USD', () => {
+    const r = run([{ field: 'quote_amount', value: '$12200', message: 1, confidence: 0.9, evidence: 'it will be $12200' }]);
+    assert.equal(find(r, 'quote_amount').value, 1220000);                      // cents
+    assert.equal(find(r, 'currency').value, 'USD');
+    assert.equal(find(r, 'currency').evidence, 'it will be $12200');
+  });
+
+  test('a rupee sign, "Rs" or "rupees" is INR, a lakh is understood, and an INR lead needs no currency change', () => {
+    const r = run([{ field: 'budget_max', value: '₹2.5 lakh', message: 1, confidence: 0.9 }], { lead: { stage: 'New', fields: { currency: 'INR' }, items: [item] } });
+    assert.equal(find(r, 'budget_max').value, 25000000);
+    assert.equal(find(r, 'currency'), undefined, 'already INR: nothing to propose');
+    assert.equal(find(run([{ field: 'quote_amount', value: 'Rs 85,000', message: 1 }]), 'currency').value, 'INR');
+  });
+
+  test('an amount with no currency names none: nothing is assumed, no currency is proposed', () => {
+    const r = run([{ field: 'budget_max', value: 250000, message: 1 }]);
+    assert.equal(find(r, 'budget_max').value, 25000000);
+    assert.equal(find(r, 'currency'), undefined);
+  });
+
+  test('a lead holds one currency: the quote decides, an amount in another currency is listed with the reason', () => {
+    const r = run([
+      { field: 'quote_amount', value: '$12200', message: 1, confidence: 0.9 },
+      { field: 'budget_max', value: '₹8 lakh', message: 2, confidence: 0.8 },
+    ]);
+    assert.equal(find(r, 'quote_amount').value, 1220000);
+    assert.equal(find(r, 'currency').value, 'USD');
+    assert.equal(find(r, 'budget_max'), undefined);
+    assert.deepEqual(r.exceptions.map((e) => [e.field, e.code]), [['budget_max', 'mixed_currency']]);
+    assert.match(r.exceptions[0].reason, /one currency \(USD\) but this amount is in INR/);
+  });
+
+  test('when the model also gives the currency field itself, that answer is used, not a second one', () => {
+    const r = run([{ field: 'quote_amount', value: '£950', message: 1 }, { field: 'currency', value: 'GBP', message: 1 }]);
+    assert.equal(r.suggestions.filter((s) => s.field === 'currency').length, 1);
+    assert.equal(find(r, 'currency').value, 'GBP');
+  });
+});

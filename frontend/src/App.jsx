@@ -7,6 +7,7 @@ import Leads from './pages/Leads.jsx';
 import Orders from './pages/Orders.jsx';
 import Chats from './pages/Chats.jsx';
 import Products from './pages/Products.jsx';
+import Live from './pages/Live.jsx';
 import Mail from './pages/Mail.jsx';
 import Dispatches from './pages/Dispatches.jsx';
 import Settings from './pages/Settings.jsx';
@@ -30,6 +31,8 @@ export default function App() {
         {/* chat -> lead: upload a WhatsApp export and review what the model filled; /chats/:id opens one chat */}
         <Route path="/chats" element={<Chats />} />
         <Route path="/chats/:id" element={<Chats />} />
+        {/* admins only: the live WhatsApp webhook feed */}
+        <Route path="/live" element={<Live />} />
         <Route path="/products" element={<Products />} />
         <Route path="/dispatches" element={<Dispatches />} />
         {/* admins only: the page sends anyone else back to Home, and the API refuses them too */}

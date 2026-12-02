@@ -27,10 +27,25 @@ value before it is saved, so be thorough, but never invent anything.
 
 - **date**: `YYYY-MM-DD`. Work out the year from today's date: event dates are in the future. "14 Dec" with today in
   October means this year's December.
-- **currency**: a plain number in the major unit of the amount's currency (rupees, dollars). No symbols, no commas.
-  "2 lakh" = 200000. "1.5L" = 150000. Set the `currency` field too if the chat uses a non-INR currency.
+- **currency**: the amount in its own major unit (rupees, dollars), written WITH the symbol or word the chat uses, so the code
+  can tell the currency: `"$12200"` (USD), `"₹2.5 lakh"` or `"Rs 85000"` (INR), `"£950"`, `"€80"`, `"AED 900"`. Never convert
+  between currencies and never drop the symbol. Only when the chat shows no currency at all, give a plain number.
+  "2 lakh" = 200000. "1.5L" = 150000. "70k" = 70000. "1.2 cr" (crore) = 12000000. A price can be in dollars or rupees
+  whatever country the customer is in: read it from the amount itself. You do not need to fill the `currency` field: the
+  code sets it from the amounts.
+- **Which amount is which**: the customer's own budget goes in `budget_min` / `budget_max` ("2 to 3 lakh" = min 200000, max
+  300000; "up to 2.5 lakh" = max only). A price the STAFF quote goes in `quote_amount` (the whole purchase) or `unit_price`
+  (one product). Never put a budget in the quote, or a quote in the budget. Shipping, discount and surcharge are their own
+  fields. If two staff prices conflict, the latest one wins. If the chat says the price includes or excludes tax or
+  shipping, say so in the evidence.
 - **number** with unit `in` (measurements): a number in inches. If the customer gives centimetres, give a string like
-  `"71 cm"` and the code converts it. Never guess a measurement.
+  `"71 cm"` (or `"710 mm"`) and the code converts it. A fraction is fine: `"28 1/2"`. Height is text: copy it as written
+  (`5 ft 6 in`). Never guess a measurement.
+- **Measurements with no unit**: a bare 20 to 60 for bust, waist or hip is inches. A bare number above 60 for those is
+  probably centimetres: answer `"71 cm"` and lower the confidence. Never split "34-28-38" into guesses: if the chat says
+  "bust 34, waist 28, hip 38" give each one; if it is only "34-28-38" with no labels, give them as bust, waist, hip in that
+  usual order with confidence below 0.6.
+- **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist.
 - **select**: exactly one of the listed options, spelled as listed. If nothing fits, leave the field out.
 - **bool**: `"Yes"` or `"No"`. **paid** is never yours.
 - **phone**: never answer a phone field. The customer's number is already known.
