@@ -89,6 +89,7 @@ export default {
   conversation: (id, q) => req('GET', `/conversations/${id}${qs(q)}`),           // one chat with its first messages (q.limit)
   inbound: () => req('GET', '/whatsapp/inbound'),                                 // admin: the latest webhook calls and what Stitch did with each
   retryInbound: (id) => req('POST', `/whatsapp/inbound/${id}/retry`, {}),         // admin: process an unmatched or failed call again
+  readUnread: () => req('POST', '/conversations/read-unread', {}),                // admin: read every chat the AI has not read yet, in the background
   uploadChat: (body) => req('POST', '/conversations', body),                      // { whatsapp_account_id, file_name, text, client_phone?, client_name? }
   chatLeads: (id) => req('GET', `/conversations/${id}/suggestions`),              // the customer's open leads with this brand: what the chat could fill
   extract: (id, body) => req('POST', `/conversations/${id}/extract`, body),       // { lead_id } or { create_lead: true, owner_id?, confirm_new_purchase? }

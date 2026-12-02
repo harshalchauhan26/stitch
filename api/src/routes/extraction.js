@@ -1,6 +1,7 @@
 // Reading chats into leads (PLAN §10.4, docs/EXTRACTION_FLOW.md). The routes stay thin on purpose: the rules live in
 // services/extraction.js, this file only maps URLs to it, like the other route files.
 //
+//   POST /conversations/read-unread         admin: read every unread chat now (the button; the 4-hourly sweep does the same by itself)
 //   POST /conversations/:id/extract         run the model over a chat      body: { lead_id } | { create_lead: true, owner_id?, confirm_new_purchase? }
 //   GET  /conversations/:id/extractions     the runs made on a chat (latest first), to resume a review
 //   GET  /leads/:id/extractions             the runs made for a lead, shown in the lead drawer
@@ -14,8 +15,16 @@ import { Extraction } from '../models/index.js';
 import { getConversation } from '../services/conversations.js';
 import { decide, extractFromChat, extractionDto } from '../services/extraction.js';
 import { getLead } from '../services/leads.js';
+import { requireRole } from '../services/scope.js';
+import { readUnreadNow } from '../services/whatsappInbound.js';
 
 export const extractionRouter = Router();
+
+// Admin: read every chat the AI has not read yet, now instead of waiting for the 4-hourly sweep. Answers at once, reads in the background.
+extractionRouter.post('/conversations/read-unread', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  res.status(202).json(await readUnreadNow(req.scope.tenantId));
+});
 
 // 201: a run is a new record, even when it only fills an existing lead
 extractionRouter.post('/conversations/:id/extract', async (req, res) => res.status(201).json(await extractFromChat(req.scope, req.params.id, req.body)));

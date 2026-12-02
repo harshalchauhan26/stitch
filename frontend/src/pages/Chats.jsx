@@ -184,7 +184,8 @@ function ChatPanel({ id }) {
 export default function Chats() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { brandById, say } = useApp();
+  const { brandById, say, user } = useApp();
+  const [reading, setReading] = useState(false);
   const [convs, setConvs] = useState(null);
   const [clients, setClients] = useState(new Map());
   // the chat list has only client ids, so the customers are loaded once and looked up by id (no change to the chats API needed)
@@ -193,13 +194,32 @@ export default function Chats() {
     api.clients({ limit: 200 }).then((cs) => setClients(new Map(cs.map((c) => [c.id, c])))),
   ]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
-  const GRID = 'minmax(0,1.4fr) 60px 90px 110px 110px';
+  // "Read all unread chats now": the API answers at once with how many are waiting and reads them in the background (about 15 s each)
+  const readAll = async () => {
+    setReading(true);
+    try {
+      const r = await api.readUnread();
+      say(r.started ? `Reading ${plural(r.unread, 'chat')} in the background. Leads and suggestions appear over the next minutes` : r.reason);
+      if (r.started) { setTimeout(load, 20_000); setTimeout(load, 60_000); }
+    } catch (e) { say(e.message); } finally { setReading(false); }
+  };
+  const GRID ='minmax(0,1.4fr) 60px 90px 110px 110px';
 
   return (
     <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div>
-        <h1 className="ttl">Chats</h1>
-        <span style={{ color: 'var(--ink2)' }}>Upload a WhatsApp export and let the model fill a lead from it. You review every value.</span>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          <h1 className="ttl">Chats</h1>
+          <span style={{ color: 'var(--ink2)' }}>Upload a WhatsApp export and let the model fill a lead from it. You review every value.</span>
+        </div>
+        <span style={{ flexGrow: 1 }} />
+        {/* the AI also reads unread chats by itself every 4 hours; this does it now, in the background (admins) */}
+        {user?.role === 'admin' && (
+          <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : 'Read all unread chats now'}</button>
+            <span className="mut" style={{ fontSize: 11 }}>Otherwise the AI reads new chats by itself every 4 hours</span>
+          </span>
+        )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.2fr)', gap: 24, alignItems: 'start' }}>
         {/* left: upload + the stored chats. Right: the selected chat (route /chats/:id) */}

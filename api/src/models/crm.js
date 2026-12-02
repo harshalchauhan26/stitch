@@ -128,6 +128,8 @@ const ConversationSchema = new Schema({
   lead_links: { type: [LeadLinkSchema], default: [] },
   status: { type: String, enum: ['unlinked', 'linked', 'archived'], default: 'unlinked' },
   uploaded_by: { type: ObjectId, ref: 'User' },
+  // when the AI last read this chat (by hand or automatically). The 4-hourly sweep reads chats with messages newer than this
+  ai_read_at: { type: Date, default: null },
 }, baseOptions('conversations'));
 ConversationSchema.index({ tenant_id: 1, client_id: 1 });
 ConversationSchema.index({ tenant_id: 1, brand_id: 1, status: 1 });

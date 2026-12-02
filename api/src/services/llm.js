@@ -36,7 +36,12 @@ export async function complete({ system, user }) {
       }),
     });
   } catch (e) { throw new HttpError(502, `Could not reach Groq: ${e.message}`, { code: 'llm_error' }); }
-  if (!res.ok) throw new HttpError(502, `Groq answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`, { code: 'llm_error' });
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).slice(0, 300);
+    // 404 model_not_found: the key is fine but its Groq organisation cannot use this model. The fix is a setting, so say so.
+    const hint = /model_not_found/.test(body) ? ` To fix it, set GROQ_MODEL to a model your Groq account can use (for example openai/gpt-oss-120b; the list is in the Groq console, Playground).` : '';
+    throw new HttpError(502, `Groq answered ${res.status}: ${body}${hint}`, { code: /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });
+  }
   const j = await res.json();
   // finish_reason 'length' means the answer hit max_tokens and the JSON is incomplete: reported as cutOff by the caller
   return { text: j.choices?.[0]?.message?.content ?? '', model, cutOff: j.choices?.[0]?.finish_reason === 'length' };

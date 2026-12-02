@@ -19,7 +19,7 @@ import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
 import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
 import { id, ids, int, str, todayIso } from '../lib/validate.js';
-import { Client, Extraction, Lead, Message, Product } from '../models/index.js';
+import { Client, Conversation, Extraction, Lead, Message, Product } from '../models/index.js';
 import { clientInput } from './clients.js';
 import { getConversation, linkLead } from './conversations.js';
 import { complete } from './llm.js';
@@ -359,6 +359,9 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   const msg = new Map(messages.map((m) => [m.idx, m._id]));           // chat line number -> message id, for source_message_id
   const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: productList, messages, today: todayIso() });
   const { text, model, cutOff } = await complete(prompt);
+  // the AI has now read this chat up to its last message: the 4-hourly sweep (services/whatsappInbound.js) skips it until
+  // something newer arrives. Set only after the model answered, so a failed call is tried again at the next sweep.
+  await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date() } });
   if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
   const out = liftProducts(parseJson(text));
 

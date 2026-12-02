@@ -238,6 +238,7 @@ export async function processPayload(payload) {
 
   let tenantId = null, matched = 0;
   const touched = new Map();                                // conversation id -> needs renumbering
+  const toRead = new Set();                                 // chats with a new customer message: the AI reads them soon
   for (const m of messages) {
     const acc = await findAccount(m.phoneNumberId, m.business, m.channelId, m.byCustomer ? m.customer : null);
     if (!acc) {
@@ -263,7 +264,7 @@ export async function processPayload(payload) {
       throw e;
     }
     summary.stored++; pushConv(summary, conv);
-    if (m.role === 'customer' && !m.history && m.media !== 'unsupported') readSoon(conv._id);   // an unreadable message ("type unknown") says nothing to read
+    if (m.role === 'customer' && !m.history && m.media !== 'unsupported') toRead.add(String(conv._id));   // an unreadable message ("type unknown") says nothing to read
     const needs = touched.get(String(conv._id)) ?? { id: conv._id, renumber: false };
     if (last && m.ts < last.ts) needs.renumber = true;      // older than what we had: an old chat arriving late
     touched.set(String(conv._id), needs);
@@ -272,6 +273,7 @@ export async function processPayload(payload) {
     if (t.renumber) await renumber(t.id);
     await refreshCounts(t.id);
   }
+  for (const id of toRead) readSoon(id);                    // only now: the chat's last-message time is up to date, which the read checks
   return { status: matched ? 'processed' : 'unmatched', tenant_id: tenantId, summary };
 }
 
@@ -339,12 +341,72 @@ export async function drainReads() {
 export async function autoRead(conversationId) {
   const conv = await Conversation.findById(conversationId).lean();
   if (!conv || conv.status === 'archived') return null;
+  if (conv.ai_read_at && conv.last_msg_at && conv.ai_read_at > conv.last_msg_at) return null;     // nothing newer since the last read (a sweep may have just done it)
   const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
   if (!admin) return null;
   const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
   const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] })
     .sort({ updated_at: -1 }).select('_id').lean();
   return extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true });
+}
+
+// ---------------------------------------------------------------- the catch-up sweep (every 4 hours)
+
+// The 2-minute read above only sees NEW messages and lives in memory. The sweep is the safety net that makes reading automatic
+// whatever happened: a key added later, a restart or deploy that dropped a waiting read, chats replayed after a brand was set
+// up, a Groq outage. It needs no state of its own: a chat is "unread" when it has a message newer than its ai_read_at.
+//   1. waiting calls (a phone reply whose customer had no chat yet, a failed call) are tried again: the customer's chat may exist now
+//   2. every unread chat is read, oldest first, one at a time with a pause between (Groq's free tier allows 8,000 tokens a minute)
+// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (15000 between reads), AUTO_READ_MAX (50 chats per sweep, the rest next time).
+// ponytail: a late-arriving OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
+// Chats the AI has not read up to their last message (one company's when tenantId is given, else all)
+const unreadFilter = (tenantId) => ({
+  ...(tenantId ? { tenant_id: tenantId } : {}),
+  status: { $ne: 'archived' }, customer_message_count: { $gt: 0 },
+  $or: [{ ai_read_at: null }, { $expr: { $gt: ['$last_msg_at', '$ai_read_at'] } }],
+});
+
+let sweeping = false;
+// manual: the "Read all unread chats" button. It still needs a key, but works with AUTO_READ=off (that only stops the automatic reads).
+export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 15_000), max = Number(process.env.AUTO_READ_MAX ?? 50), tenantId = null, manual = false } = {}) {
+  const out = { replayed: 0, read: 0, failed: 0, left: 0 };
+  if (sweeping) return { ...out, skipped: 'a sweep is already running' };
+  sweeping = true;
+  try {
+    out.replayed = (await WaInbound.updateMany({ status: { $in: ['unmatched', 'failed'] } }, { $set: { status: 'pending', attempts: 0, error: null } })).modifiedCount;
+    if (out.replayed) await drainInbound();
+    if ((!manual && process.env.AUTO_READ === 'off') || !llmReady()) return { ...out, skipped: 'the AI is off or has no key' };
+
+    const unread = unreadFilter(tenantId);
+    const chats = await Conversation.find(unread).sort({ last_msg_at: 1 }).limit(max).select('_id').lean();
+    out.left = Math.max(0, (await Conversation.countDocuments(unread)) - chats.length);
+    for (const [i, c] of chats.entries()) {
+      try { await autoRead(c._id); out.read++; }
+      catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (e?.code === 'llm_not_configured') break; }
+      if (gapMs && i < chats.length - 1) await new Promise((ok) => setTimeout(ok, gapMs));
+    }
+    return out;
+  } finally { sweeping = false; }
+}
+
+/**
+ * The "Read all unread chats" button: answers at once with how many chats are waiting, and reads them in the background
+ * (a read takes seconds and there can be dozens, so the request must not wait for them). One company's chats only.
+ */
+export async function readUnreadNow(tenantId) {
+  if (!llmReady()) return { started: false, unread: 0, reason: 'GROQ_API_KEY is not set, so chats cannot be read yet' };
+  if (sweeping) return { started: false, unread: await Conversation.countDocuments(unreadFilter(tenantId)), reason: 'A read of all chats is already running' };
+  const unread = await Conversation.countDocuments(unreadFilter(tenantId));
+  if (unread) sweepUnread({ tenantId, manual: true }).then((r) => console.log('manual read of unread chats:', JSON.stringify(r))).catch((e) => console.error('manual read:', e?.message ?? e));
+  return { started: unread > 0, unread, reason: unread ? null : 'Every chat has been read already' };
+}
+
+/** Starts the sweep: once a minute after start-up (so a deploy never leaves chats unread for hours), then every AUTO_READ_EVERY_HOURS */
+export function startAutoReadSweep() {
+  if (process.env.AUTO_READ === 'off') return;
+  const run = () => sweepUnread().then((r) => console.log('auto read sweep:', JSON.stringify(r))).catch((e) => console.error('auto read sweep:', e?.message ?? e));
+  setTimeout(run, 60_000).unref();
+  setInterval(run, (Number(process.env.AUTO_READ_EVERY_HOURS) || 4) * 3_600_000).unref();
 }
 
 // ---------------------------------------------------------------- checking who is calling
