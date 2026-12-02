@@ -108,3 +108,27 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .lv-fresh{animation:lvFresh 2.4s ease-out}
 @keyframes lvFresh{0%{background:var(--goldS);transform:translateX(-8px);opacity:.3}12%{transform:none;opacity:1}100%{background:transparent}}
 .lv-group{background:var(--sf2);font-size:13px;border-top:1px solid var(--ln)}
+
+/* Live feed layout. The page is a column in a fixed-height area, so its sections must NOT shrink to fit (they would be squashed and
+   clipped); the page scrolls instead. Wide window: six columns. Narrower than 1250px (a half-width browser): each message becomes
+   two lines (time, direction, customer / the message / what Stitch did), the channel column is dropped, and nothing is cut off. */
+.lv-page > *{flex-shrink:0}
+.lv-r{grid-template-columns:92px 112px 150px minmax(0,1.6fr) 90px 190px;align-items:start}
+.lv-pipe{min-width:0}
+@media (max-width:1250px){
+  .lv-r{grid-template-columns:86px 108px minmax(0,1fr);grid-template-areas:"t d c" "m m m" "s s s";row-gap:6px}
+  .tbl .lv-h{display:none}
+  .lv-t{grid-area:t}.lv-d{grid-area:d}.lv-c{grid-area:c}.lv-m{grid-area:m}.lv-s{grid-area:s;flex-direction:row!important;flex-wrap:wrap;align-items:center!important}.lv-ch{display:none}
+  .lv-arrow{display:none}
+  .lv-step{flex:1 1 140px}
+}
+
+/* Gaps page: one row per lead with a count, and a dropdown of what is left (pages/Gaps.jsx) */
+.gp-r{grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) 130px 100px 28px}
+.gp-lead{border-top:1px solid var(--ln2)}
+.gp-lead:first-of-type{border-top:0}
+.gp-lead>.r{border-top:0}
+.gp-lead>.r:hover{background:var(--sf2)}
+.gp-list{padding:6px 16px 14px 16px;display:flex;flex-direction:column;gap:2px;background:var(--sf2);border-top:1px solid var(--ln2)}
+.gp-item{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px}
+@media (max-width:1000px){.gp-r{grid-template-columns:minmax(0,1fr) 28px;row-gap:4px}.gp-r>:nth-child(2){grid-column:1/-1;grid-row:2}.gp-stage,.gp-event{display:none}.gp-r.h>:nth-child(n+3){display:none}}

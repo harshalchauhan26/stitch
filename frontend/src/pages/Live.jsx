@@ -12,7 +12,6 @@ import { ago, phone, plural } from '../lib/format.js';
 // Filters (search, brand, direction, status) and grouping (by brand or customer) work on what the API returned, in the browser.
 
 const POLL_MS = 3000;
-const GRID = '92px 112px 150px minmax(0,1.6fr) 90px 190px';
 
 // one stored call -> what to show. PayPerWA calls carry an event name; Meta's do not.
 function describe(row) {
@@ -66,13 +65,14 @@ function Row({ r, x, fresh, onRetry }) {
   const st = STATUS[r.status] ?? STATUS.pending;
   const chat = r.summary?.conversations?.[0];
   return (
-    <div className={`r ${fresh ? 'lv-fresh' : ''}`} style={{ gridTemplateColumns: GRID, alignItems: 'start' }}>
-      <span style={{ display: 'flex', flexDirection: 'column' }}><span className="m">{new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="mut" style={{ fontSize: 11 }}>{ago(x.at)}</span></span>
-      <span className={`chip ${x.kind === 'in' ? 'grn' : x.kind === 'out' ? 'amb' : ''}`} style={{ justifySelf: 'start' }}>{x.kind === 'in' ? '↓ ' : x.kind === 'out' ? '↑ ' : ''}{x.label}</span>
-      <span className="m" style={{ fontSize: 12 }}>{x.customer ? phone(x.customer) : '—'}</span>
-      <span style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
-      <span className="m mut" style={{ fontSize: 11 }}>{x.channel ? `${x.channel.slice(0, 8)}…` : 'none sent'}</span>
-      <span style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+    // the columns and their narrow-window layout live in app.css (.lv-r and the lv-t / lv-d / lv-c / lv-m / lv-ch / lv-s cells)
+    <div className={`r lv-r ${fresh ? 'lv-fresh' : ''}`}>
+      <span className="lv-t" style={{ display: 'flex', flexDirection: 'column' }}><span className="m">{new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="mut" style={{ fontSize: 11 }}>{ago(x.at)}</span></span>
+      <span className={`lv-d chip ${x.kind === 'in' ? 'grn' : x.kind === 'out' ? 'amb' : ''}`} style={{ justifySelf: 'start' }}>{x.kind === 'in' ? '↓ ' : x.kind === 'out' ? '↑ ' : ''}{x.label}</span>
+      <span className="lv-c m" style={{ fontSize: 12 }}>{x.customer ? phone(x.customer) : '—'}</span>
+      <span className="lv-m" style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
+      <span className="lv-ch m mut" style={{ fontSize: 11 }}>{x.channel ? `${x.channel.slice(0, 8)}…` : 'none sent'}</span>
+      <span className="lv-s" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
         <span className={`chip ${st.cls}`}>{st.text}</span>
         {chat && <Link to={`/chats/${chat}`} className="btn sm">Open chat</Link>}
         {r.status === 'unmatched' && !r.summary?.unmatched_channels?.length && <span className="mut" style={{ fontSize: 11 }}>{r.payload?.event === 'message.sent' ? 'a phone reply names no channel: it follows the customer' : 'number not in any brand'}</span>}
@@ -166,7 +166,7 @@ export default function Live() {
   const retry = async (id) => { try { await api.retryInbound(id); await load(); } catch (e) { say(e.message); } };
 
   return (
-    <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="lv-page" style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
         <div>
           <h1 className="ttl">Live feed</h1>
@@ -225,7 +225,7 @@ export default function Live() {
       </section>
 
       <div className="tbl">
-        <div className="r h" style={{ gridTemplateColumns: GRID }}><span>Time</span><span>Direction</span><span>Customer</span><span>Message</span><span>Channel</span><span>What Stitch did</span></div>
+        <div className="r h lv-r lv-h"><span>Time</span><span>Direction</span><span>Customer</span><span>Message</span><span>Channel</span><span>What Stitch did</span></div>
         {groups.map((g) => (
           <div key={g.key}>
             {g.title !== null || f.group !== 'none' ? (
