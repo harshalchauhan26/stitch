@@ -1,4 +1,6 @@
 // Settings from environment variables. Development has safe defaults; production refuses to start without real secrets.
+import { fileURLToPath } from 'node:url';
+
 export function loadConfig(env = process.env) {
   const prod = env.NODE_ENV === 'production';
   return {
@@ -10,6 +12,8 @@ export function loadConfig(env = process.env) {
     trustProxy: env.TRUST_PROXY !== undefined && env.TRUST_PROXY !== '' ? (Number.isFinite(Number(env.TRUST_PROXY)) ? Number(env.TRUST_PROXY) : 1) : (prod ? 1 : 0),
     webhookWorker: env.WEBHOOK_WORKER !== 'off',
     mailWorker: env.MAIL_WORKER !== 'off',
+    // the built app (frontend/dist). When it exists the API serves it too, so one address is both the app and the webhook
+    frontendDir: env.FRONTEND_DIR ?? fileURLToPath(new URL('../../frontend/dist', import.meta.url)),
   };
 }
 

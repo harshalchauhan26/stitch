@@ -1,13 +1,15 @@
-# Render Blueprint for the Stitch v1 API (docs/PLAN_v1.md §18). Database: MongoDB Atlas (free M0 works).
+# Render Blueprint for Stitch: ONE service that is both the app and the API (docs/DEPLOY.md). Database: MongoDB Atlas.
 # In Render: New > Blueprint > pick this repo. It asks for the values marked sync: false.
+# The build makes the app (frontend/dist) and installs the API; the API then serves the app and /api from one address,
+# so the webhook, the app and the API share one URL and there is no CORS to set up.
 services:
   - type: web
-    name: stitch-api
+    name: stitch
     runtime: node
     plan: starter                   # not free: free sleeps, and PayPerWA never retries a call it could not deliver
-    rootDir: api
-    buildCommand: npm ci
-    startCommand: npm start
+    # no rootDir: the build needs both frontend/ and api/. --include=dev because vite is a dev dependency and NODE_ENV is production
+    buildCommand: npm --prefix frontend ci --include=dev && npm --prefix frontend run build && npm --prefix api ci
+    startCommand: npm --prefix api start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -21,8 +23,6 @@ services:
       - key: ADMIN_EMAIL            # first admin login, used only when the database is empty
         sync: false
       - key: ADMIN_PASSWORD         # at least 10 characters
-        sync: false
-      - key: CORS_ORIGIN            # the frontend's URL, once it is deployed
         sync: false
       - key: BUSINESS_TZ
         value: Asia/Kolkata
