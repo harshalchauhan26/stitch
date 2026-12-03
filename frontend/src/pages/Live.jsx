@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
@@ -61,30 +61,35 @@ function Seg({ value, onChange, options, label }) {
   );
 }
 
-// brand: the brand this call ended up with (or null); acct: that brand's WhatsApp number it came in on
-function Row({ r, x, fresh, onRetry, brand, acct }) {
+// One webhook call as a WhatsApp bubble: the customer's messages on the left, the brand's own (typed on the phone) on the right.
+// brand: the brand this call ended up with (or null); acct: that brand's WhatsApp number it came in on.
+const day = (d) => {
+  const t = new Date(), y = new Date(Date.now() - 864e5);
+  return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+};
+function Bubble({ r, x, fresh, onRetry, brand, acct }) {
   const st = STATUS[r.status] ?? STATUS.pending;
   const chat = r.summary?.conversations?.[0];
+  const out = x.kind === 'out';
+  const time = new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  const named = acct && acct.display_name && acct.display_name !== brand?.name ? acct.display_name + ' · ' : '';
+  const me = brand ? brand.name + (acct ? ' · ' + named + phone(acct.phone) : '') : x.channel ? 'brand number not linked yet (' + x.channel.slice(0, 8) + '…)' : 'brand number';
+  if (x.kind === 'other') return <div className="wa-note">{x.label}{x.customer ? ' · ' + phone(x.customer) : ''} · {time}</div>;
+  const customer = x.customer ? phone(x.customer) : 'customer';
   return (
-    // the columns and their narrow-window layout live in app.css (.lv-r and the lv-t / lv-d / lv-c / lv-m / lv-ch / lv-s cells)
-    <div className={`r lv-r ${fresh ? 'lv-fresh' : ''}`}>
-      <span className="lv-t" style={{ display: 'flex', flexDirection: 'column' }}><span className="m">{new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="mut" style={{ fontSize: 11 }}>{ago(x.at)}</span></span>
-      <span className={`lv-d chip ${x.kind === 'in' ? 'grn' : x.kind === 'out' ? 'amb' : ''}`} style={{ justifySelf: 'start' }}>{x.kind === 'in' ? '↓ ' : x.kind === 'out' ? '↑ ' : ''}{x.label}</span>
-      <span className="lv-c" style={{ display: 'flex', flexDirection: 'column' }}>{x.kind !== 'other' && <span className="lv-lab">{x.kind === 'out' ? 'To' : 'From'}</span>}<span className="m" style={{ fontSize: 12 }}>{x.customer ? phone(x.customer) : '—'}</span></span>
-      <span className="lv-m" style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
-      <span className="lv-ch" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {x.kind !== 'other' && (brand || x.channel) && <span className="lv-lab">{x.kind === 'out' ? 'From' : 'To'}</span>}
-        {brand ? <><b style={{ fontWeight: 600 }}>{brand.name}</b>{acct && <span className="m mut" style={{ fontSize: 11 }}>{acct.display_name && acct.display_name !== brand.name ? `${acct.display_name} · ` : ''}{phone(acct.phone)}</span>}</>
-          : x.channel ? <><span className="chip amb" style={{ justifySelf: 'start', alignSelf: 'flex-start' }}>Not linked yet</span><span className="m mut" style={{ fontSize: 11 }}>{x.channel.slice(0, 8)}…</span></>
-          : <span className="mut" style={{ fontSize: 12 }}>—</span>}
-      </span>
-      <span className="lv-s" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-        <span className={`chip ${st.cls}`}>{st.text}</span>
-        {chat && <Link to={`/chats/${chat}`} className="btn sm">Open chat</Link>}
-        {r.status === 'unmatched' && !r.summary?.unmatched_channels?.length && <span className="mut" style={{ fontSize: 11 }}>{r.payload?.event === 'message.sent' ? 'a phone reply names no brand number: with more than one number linked it waits until this customer writes' : 'this brand number is not linked to a brand yet'}</span>}
+    <div className={'wa-row ' + (out ? 'wa-out' : 'wa-in') + (fresh ? ' lv-fresh' : '')}>
+      <div className="wa-meta">{out ? <>{me} <span className="th-arrow">→</span> {customer}</> : <>{customer} <span className="th-arrow">→</span> {me}</>}</div>
+      <div className="wa-bubble">
+        <span style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
+        <span className="wa-time">{time}<span className={'wa-tick ' + r.status}>{r.status === 'processed' ? '✓✓' : r.status === 'pending' ? '✓' : '!'}</span></span>
+      </div>
+      <div className="wa-foot">
+        <span className={'chip ' + st.cls}>{st.text}</span>
+        {chat && <Link to={'/chats/' + chat} className="btn sm">Open chat</Link>}
         {(r.status === 'unmatched' || r.status === 'failed') && <button type="button" className="btn gh sm" onClick={() => onRetry(r.id)}>Try again</button>}
+        {r.status === 'unmatched' && !r.summary?.unmatched_channels?.length && <span className="mut" style={{ fontSize: 11 }}>{r.payload?.event === 'message.sent' ? 'a phone reply names no brand number: with more than one number linked it waits until this customer writes' : 'this brand number is not linked to a brand yet'}</span>}
         {r.error && <span className="err-t">{r.error}</span>}
-      </span>
+      </div>
     </div>
   );
 }
@@ -242,22 +247,30 @@ export default function Live() {
         <span className="mut" style={{ fontSize: 12 }}>{filtering ? `${list.length} of the latest ${all.length}` : stats && stats.total > all.length ? `latest ${all.length} of ${stats.total}` : plural(all.length, 'message')}</span>
       </section>
 
-      <div className="tbl">
-        <div className="r h lv-r lv-h"><span>Time</span><span>Direction</span><span>Customer</span><span>Message</span><span>Brand number</span><span>What Stitch did</span></div>
-        {groups.map((g) => (
-          <div key={g.key}>
-            {g.title !== null || f.group !== 'none' ? (
-              <div className="r lv-group" style={{ gridTemplateColumns: '1fr auto' }}>
-                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{heading(g)}</span>
-                <span className="mut" style={{ fontSize: 12 }}>{plural(g.items.length, 'message')} · last {ago(g.items[0].x.at)}</span>
-              </div>
-            ) : null}
-            {g.items.map((e) => <Row key={e.r.id} r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} />)}
-          </div>
-        ))}
-        {rows && all.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>Nothing has arrived yet. Send a WhatsApp message to the connected number and it will appear here within seconds.</div>}
-        {rows && all.length > 0 && list.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>No messages match these filters.</div>}
-        {!rows && !err && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>Loading…</div>}
+      {/* the feed as a WhatsApp stream: newest first, a date line between days; grouped by customer it reads as a chat (oldest first) */}
+      <div className="wa-stream">
+        {groups.map((g) => {
+          const items = f.group === 'customer' ? g.items.slice().reverse() : g.items;
+          let last = null;
+          return (
+            <div key={g.key} className="wa-group">
+              {(g.title !== null || f.group !== 'none') && (
+                <div className="wa-head">
+                  <span className="wa-avatar"><Icon name="chat" /></span>
+                  <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{heading(g)}</span>
+                  <span className="mut" style={{ fontSize: 12, marginLeft: 'auto' }}>{plural(g.items.length, 'message')} · last {ago(g.items[0].x.at)}</span>
+                </div>
+              )}
+              {items.map((e) => {
+                const d = new Date(e.x.at), key = d.toDateString(), sep = key !== last ? (last = key, <div className="wa-day">{day(d)}</div>) : null;
+                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
+              })}
+            </div>
+          );
+        })}
+        {rows && all.length === 0 && <div className="wa-note">Nothing has arrived yet. Send a WhatsApp message to the connected number and it will appear here within seconds.</div>}
+        {rows && all.length > 0 && list.length === 0 && <div className="wa-note">No messages match these filters.</div>}
+        {!rows && !err && <div className="wa-note">Loading…</div>}
       </div>
     </div>
   );

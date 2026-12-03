@@ -110,18 +110,29 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .lv-group{background:var(--sf2);font-size:13px;border-top:1px solid var(--ln)}
 
 /* Live feed layout. The page is a column in a fixed-height area, so its sections must NOT shrink to fit (they would be squashed and
-   clipped); the page scrolls instead. Wide window: six columns. Narrower than 1250px (a half-width browser): each message becomes
-   two lines (time, direction, customer / the message / what Stitch did), the brand number sits on its own line, and nothing is cut off. */
-.lv-page > *{flex-shrink:0}
-.lv-r{grid-template-columns:92px 112px 150px minmax(0,1.6fr) 90px 190px;align-items:start}
+   clipped); the page scrolls instead. The feed itself is a WhatsApp-style stream (pages/Live.jsx Bubble). */
+.lv-page>*{flex-shrink:0}
 .lv-pipe{min-width:0}
-@media (max-width:1250px){
-  .lv-r{grid-template-columns:86px 108px minmax(0,1fr);grid-template-areas:"t d c" "m m m" "b b b" "s s s";row-gap:6px}
-  .tbl .lv-h{display:none}
-  .lv-t{grid-area:t}.lv-d{grid-area:d}.lv-c{grid-area:c}.lv-m{grid-area:m}.lv-s{grid-area:s;flex-direction:row!important;flex-wrap:wrap;align-items:center!important}.lv-ch{grid-area:b;flex-direction:row!important;gap:8px;align-items:baseline!important}
-  .lv-arrow{display:none}
-  .lv-step{flex:1 1 140px}
-}
+@media (max-width:1250px){.lv-arrow{display:none}.lv-step{flex:1 1 140px}}
+.wa-stream{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--ln);border-radius:14px;background:var(--sf2);background-image:radial-gradient(var(--ln) 1px,transparent 1px);background-size:18px 18px}
+.wa-group{display:flex;flex-direction:column;gap:8px}
+.wa-head{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--sf);border:1px solid var(--ln);border-radius:12px;margin-top:6px}
+.wa-avatar{width:34px;height:34px;border-radius:50%;background:var(--goldS);color:var(--goldT);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.wa-day{align-self:center;font-size:11px;color:var(--ink2);background:var(--sf);border:1px solid var(--ln);border-radius:999px;padding:2px 12px;margin:8px 0 2px}
+.wa-row{display:flex;flex-direction:column;gap:3px;max-width:min(580px,88%)}
+.wa-in{align-self:flex-start;align-items:flex-start}
+.wa-out{align-self:flex-end;align-items:flex-end}
+.wa-meta{font-size:11px;color:var(--ink3);padding:0 6px}
+.wa-bubble{padding:8px 11px 5px;border-radius:12px;font-size:14px;line-height:1.4;display:flex;flex-direction:column;gap:2px;border:1px solid var(--ln);box-shadow:0 1px 1px rgba(0,0,0,.05)}
+.wa-in .wa-bubble{background:var(--sf);border-top-left-radius:3px}
+.wa-out .wa-bubble{background:var(--goldS);border-color:var(--gold);border-top-right-radius:3px}
+.wa-time{font-size:10px;color:var(--ink3);align-self:flex-end;display:flex;gap:5px;align-items:center}
+.wa-tick{letter-spacing:-2px;font-weight:700}
+.wa-tick.processed{color:var(--gold)}
+.wa-tick.unmatched,.wa-tick.failed{color:var(--red)}
+.wa-foot{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:0 4px}
+.wa-out .wa-foot{justify-content:flex-end}
+.wa-note{align-self:center;font-size:11px;color:var(--ink3);background:var(--sf);border:1px solid var(--ln);border-radius:999px;padding:3px 12px;text-align:center}
 
 /* Gaps page: one row per lead with a count, and a dropdown of what is left (pages/Gaps.jsx) */
 .gp-r{grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) 130px 100px 28px}
