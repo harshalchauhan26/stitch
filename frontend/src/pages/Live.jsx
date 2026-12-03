@@ -67,7 +67,7 @@ const day = (d) => {
   const t = new Date(), y = new Date(Date.now() - 864e5);
   return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 };
-function Bubble({ r, x, fresh, onRetry, brand, acct }) {
+function Bubble({ r, x, fresh, onRetry, onPick, brand, acct }) {
   const st = STATUS[r.status] ?? STATUS.pending;
   const chat = r.summary?.conversations?.[0];
   const out = x.kind === 'out';
@@ -76,9 +76,12 @@ function Bubble({ r, x, fresh, onRetry, brand, acct }) {
   const me = brand ? brand.name + (acct ? ' · ' + named + phone(acct.phone) : '') : x.channel ? 'brand number not linked yet (' + x.channel.slice(0, 8) + '…)' : 'brand number';
   if (x.kind === 'other') return <div className="wa-note">{x.label}{x.customer ? ' · ' + phone(x.customer) : ''} · {time}</div>;
   const customer = x.customer ? phone(x.customer) : 'customer';
+  // the number is a link: it opens this customer's conversation; with no chat yet it narrows the feed to that number
+  const num = chat ? <Link className="wa-num" to={'/chats/' + chat} title="Open the conversation">{customer}</Link>
+    : x.customer ? <button type="button" className="wa-num" onClick={() => onPick(x.customer)} title="Show only this number">{customer}</button> : customer;
   return (
     <div className={'wa-row ' + (out ? 'wa-out' : 'wa-in') + (fresh ? ' lv-fresh' : '')}>
-      <div className="wa-meta">{out ? <>{me} <span className="th-arrow">→</span> {customer}</> : <>{customer} <span className="th-arrow">→</span> {me}</>}</div>
+      <div className="wa-meta">{out ? <>{me} <span className="th-arrow">→</span> {num}</> : <>{num} <span className="th-arrow">→</span> {me}</>}</div>
       <div className="wa-bubble">
         <span style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
         <span className="wa-time">{time}<span className={'wa-tick ' + r.status}>{r.status === 'processed' ? '✓✓' : r.status === 'pending' ? '✓' : '!'}</span></span>
@@ -170,7 +173,7 @@ export default function Live() {
     const last = g.items[0]?.x.at;
     if (f.group === 'brand') return <><span className="bd">{g.title?.code ?? '—'}</span><b style={{ fontWeight: 600 }}>{g.title?.name ?? 'No brand yet'}</b></>;
     const b = g.items[0]?.brand ? brandById(g.items[0].brand) : null;                 // a conversation: the brand on one side, the customer on the other
-    return <>{b && <><span className="bd">{b.code}</span><b style={{ fontWeight: 600 }}>{b.name}</b><span className="th-arrow">⇄</span></>}<b style={{ fontWeight: 600 }} className="m">{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b></>;
+    return <>{b && <><span className="bd">{b.code}</span><b style={{ fontWeight: 600 }}>{b.name}</b><span className="th-arrow">⇄</span></>}{(() => { const n = <b style={{ fontWeight: 600 }} className="m">{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b>; const gc = g.items.find((e) => e.r.summary?.conversations?.[0])?.r.summary.conversations[0]; return gc ? <Link className="wa-num" to={'/chats/' + gc} title="Open the conversation">{n}</Link> : n; })()}</>;
   };
 
   // link a channel to a brand number, then replay every call that was waiting for it
@@ -263,7 +266,7 @@ export default function Live() {
               )}
               {items.map((e) => {
                 const d = new Date(e.x.at), key = d.toDateString(), sep = key !== last ? (last = key, <div className="wa-day">{day(d)}</div>) : null;
-                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
+                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} onPick={set('q')} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
               })}
             </div>
           );

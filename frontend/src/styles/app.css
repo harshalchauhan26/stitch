@@ -156,3 +156,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .th-out{align-self:flex-end;background:var(--goldS);border-color:var(--gold);border-top-right-radius:3px}
 .th-who{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--goldT);font-weight:600}
 .th-t{font-size:10px;color:var(--ink3);align-self:flex-end}
+
+.wa-num{all:unset;cursor:pointer;color:var(--goldT);font-weight:600;text-decoration:underline dotted;text-underline-offset:3px}
+.wa-num:hover{text-decoration:underline}
+.wa-num:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:3px}
