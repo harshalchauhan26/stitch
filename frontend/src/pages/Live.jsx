@@ -70,10 +70,11 @@ function Row({ r, x, fresh, onRetry, brand, acct }) {
     <div className={`r lv-r ${fresh ? 'lv-fresh' : ''}`}>
       <span className="lv-t" style={{ display: 'flex', flexDirection: 'column' }}><span className="m">{new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span><span className="mut" style={{ fontSize: 11 }}>{ago(x.at)}</span></span>
       <span className={`lv-d chip ${x.kind === 'in' ? 'grn' : x.kind === 'out' ? 'amb' : ''}`} style={{ justifySelf: 'start' }}>{x.kind === 'in' ? '↓ ' : x.kind === 'out' ? '↑ ' : ''}{x.label}</span>
-      <span className="lv-c m" style={{ fontSize: 12 }}>{x.customer ? phone(x.customer) : '—'}</span>
+      <span className="lv-c" style={{ display: 'flex', flexDirection: 'column' }}>{x.kind !== 'other' && <span className="lv-lab">{x.kind === 'out' ? 'To' : 'From'}</span>}<span className="m" style={{ fontSize: 12 }}>{x.customer ? phone(x.customer) : '—'}</span></span>
       <span className="lv-m" style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
       <span className="lv-ch" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {brand ? <><b style={{ fontWeight: 600 }}>{brand.name}</b>{acct && <span className="m mut" style={{ fontSize: 11 }}>{phone(acct.phone)}</span>}</>
+        {x.kind !== 'other' && (brand || x.channel) && <span className="lv-lab">{x.kind === 'out' ? 'From' : 'To'}</span>}
+        {brand ? <><b style={{ fontWeight: 600 }}>{brand.name}</b>{acct && <span className="m mut" style={{ fontSize: 11 }}>{acct.display_name && acct.display_name !== brand.name ? `${acct.display_name} · ` : ''}{phone(acct.phone)}</span>}</>
           : x.channel ? <><span className="chip amb" style={{ justifySelf: 'start', alignSelf: 'flex-start' }}>Not linked yet</span><span className="m mut" style={{ fontSize: 11 }}>{x.channel.slice(0, 8)}…</span></>
           : <span className="mut" style={{ fontSize: 12 }}>—</span>}
       </span>
@@ -128,7 +129,8 @@ export default function Live() {
   const brandAccount = (e) => {
     const b = e.brand ? brandById(e.brand) : null;
     const list = (b?.whatsapp_accounts ?? []).filter((a) => a.active);
-    return list.find((a) => e.x.channel && a.payperwa_channel_id === e.x.channel) ?? (list.length === 1 ? list[0] : null);
+    const linked = list.filter((a) => a.payperwa_channel_id);
+    return list.find((a) => e.x.channel && a.payperwa_channel_id === e.x.channel) ?? (linked.length === 1 ? linked[0] : list.length === 1 ? list[0] : null);
   };
 
   // filters: the pipeline strip follows the brand filter only, the list follows all of them
@@ -162,7 +164,8 @@ export default function Live() {
   const heading = (g) => {
     const last = g.items[0]?.x.at;
     if (f.group === 'brand') return <><span className="bd">{g.title?.code ?? '—'}</span><b style={{ fontWeight: 600 }}>{g.title?.name ?? 'No brand yet'}</b></>;
-    return <b style={{ fontWeight: 600 }} className="m">{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b>;
+    const b = g.items[0]?.brand ? brandById(g.items[0].brand) : null;                 // a conversation: the brand on one side, the customer on the other
+    return <>{b && <><span className="bd">{b.code}</span><b style={{ fontWeight: 600 }}>{b.name}</b><span className="th-arrow">⇄</span></>}<b style={{ fontWeight: 600 }} className="m">{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b></>;
   };
 
   // link a channel to a brand number, then replay every call that was waiting for it

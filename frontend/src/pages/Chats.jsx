@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { strFromU8, unzipSync } from 'fflate';
 import Suggestions from '../components/Suggestions.jsx';
@@ -70,9 +70,49 @@ function Upload({ onUploaded }) {
   );
 }
 
+// ---------------------------------------------------------------- the conversation, as WhatsApp shows it
+// The customer's messages on the left, the brand's team on the right (replies typed on the phone included), a date line between days,
+// newest at the bottom. Both sides are named in the header: which brand number the chat is on, and which customer.
+function Thread({ conv, brand, acct, client }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [conv.id, conv.messages.length]);
+  let day = null;
+  const team = conv.message_count - conv.customer_message_count;
+  const number = acct ? `${acct.display_name && acct.display_name !== brand?.name ? `${acct.display_name} · ` : ''}${phone(acct.phone)}` : '';
+  return (
+    <>
+      <div className="th-head">
+        {brand && <><span className="bd">{brand.code}</span><b style={{ fontWeight: 600 }}>{brand.name}</b></>}
+        {number && <span className="m mut" style={{ fontSize: 12 }}>{number}</span>}
+        <span className="th-arrow">⇄</span>
+        <b style={{ fontWeight: 600 }}>{client?.name || phone(client?.phone) || 'Customer'}</b>
+        {client?.name && <span className="m mut" style={{ fontSize: 12 }}>{phone(client.phone)}</span>}
+      </div>
+      <span className="mut" style={{ fontSize: 12 }}>{plural(conv.message_count, 'message')} · {conv.customer_message_count} from the customer · {team} from the team</span>
+      <div className="th" ref={ref}>
+        {conv.messages.map((m) => {
+          const d = new Date(m.ts), key = d.toDateString(), out = m.role === 'staff';
+          const sep = key !== day ? (day = key, <div className="th-d">{d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>) : null;
+          return (
+            <Fragment key={m.id}>
+              {sep}
+              <div className={`th-b ${out ? 'th-out' : 'th-in'}`}>
+                {out && <span className="th-who">{m.sender}</span>}
+                <span style={{ overflowWrap: 'anywhere' }}>{m.text || <i>‹{m.media}›</i>}</span>
+                <span className="th-t">{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+              </div>
+            </Fragment>
+          );
+        })}
+        {conv.message_count > conv.messages.length && <span className="mut" style={{ fontSize: 12, textAlign: 'center' }}>… {conv.message_count - conv.messages.length} more messages not shown</span>}
+      </div>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- one chat: read it into a lead, review what came back
-function ChatPanel({ id }) {
-  const { say, refreshSummary } = useApp();
+function ChatPanel({ id, clients }) {
+  const { say, refreshSummary, brandById } = useApp();
   const [conv, setConv] = useState(null);          // the stored chat with its first messages
   const [leads, setLeads] = useState([]);          // the customer's open leads with this brand: what the chat could fill instead of a new lead
   const [users, setUsers] = useState([]);          // for "Owner" when a new lead is created
@@ -83,12 +123,12 @@ function ChatPanel({ id }) {
   const [running, setRunning] = useState(false);   // the model is reading (a few seconds)
   const [busy, setBusy] = useState(false);         // an accept / dismiss request is running
   const [err, setErr] = useState(null);
-  const [showChat, setShowChat] = useState(false);
+  const [showChat, setShowChat] = useState(true);              // the conversation is open by default: it is the point of the page
 
   // load everything this chat needs. The latest earlier run is shown straight away, so a review can be resumed after a refresh.
   useEffect(() => {
-    setConv(null); setRun(null); setErr(null); setShowChat(false);
-    api.conversation(id, { limit: 80 }).then(setConv).catch((e) => say(e.message));
+    setConv(null); setRun(null); setErr(null); setShowChat(true);
+    api.conversation(id, { limit: 500 }).then(setConv).catch((e) => say(e.message));
     // default to filling the customer's open lead when there is one, so a second read does not create a duplicate lead
     api.chatLeads(id).then((l) => { setLeads(l); setTarget(l[0]?.id ?? 'new'); }).catch(() => {});
     api.chatExtractions(id).then((xs) => setRun(xs[0] ?? null)).catch(() => {});
@@ -127,12 +167,7 @@ function ChatPanel({ id }) {
           <span style={{ flexGrow: 1 }} />
           <button type="button" className="btn gh sm" onClick={() => setShowChat((s) => !s)}>{showChat ? 'Hide chat' : 'Show chat'}</button>
         </div>
-        {showChat && (
-          <div style={{ maxHeight: 260, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-            {conv.messages.map((m) => <span key={m.id} style={{ color: m.role === 'staff' ? 'var(--ink3)' : 'var(--ink)' }}><b style={{ fontWeight: 500 }}>{m.sender}</b>: {m.text || `<${m.media}>`}</span>)}
-            {conv.message_count > conv.messages.length && <span className="mut">… {conv.message_count - conv.messages.length} more</span>}
-          </div>
-        )}
+        {showChat && <Thread conv={conv} brand={brandById(conv.brand_id)} acct={brandById(conv.brand_id)?.whatsapp_accounts?.find((a) => a.id === conv.whatsapp_account_id)} client={clients?.get(conv.client_id)} />}
       </section>
 
       {/* choose what to fill and start the read */}
@@ -242,7 +277,7 @@ export default function Chats() {
             {convs && convs.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>No chats yet. Upload an export above.</div>}
           </div>
         </div>
-        <div>{id ? <ChatPanel key={id} id={id} /> : <p className="mut">Pick a chat to read it into a lead.</p>}</div>
+        <div>{id ? <ChatPanel key={id} id={id} clients={clients} /> : <p className="mut">Pick a chat to read it into a lead.</p>}</div>
       </div>
     </div>
   );

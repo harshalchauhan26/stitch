@@ -267,6 +267,8 @@ function WhatsappNumbers({ brand, onSaved }) {
   const [list, setList] = useState(null);
   const [edit, setEdit] = useState({});
   const [add, setAdd] = useState('');
+  const [addName, setAddName] = useState('');
+  const [names, setNames] = useState({});
   const load = useCallback(() => api.whatsappAccounts(brand.id).then(setList).catch((e) => say(e.message)), [brand.id, say]);
   useEffect(() => { load(); }, [load]);
   const run = async (fn, msg) => { try { await fn(); await load(); onSaved?.(); say(msg); } catch (e) { say(e.message); } };
@@ -276,9 +278,12 @@ function WhatsappNumbers({ brand, onSaved }) {
       <div className="lbl">WhatsApp numbers</div>
       {list.map((a) => {
         const v = edit[a.id] ?? a.payperwa_channel_id ?? '';
+        const nameV = names[a.id] ?? a.display_name ?? '';
         return (
           <div key={a.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <b style={{ fontWeight: 600, minWidth: 140 }}>{phone(a.phone)}</b>
+            <input className="inp" value={nameV} onChange={(e) => setNames({ ...names, [a.id]: e.target.value })} placeholder="Name, e.g. Delivery updates" aria-label={`Name for ${a.phone}`} style={{ width: 190 }} />
+            <button type="button" className="btn sm" disabled={!nameV.trim() || nameV.trim() === (a.display_name ?? '')} onClick={() => run(() => api.renameWhatsappAccount(a.id, nameV.trim()), 'Name saved')}>Save name</button>
             <input className="inp" value={v} onChange={(e) => setEdit({ ...edit, [a.id]: e.target.value })} placeholder="PayPerWA channel id" aria-label={`PayPerWA channel id for ${a.phone}`} style={{ width: 240 }} />
             <button type="button" className="btn sm" disabled={v === (a.payperwa_channel_id ?? '')} onClick={() => run(() => api.setPayperwaChannel(a.id, v.trim()), 'Channel saved')}>Save</button>
             <span className="chip">{a.payperwa_channel_id ? 'live messages on' : 'not connected'}</span>
@@ -287,7 +292,8 @@ function WhatsappNumbers({ brand, onSaved }) {
       })}
       <div style={{ display: 'flex', gap: 8 }}>
         <input className="inp" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="+91 98111 00004" aria-label="New WhatsApp number" />
-        <button type="button" className="btn" disabled={!add.trim()} onClick={() => run(() => api.addWhatsappAccount(brand.id, add.trim()), 'Number added').then(() => setAdd(''))}>Add number</button>
+        <input className="inp" value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Name (optional), e.g. Delivery updates" aria-label="Name of the new number" style={{ width: 240 }} />
+        <button type="button" className="btn" disabled={!add.trim()} onClick={() => run(() => api.addWhatsappAccount(brand.id, add.trim(), addName.trim()), 'Number added').then(() => { setAdd(''); setAddName(''); })}>Add number</button>
       </div>
     </section>
   );
