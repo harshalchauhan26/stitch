@@ -6,6 +6,7 @@
 //   POST /whatsapp/payperwa             the same for PayPerWA's webhook (its own format and signature)
 //   PUT  /whatsapp-accounts/:id/payperwa-channel   admin: which PayPerWA channel a number is
 //   GET  /whatsapp/inbound              admin: the latest calls with what happened to each (for the pilot)
+//   GET  /whatsapp/inbound-stats        admin: real totals over every stored call (the list is capped at the latest 100)
 //   POST /whatsapp/inbound/:id/retry    admin: process an unmatched or failed call again (after adding the number to a brand)
 import { Router } from 'express';
 import { HttpError, conflict, notFound } from '../lib/errors.js';
@@ -71,6 +72,18 @@ whatsappRouter.get('/whatsapp/inbound', requireAuth, async (req, res) => {
   if (req.query.status) filter.status = String(req.query.status);
   const rows = await WaInbound.find(filter).sort({ created_at: -1 }).limit(100).lean();
   res.json(rows.map(inboundDto));
+});
+
+// Admin: real totals over EVERY stored call (the list above shows only the latest 100), for the Live feed's pipeline strip
+whatsappRouter.get('/whatsapp/inbound-stats', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const rows = await WaInbound.aggregate([
+    { $match: { tenant_id: { $in: [req.scope.tenantId, null] } } },
+    { $group: { _id: '$status', calls: { $sum: 1 }, stored: { $sum: { $ifNull: ['$summary.stored', 0] } } } },
+  ]);
+  const by = Object.fromEntries(rows.map((r) => [r._id, r]));
+  const n = (s) => by[s]?.calls ?? 0;
+  res.json({ total: rows.reduce((a, r) => a + r.calls, 0), processed: n('processed'), unmatched: n('unmatched'), failed: n('failed'), pending: n('pending'), stored_messages: rows.reduce((a, r) => a + r.stored, 0) });
 });
 
 whatsappRouter.post('/whatsapp/inbound/:id/retry', requireAuth, async (req, res) => {

@@ -158,14 +158,20 @@ async function only(filter) {
 
 // PayPerWA's message.sent (a reply typed on the phone) names no channel, only the customer (seen in the pilot, 27 Nov 2026).
 // So it goes to the PayPerWA number this customer last chatted with. Customers spread over more than one tenant match nothing.
+// A customer the team wrote to FIRST (order updates, "greetings") has no chat yet: then, if exactly ONE PayPerWA number is linked in
+// the whole database, the reply can only be from it, and it is placed there (the customer and their chat are created). With two or more
+// linked numbers it would be a guess, so it waits instead (Live feed, "Waiting").
 // ponytail: a customer talking to two of our brands at once gets the reply on the most recent chat; fine until that happens.
 async function findAccountByCustomer(customer) {
   const clients = await Client.find({ phone_e164: customer }).select('_id tenant_id').lean();
-  if (!clients.length || new Set(clients.map((c) => String(c.tenant_id))).size > 1) return null;
-  const accIds = (await WhatsappAccount.find({ tenant_id: clients[0].tenant_id, payperwa_channel_id: { $type: 'string' }, active: true }).select('_id').lean()).map((a) => a._id);
-  const conv = await Conversation.findOne({ client_id: { $in: clients.map((c) => c._id) }, whatsapp_account_id: { $in: accIds }, status: { $ne: 'archived' } })
-    .sort({ last_msg_at: -1 }).select('whatsapp_account_id').lean();
-  return conv ? WhatsappAccount.findById(conv.whatsapp_account_id).lean() : null;
+  if (new Set(clients.map((c) => String(c.tenant_id))).size > 1) return null;
+  if (clients.length) {
+    const accIds = (await WhatsappAccount.find({ tenant_id: clients[0].tenant_id, payperwa_channel_id: { $type: 'string' }, active: true }).select('_id').lean()).map((a) => a._id);
+    const conv = await Conversation.findOne({ client_id: { $in: clients.map((c) => c._id) }, whatsapp_account_id: { $in: accIds }, status: { $ne: 'archived' } })
+      .sort({ last_msg_at: -1 }).select('whatsapp_account_id').lean();
+    if (conv) return WhatsappAccount.findById(conv.whatsapp_account_id).lean();
+  }
+  return only({ payperwa_channel_id: { $type: 'string' } });                  // exactly one linked number in total, else null
 }
 
 // PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time.

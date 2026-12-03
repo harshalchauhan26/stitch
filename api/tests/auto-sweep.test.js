@@ -44,15 +44,15 @@ after(async () => {
   await t.close();
 });
 
-test('the sweep reads every unread chat once, and places a phone reply that arrived before its customer wrote', async () => {
+test('the sweep reads every unread chat once, including a chat the team started with a phone reply', async () => {
   await call('message.received', A, 'Need a bridal lehenga for 14 Dec');
-  await call('message.sent', B, 'Hi! Following up on your enquiry');           // the team wrote first: no chat for B yet, so it waits
-  assert.equal((await chats()).length, 1);
+  await call('message.sent', B, 'Hi! Following up on your enquiry');           // the team wrote first: one number is linked, so the reply is placed and B's chat is created
+  assert.equal((await chats()).length, 2);
   await call('message.received', B, 'Yes, I want a lehenga for 14 Dec');
   assert.equal(calls, 0, 'nothing has been read yet');
 
   const r = await sweepUnread({ gapMs: 0 });
-  assert.equal(r.replayed, 1, 'the waiting reply was tried again');
+  assert.equal(r.replayed, 0, 'nothing was waiting');
   assert.equal(r.read, 2);
   assert.equal(calls, 2, 'one model call per unread chat');
   assert.equal(rows(await leads()).length, 2, 'a lead for each customer');

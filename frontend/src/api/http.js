@@ -88,6 +88,7 @@ export default {
   conversations: (q) => req('GET', `/conversations${qs(q)}`),                     // stored chats the caller can see
   conversation: (id, q) => req('GET', `/conversations/${id}${qs(q)}`),           // one chat with its first messages (q.limit)
   inbound: () => req('GET', '/whatsapp/inbound'),                                 // admin: the latest webhook calls and what Stitch did with each
+  inboundStats: () => req('GET', '/whatsapp/inbound-stats'),                       // admin: real totals over every stored call (the list is the latest 100)
   retryInbound: (id) => req('POST', `/whatsapp/inbound/${id}/retry`, {}),         // admin: process an unmatched or failed call again
   readUnread: () => req('POST', '/conversations/read-unread', {}),                // admin: read every chat the AI has not read yet, in the background
   uploadChat: (body) => req('POST', '/conversations', body),                      // { whatsapp_account_id, file_name, text, client_phone?, client_name? }

@@ -23,7 +23,7 @@ orgRouter.get('/brands', async (req, res) => {
     Team.find({ tenant_id: tenantId }).select('name brand_ids').lean(),
   ]);
   res.json(brands.map((b) => brandDto(b, {
-    whatsapp_accounts: accounts.filter((a) => String(a.brand_id) === String(b._id)).map((a) => ({ id: a._id, phone: a.phone_e164, display_name: a.display_name, active: a.active })),
+    whatsapp_accounts: accounts.filter((a) => String(a.brand_id) === String(b._id)).map((a) => ({ id: a._id, phone: a.phone_e164, display_name: a.display_name, active: a.active, payperwa_channel_id: a.payperwa_channel_id ?? null })),
     teams: teams.filter((t) => t.brand_ids.some((x) => String(x) === String(b._id))).map((t) => ({ id: t._id, name: t.name })),
   })));
 });

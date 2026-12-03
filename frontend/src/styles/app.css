@@ -111,14 +111,14 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 
 /* Live feed layout. The page is a column in a fixed-height area, so its sections must NOT shrink to fit (they would be squashed and
    clipped); the page scrolls instead. Wide window: six columns. Narrower than 1250px (a half-width browser): each message becomes
-   two lines (time, direction, customer / the message / what Stitch did), the channel column is dropped, and nothing is cut off. */
+   two lines (time, direction, customer / the message / what Stitch did), the brand number sits on its own line, and nothing is cut off. */
 .lv-page > *{flex-shrink:0}
 .lv-r{grid-template-columns:92px 112px 150px minmax(0,1.6fr) 90px 190px;align-items:start}
 .lv-pipe{min-width:0}
 @media (max-width:1250px){
-  .lv-r{grid-template-columns:86px 108px minmax(0,1fr);grid-template-areas:"t d c" "m m m" "s s s";row-gap:6px}
+  .lv-r{grid-template-columns:86px 108px minmax(0,1fr);grid-template-areas:"t d c" "m m m" "b b b" "s s s";row-gap:6px}
   .tbl .lv-h{display:none}
-  .lv-t{grid-area:t}.lv-d{grid-area:d}.lv-c{grid-area:c}.lv-m{grid-area:m}.lv-s{grid-area:s;flex-direction:row!important;flex-wrap:wrap;align-items:center!important}.lv-ch{display:none}
+  .lv-t{grid-area:t}.lv-d{grid-area:d}.lv-c{grid-area:c}.lv-m{grid-area:m}.lv-s{grid-area:s;flex-direction:row!important;flex-wrap:wrap;align-items:center!important}.lv-ch{grid-area:b;flex-direction:row!important;gap:8px;align-items:baseline!important}
   .lv-arrow{display:none}
   .lv-step{flex:1 1 140px}
 }
