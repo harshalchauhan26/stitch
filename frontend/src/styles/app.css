@@ -160,3 +160,4 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .wa-num{all:unset;cursor:pointer;color:var(--goldT);font-weight:600;text-decoration:underline dotted;text-underline-offset:3px}
 .wa-num:hover{text-decoration:underline}
 .wa-num:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:3px}
+.wa-cust{display:grid;grid-template-columns:40px 1fr auto 20px;gap:12px;align-items:center;cursor:pointer}

@@ -97,6 +97,55 @@ function Bubble({ r, x, fresh, onRetry, onPick, brand, acct }) {
   );
 }
 
+// One customer number, WhatsApp-list style. Click it: that customer's gaps, a button to open the chat, and the messages.
+function Customer({ g, brand, open, onToggle, children }) {
+  const chat = g.items.find((e) => e.r.summary?.conversations?.[0])?.r.summary.conversations[0];
+  const [leads, setLeads] = useState(null);                       // the customer's open leads with their gaps; fetched on first open
+  const [msgs, setMsgs] = useState(false);
+  useEffect(() => {
+    if (!open || leads || !chat) return;
+    api.chatLeads(chat).then((ls) => Promise.all(ls.map((l) => api.lead(l.id)))).then(setLeads).catch(() => setLeads([]));
+  }, [open, leads, chat]);
+  const last = g.items[0];
+  const waiting = g.items.filter((e) => e.r.status !== 'processed').length;
+  return (
+    <div className="gp-lead">
+      <div className="r wa-cust" role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}>
+        <span className="wa-avatar"><Icon name="chat" /></span>
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><b className="m" style={{ fontWeight: 600 }}>{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b>{brand && <span className="bd">{brand.code}</span>}{waiting > 0 && <span className="chip amb" style={{ height: 20, fontSize: 11 }}>{waiting} waiting</span>}</span>
+          <span className="mut" style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{last.x.kind === 'out' ? 'You: ' : ''}{last.x.text}</span>
+        </span>
+        <span className="mut" style={{ fontSize: 11, textAlign: 'right' }}>{ago(last.x.at)}<br />{plural(g.items.length, 'message')}</span>
+        <span className="mut"><Icon name={open ? 'up' : 'down'} /></span>
+      </div>
+      {open && (
+        <div className="gp-list">
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {chat ? <Link to={'/chats/' + chat} className="btn sm">View chat</Link> : <span className="mut" style={{ fontSize: 12 }}>No chat yet for this number.</span>}
+            <button type="button" className="btn gh sm" onClick={() => setMsgs((v) => !v)}>{msgs ? 'Hide messages' : 'Show messages'}</button>
+          </div>
+          {chat && !leads && <span className="mut" style={{ fontSize: 12 }}>Loading gaps…</span>}
+          {leads?.length === 0 && <span className="mut" style={{ fontSize: 12 }}>No open lead for this customer yet.</span>}
+          {leads?.map((l) => (
+            <div key={l.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span><b style={{ fontWeight: 500 }}>{l.lead_no}</b> <span className="mut" style={{ fontSize: 12 }}>· {l.stage} · {plural(l.gaps.length, 'gap')}</span> <Link to={'/leads/' + l.id} className="btn gh sm">Open lead</Link></span>
+              {l.gaps.map((x) => (
+                <div key={`${x.field}-${x.item_id ?? ''}`} className="gp-item" style={{ color: x.level === 'blocking' ? 'var(--red)' : 'var(--ink)' }}>
+                  <span className="rd" style={{ background: x.level === 'blocking' ? 'var(--red)' : 'var(--amb)' }} />
+                  <span>{x.item_label ? `${x.item_label}: ` : ''}{x.label}</span>
+                  <span className="mut" style={{ fontSize: 11, marginLeft: 'auto' }}>{x.level === 'blocking' ? 'blocks the next stage' : 'needed'}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+          {msgs && <div className="wa-stream">{children}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Live() {
   const { user, brands, brandById, say } = useApp();
   const [rows, setRows] = useState(null);
@@ -106,7 +155,8 @@ export default function Live() {
   const [err, setErr] = useState(null);
   const [pick, setPick] = useState({});                    // unmatched channel id -> chosen account id
   const [busy, setBusy] = useState(false);
-  const [f, setF] = useState({ q: '', brand: 'all', dir: 'all', stat: 'all', group: 'none' });
+  const [f, setF] = useState({ q: '', brand: 'all', dir: 'all', stat: 'all' });
+  const [openKey, setOpenKey] = useState(null);           // the customer number that is expanded
   const first = useRef(null);                              // ids present at the first load: only rows after that flash as new
   const admin = user?.role === 'admin';
   const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
@@ -157,24 +207,12 @@ export default function Live() {
   const unmatchedChannels = [...new Set(all.filter((e) => e.r.status === 'unmatched').flatMap((e) => e.r.summary?.unmatched_channels ?? []))];
   const secs = tick ? Math.max(0, Math.round((Date.now() - tick) / 1000)) : null;
 
-  // groups: by brand (calls with no brand yet last) or by customer; each keeps the newest first order the API gave
+  // one entry per customer number, the newest message first (the API already gives newest first)
   const groups = (() => {
-    if (f.group === 'none') return [{ key: 'all', title: null, items: list }];
     const m = new Map();
-    for (const e of list) {
-      const key = f.group === 'brand' ? (e.brand ?? 'none') : (e.x.customer ?? 'unknown');
-      if (!m.has(key)) m.set(key, []);
-      m.get(key).push(e);
-    }
-    const out = [...m].map(([key, items]) => ({ key, items, title: f.group === 'brand' ? (key === 'none' ? null : brandById(key)) : key }));
-    return out.sort((a, b) => (f.group === 'brand' ? (a.key === 'none') - (b.key === 'none') : 0));
+    for (const e of list) { const key = e.x.customer ?? 'unknown'; if (!m.has(key)) m.set(key, []); m.get(key).push(e); }
+    return [...m].map(([key, items]) => ({ key, items }));
   })();
-  const heading = (g) => {
-    const last = g.items[0]?.x.at;
-    if (f.group === 'brand') return <><span className="bd">{g.title?.code ?? '—'}</span><b style={{ fontWeight: 600 }}>{g.title?.name ?? 'No brand yet'}</b></>;
-    const b = g.items[0]?.brand ? brandById(g.items[0].brand) : null;                 // a conversation: the brand on one side, the customer on the other
-    return <>{b && <><span className="bd">{b.code}</span><b style={{ fontWeight: 600 }}>{b.name}</b><span className="th-arrow">⇄</span></>}{(() => { const n = <b style={{ fontWeight: 600 }} className="m">{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b>; const gc = g.items.find((e) => e.r.summary?.conversations?.[0])?.r.summary.conversations[0]; return gc ? <Link className="wa-num" to={'/chats/' + gc} title="Open the conversation">{n}</Link> : n; })()}</>;
-  };
 
   // link a channel to a brand number, then replay every call that was waiting for it
   const link = async (channel) => {
@@ -243,32 +281,23 @@ export default function Live() {
         </select>
         <Seg label="Direction" value={f.dir} onChange={set('dir')} options={[['all', 'All'], ['in', '↓ Received'], ['out', '↑ Sent']]} />
         <Seg label="Status" value={f.stat} onChange={set('stat')} options={[['all', 'Any status'], ['chat', 'In a chat'], ['waiting', 'Waiting'], ['failed', 'Failed']]} />
-        <span className="mut" style={{ fontSize: 12, marginLeft: 6 }}>Group by</span>
-        <Seg label="Group by" value={f.group} onChange={set('group')} options={[['none', 'None'], ['brand', 'Brand'], ['customer', 'Customer']]} />
         {filtering && <button type="button" className="btn gh sm" onClick={() => setF((p) => ({ ...p, q: '', brand: 'all', dir: 'all', stat: 'all' }))}>Clear filters</button>}
         <span style={{ flexGrow: 1 }} />
         <span className="mut" style={{ fontSize: 12 }}>{filtering ? `${list.length} of the latest ${all.length}` : stats && stats.total > all.length ? `latest ${all.length} of ${stats.total}` : plural(all.length, 'message')}</span>
       </section>
 
-      {/* the feed as a WhatsApp stream: newest first, a date line between days; grouped by customer it reads as a chat (oldest first) */}
-      <div className="wa-stream">
+      {/* one row per customer number; click one for its gaps, the chat and the messages */}
+      <div className="tbl gp">
         {groups.map((g) => {
-          const items = f.group === 'customer' ? g.items.slice().reverse() : g.items;
+          const items = g.items.slice().reverse();
           let last = null;
           return (
-            <div key={g.key} className="wa-group">
-              {(g.title !== null || f.group !== 'none') && (
-                <div className="wa-head">
-                  <span className="wa-avatar"><Icon name="chat" /></span>
-                  <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{heading(g)}</span>
-                  <span className="mut" style={{ fontSize: 12, marginLeft: 'auto' }}>{plural(g.items.length, 'message')} · last {ago(g.items[0].x.at)}</span>
-                </div>
-              )}
+            <Customer key={g.key} g={g} brand={g.items[0].brand ? brandById(g.items[0].brand) : null} open={openKey === g.key} onToggle={() => setOpenKey(openKey === g.key ? null : g.key)}>
               {items.map((e) => {
                 const d = new Date(e.x.at), key = d.toDateString(), sep = key !== last ? (last = key, <div className="wa-day">{day(d)}</div>) : null;
                 return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} onPick={set('q')} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
               })}
-            </div>
+            </Customer>
           );
         })}
         {rows && all.length === 0 && <div className="wa-note">Nothing has arrived yet. Send a WhatsApp message to the connected number and it will appear here within seconds.</div>}
