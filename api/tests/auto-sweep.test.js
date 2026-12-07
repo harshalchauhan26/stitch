@@ -131,6 +131,6 @@ test('the button works even with AUTO_READ=off (that only stops the automatic re
   const saved = process.env.GROQ_API_KEY; delete process.env.GROQ_API_KEY;
   const none = await t.api('POST', '/conversations/read-unread', {}, org.admin);
   assert.equal(none.body.started, false);
-  assert.match(none.body.reason, /GROQ_API_KEY is not set/);
+  assert.match(none.body.reason, /GROQ_API_KEY \(or GEMINI_API_KEY\) is not set/);
   if (saved) process.env.GROQ_API_KEY = saved;
 });

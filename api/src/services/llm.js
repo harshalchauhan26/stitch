@@ -37,7 +37,7 @@ export async function complete({ system, user }) {
   // Google's Gemini through its OpenAI-compatible endpoint (a free key from Google AI Studio works). When GEMINI_API_KEY is set it is the
   // FIRST choice and the Groq models above are the backups; without it, Groq alone as before.
   const gemini = process.env.GEMINI_API_KEY ? { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: process.env.GEMINI_API_KEY } : null;
-  const targets = [...(gemini ? [{ ...gemini, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' }] : []), ...(key ? models.map((m) => ({ model: m, url: 'https://api.groq.com/openai/v1/chat/completions', key })) : [])];
+  const targets = [...(gemini ? [{ ...gemini, model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }] : []), ...(key ? models.map((m) => ({ model: m, url: 'https://api.groq.com/openai/v1/chat/completions', key })) : [])];
   let model = targets[0].model, target = targets[0];
   const request = () => fetch(target.url, {
     method: 'POST', signal: AbortSignal.timeout(60_000),
@@ -65,8 +65,7 @@ export async function complete({ system, user }) {
       await new Promise((ok) => setTimeout(ok, wait));
       res = await request();
     }
-    if (res.status !== 429 && res.status !== 404) break;               // worked, or failed for another reason: do not switch model
-    if (res.status === 404 && !/model_not_found/.test(await res.clone().text().catch(() => ''))) break;   // 404 only means "this account cannot use that model" when it says so
+    if (res.status !== 429 && res.status !== 404) break;               // worked, or failed for another reason: do not switch model (404 = this account cannot use that model: try the next)
    }
   } catch (e) { throw new HttpError(502, `Could not reach Groq: ${e.message}`, { code: 'llm_error' }); }
   if (!res.ok) {
@@ -74,7 +73,7 @@ export async function complete({ system, user }) {
     const body = (res.status === 429 ? (() => { try { return JSON.parse(raw).error.message; } catch { return raw; } })() : raw).slice(0, 300);   // 429: just Groq's sentence, not the JSON around it
     // 404 model_not_found: the key is fine but its Groq organisation cannot use this model. The fix is a setting, so say so.
     const hint = /model_not_found/.test(body) ? ` To fix it, set GROQ_MODEL to a model your Groq account can use (for example openai/gpt-oss-120b; the list is in the Groq console, Playground).` : '';
-    throw new HttpError(502, `Groq answered ${res.status}: ${body}${hint}`, { code: res.status === 429 ? 'llm_rate_limited' : /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });
+    throw new HttpError(502, `${/google/.test(target.url) ? 'Gemini' : 'Groq'} (${model}) answered ${res.status}: ${body}${hint}`, { code: res.status === 429 ? 'llm_rate_limited' : /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });
   }
   const j = await res.json();
   // finish_reason 'length' means the answer hit max_tokens and the JSON is incomplete: reported as cutOff by the caller

@@ -47,7 +47,15 @@ test('with a Gemini key, Gemini goes first and the Groq models are the backups',
   globalThis.fetch = async (u, o) => { tried.push(new URL(u).host + ' ' + JSON.parse(o.body).model); return new URL(u).host.includes('groq') || tried.length > 1 ? reply(200, OK) : reply(429, 'try again in 5h'); };
   const r = await complete({ system: 's', user: 'u' });
   for (const k of ['GROQ_MODEL', 'GROQ_FALLBACK_MODELS', 'GEMINI_API_KEY']) delete process.env[k];
-  assert.deepEqual(tried, ['generativelanguage.googleapis.com gemini-2.5-flash', 'api.groq.com big']);
+  assert.deepEqual(tried, ['generativelanguage.googleapis.com gemini-3.5-flash-lite', 'api.groq.com big']);
+  assert.equal(r.model, 'big');
+});
+
+test('a 404 from Gemini (model no longer offered) moves on to Groq', async () => {
+  process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big'; process.env.GEMINI_API_KEY = 'g';
+  globalThis.fetch = async (u) => (new URL(u).host.includes('google') ? reply(404, '[{"error":{"code":404,"message":"This model is no longer available to new users"}}]') : reply(200, OK));
+  const r = await complete({ system: 's', user: 'u' });
+  for (const k of ['GROQ_MODEL', 'GEMINI_API_KEY']) delete process.env[k];
   assert.equal(r.model, 'big');
 });
 
