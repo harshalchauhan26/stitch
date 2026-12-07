@@ -5,7 +5,7 @@ import { HttpError } from '../lib/errors.js';
 
 let override = null;
 export const setLlm = (fn) => { override = fn; };
-export const llmReady = () => Boolean(override || process.env.GROQ_API_KEY);
+export const llmReady = () => Boolean(override || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY);
 
 const MAX_WAIT_MS = Number(process.env.LLM_MAX_WAIT_MS ?? 20_000);
 /** How long Groq asks us to wait: the retry-after header (seconds), else "try again in 1m7.5s" / "7.5s" in the message. Default 5 s. */
@@ -29,15 +29,19 @@ export function retryAfterMs(res, body) {
 export async function complete({ system, user }) {
   if (override) { const r = await override({ system, user }); return typeof r === 'string' ? { text: r, model: 'mock' } : r; }
   const key = process.env.GROQ_API_KEY;
-  if (!key) throw new HttpError(503, 'GROQ_API_KEY is not set, so chats cannot be read yet', { code: 'llm_not_configured' });
+  if (!key && !process.env.GEMINI_API_KEY) throw new HttpError(503, 'GROQ_API_KEY (or GEMINI_API_KEY) is not set, so chats cannot be read yet', { code: 'llm_not_configured' });
   const primary = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
   // Groq's daily token limit is per model: when the main model is out for the day, the next one in GROQ_FALLBACK_MODELS (comma list) takes over.
   // ponytail: the first model is tried again on every call; a cache of "out until X" would save one rejected call each time.
   const models = [primary, ...(process.env.GROQ_FALLBACK_MODELS ?? 'openai/gpt-oss-20b,llama-3.3-70b-versatile,llama-3.1-8b-instant').split(',').map((m) => m.trim()).filter((m) => m && m !== primary)];
-  let model = primary;
-  const request = () => fetch('https://api.groq.com/openai/v1/chat/completions', {
+  // Google's Gemini through its OpenAI-compatible endpoint (a free key from Google AI Studio works). When GEMINI_API_KEY is set it is the
+  // FIRST choice and the Groq models above are the backups; without it, Groq alone as before.
+  const gemini = process.env.GEMINI_API_KEY ? { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: process.env.GEMINI_API_KEY } : null;
+  const targets = [...(gemini ? [{ ...gemini, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' }] : []), ...(key ? models.map((m) => ({ model: m, url: 'https://api.groq.com/openai/v1/chat/completions', key })) : [])];
+  let model = targets[0].model, target = targets[0];
+  const request = () => fetch(target.url, {
     method: 'POST', signal: AbortSignal.timeout(60_000),
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${target.key}`, 'content-type': 'application/json' },
     // temperature 0: the same chat should give the same answer. response_format json_object: Groq only answers with JSON.
     // The answer counts against Groq's tokens-per-minute limit too, so it is capped (EXTRACT_MAX_TOKENS to change).
     // gpt-oss models "think" before answering; low effort keeps that thinking from eating the answer's token budget.
@@ -49,8 +53,8 @@ export async function complete({ system, user }) {
   });
   let res;
   try {
-   for (const m of models) {
-    model = m;
+   for (target of targets) {
+    model = target.model;
     res = await request();
     // 429 = Groq's per-minute limit. It says how long to wait ("try again in 7.5s"): wait that long and retry, up to twice.
     // A long wait (the daily limit, minutes or hours) is not waited for: it fails at once with llm_rate_limited.

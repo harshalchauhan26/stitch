@@ -407,7 +407,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
  * (a read takes seconds and there can be dozens, so the request must not wait for them). One company's chats only.
  */
 export async function readUnreadNow(tenantId) {
-  if (!llmReady()) return { started: false, unread: 0, reason: 'GROQ_API_KEY is not set, so chats cannot be read yet' };
+  if (!llmReady()) return { started: false, unread: 0, reason: 'GROQ_API_KEY (or GEMINI_API_KEY) is not set, so chats cannot be read yet' };
   if (sweeping) return { started: false, unread: await Conversation.countDocuments(unreadFilter(tenantId)), reason: 'A read of all chats is already running' };
   const unread = await Conversation.countDocuments(unreadFilter(tenantId));
   if (unread) sweepUnread({ tenantId, manual: true }).then((r) => console.log('manual read of unread chats:', JSON.stringify(r))).catch((e) => console.error('manual read:', e?.message ?? e));

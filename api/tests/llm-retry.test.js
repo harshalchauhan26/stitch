@@ -41,6 +41,16 @@ test('a model that is out for the day hands over to the fallback model', async (
   assert.equal(r.model, 'openai/gpt-oss-20b');
 });
 
+test('with a Gemini key, Gemini goes first and the Groq models are the backups', async () => {
+  process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big'; process.env.GROQ_FALLBACK_MODELS = 'small'; process.env.GEMINI_API_KEY = 'g';
+  const tried = [];
+  globalThis.fetch = async (u, o) => { tried.push(new URL(u).host + ' ' + JSON.parse(o.body).model); return new URL(u).host.includes('groq') || tried.length > 1 ? reply(200, OK) : reply(429, 'try again in 5h'); };
+  const r = await complete({ system: 's', user: 'u' });
+  for (const k of ['GROQ_MODEL', 'GROQ_FALLBACK_MODELS', 'GEMINI_API_KEY']) delete process.env[k];
+  assert.deepEqual(tried, ['generativelanguage.googleapis.com gemini-2.5-flash', 'api.groq.com big']);
+  assert.equal(r.model, 'big');
+});
+
 test('three fallbacks are tried in order, then it gives up as llm_rate_limited', async () => {
   process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big';
   const tried = [];
