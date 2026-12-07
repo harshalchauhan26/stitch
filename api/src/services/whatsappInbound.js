@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
 import { decide, extractFromChat } from './extraction.js';
 import { llmReady } from './llm.js';
+import { alertAdmins } from './alerts.js';
 import { loadScope } from './scope.js';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -303,6 +304,7 @@ export function drainInbound() {
         const attempts = row.attempts + 1;
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', error: String(e?.message ?? e).slice(0, 500) }, $inc: { attempts: 1 } });
         console.error('whatsapp inbound:', e?.message ?? e);
+        if (attempts >= MAX_ATTEMPTS) await alertAdmins({ kind: 'payperwa', title: 'A PayPerWA message could not be processed', detail: String(e?.message ?? e).slice(0, 200), link: '/live' });
         if (attempts < MAX_ATTEMPTS) break;                  // leave it for the next kick instead of spinning on it
       }
       n++;
@@ -353,7 +355,12 @@ export async function autoRead(conversationId) {
   const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
   const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] })
     .sort({ updated_at: -1 }).select('_id').lean();
-  return extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true });
+  try { return await extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true }); }
+  catch (e) {
+    // the model side failed (limit reached, key or model wrong, Groq down): the admins hear about it, since nobody is watching an automatic read
+    if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: /429|rate|limit|quota/i.test(e.message) ? 'The AI agent hit its limit' : 'The AI agent is failing', detail: e.message.slice(0, 250), link: '/chats' });
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- the catch-up sweep (every 4 hours)
