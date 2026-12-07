@@ -7,6 +7,16 @@ let override = null;
 export const setLlm = (fn) => { override = fn; };
 export const llmReady = () => Boolean(override || process.env.GROQ_API_KEY);
 
+const MAX_WAIT_MS = Number(process.env.LLM_MAX_WAIT_MS ?? 20_000);
+/** How long Groq asks us to wait: the retry-after header (seconds), else "try again in 1m7.5s" / "7.5s" in the message. Default 5 s. */
+export function retryAfterMs(res, body) {
+  const h = Number(res.headers?.get?.('retry-after'));
+  if (h > 0) return Math.ceil(h * 1000) + 250;
+  const m = /try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i.exec(body);
+  if (m && (m[1] || m[2] || m[3])) return Math.ceil(((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 1000) + 250;
+  return 5000;
+}
+
 /**
  * { system, user } -> { text, model, cutOff }. The model must answer with a JSON object.
  * Settings come from the environment (api/.env), see .env.example:
@@ -21,26 +31,36 @@ export async function complete({ system, user }) {
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new HttpError(503, 'GROQ_API_KEY is not set, so chats cannot be read yet', { code: 'llm_not_configured' });
   const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  const request = () => fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST', signal: AbortSignal.timeout(60_000),
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    // temperature 0: the same chat should give the same answer. response_format json_object: Groq only answers with JSON.
+    // The answer counts against Groq's tokens-per-minute limit too, so it is capped (EXTRACT_MAX_TOKENS to change).
+    // gpt-oss models "think" before answering; low effort keeps that thinking from eating the answer's token budget.
+    body: JSON.stringify({
+      model, temperature: 0, response_format: { type: 'json_object' }, max_tokens: Number(process.env.EXTRACT_MAX_TOKENS) || 2500,
+      ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low' } : {}),
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    }),
+  });
   let res;
   try {
-    res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.timeout(60_000),
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      // temperature 0: the same chat should give the same answer. response_format json_object: Groq only answers with JSON.
-      // The answer counts against Groq's tokens-per-minute limit too, so it is capped (EXTRACT_MAX_TOKENS to change).
-      // gpt-oss models "think" before answering; low effort keeps that thinking from eating the answer's token budget.
-      body: JSON.stringify({
-        model, temperature: 0, response_format: { type: 'json_object' }, max_tokens: Number(process.env.EXTRACT_MAX_TOKENS) || 2500,
-        ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low' } : {}),
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
-    });
+    res = await request();
+    // 429 = Groq's per-minute limit. It says how long to wait ("try again in 7.5s"): wait that long and retry, up to twice.
+    // A long wait (the daily limit, minutes or hours) is not waited for: it fails at once with llm_rate_limited.
+    for (let i = 0; i < 2 && res.status === 429; i++) {
+      const body = await res.clone().text().catch(() => '');
+      const wait = retryAfterMs(res, body);
+      if (wait > MAX_WAIT_MS) break;
+      await new Promise((ok) => setTimeout(ok, wait));
+      res = await request();
+    }
   } catch (e) { throw new HttpError(502, `Could not reach Groq: ${e.message}`, { code: 'llm_error' }); }
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).slice(0, 300);
     // 404 model_not_found: the key is fine but its Groq organisation cannot use this model. The fix is a setting, so say so.
     const hint = /model_not_found/.test(body) ? ` To fix it, set GROQ_MODEL to a model your Groq account can use (for example openai/gpt-oss-120b; the list is in the Groq console, Playground).` : '';
-    throw new HttpError(502, `Groq answered ${res.status}: ${body}${hint}`, { code: /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });
+    throw new HttpError(502, `Groq answered ${res.status}: ${body}${hint}`, { code: res.status === 429 ? 'llm_rate_limited' : /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });
   }
   const j = await res.json();
   // finish_reason 'length' means the answer hit max_tokens and the JSON is incomplete: reported as cutOff by the caller

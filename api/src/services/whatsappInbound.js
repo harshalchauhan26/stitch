@@ -369,8 +369,8 @@ export async function autoRead(conversationId) {
 // whatever happened: a key added later, a restart or deploy that dropped a waiting read, chats replayed after a brand was set
 // up, a Groq outage. It needs no state of its own: a chat is "unread" when it has a message newer than its ai_read_at.
 //   1. waiting calls (a phone reply whose customer had no chat yet, a failed call) are tried again: the customer's chat may exist now
-//   2. every unread chat is read, oldest first, one at a time with a pause between (Groq's free tier allows 8,000 tokens a minute)
-// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (15000 between reads), AUTO_READ_MAX (50 chats per sweep, the rest next time).
+//   2. every unread chat is read, oldest first, one at a time with a pause between (Groq's free tier allows 8,000 tokens a minute; one read a minute fits)
+// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (60000 between reads), AUTO_READ_MAX (50 chats per sweep, the rest next time).
 // ponytail: a late-arriving OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
 // Chats the AI has not read up to their last message (one company's when tenantId is given, else all)
 const unreadFilter = (tenantId) => ({
@@ -381,7 +381,7 @@ const unreadFilter = (tenantId) => ({
 
 let sweeping = false;
 // manual: the "Read all unread chats" button. It still needs a key, but works with AUTO_READ=off (that only stops the automatic reads).
-export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 15_000), max = Number(process.env.AUTO_READ_MAX ?? 50), tenantId = null, manual = false } = {}) {
+export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 60_000), max = Number(process.env.AUTO_READ_MAX ?? 50), tenantId = null, manual = false } = {}) {
   const out = { replayed: 0, read: 0, failed: 0, left: 0 };
   if (sweeping) return { ...out, skipped: 'a sweep is already running' };
   sweeping = true;
@@ -395,7 +395,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
     out.left = Math.max(0, (await Conversation.countDocuments(unread)) - chats.length);
     for (const [i, c] of chats.entries()) {
       try { await autoRead(c._id); out.read++; }
-      catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (e?.code === 'llm_not_configured') break; }
+      catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (['llm_not_configured', 'llm_rate_limited'].includes(e?.extra?.code)) break; }   // no key, or Groq's limit is out: the rest wait for the next sweep
       if (gapMs && i < chats.length - 1) await new Promise((ok) => setTimeout(ok, gapMs));
     }
     return out;
