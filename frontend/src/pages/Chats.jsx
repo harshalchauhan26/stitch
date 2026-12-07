@@ -238,6 +238,13 @@ export default function Chats() {
       if (r.started) { setTimeout(load, 20_000); setTimeout(load, 60_000); }
     } catch (e) { say(e.message); } finally { setReading(false); }
   };
+  const [accepting, setAccepting] = useState(false);
+  const acceptAll = async () => {
+    if (!window.confirm("Save every pending AI suggestion to its lead now?")) return;
+    setAccepting(true);
+    try { const r = await api.acceptAll(); say(r.runs ? `${plural(r.applied, 'value')} saved from ${plural(r.runs, 'chat')}${r.failed ? `, ${r.failed} could not be applied` : ''}` : 'Nothing pending'); }
+    catch (e) { say(e.message); } finally { setAccepting(false); }
+  };
   const GRID ='minmax(0,1.4fr) 60px 90px 110px 110px';
 
   return (
@@ -253,6 +260,12 @@ export default function Chats() {
           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
             <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : 'Read all unread chats now'}</button>
             <span className="mut" style={{ fontSize: 11 }}>Otherwise the AI reads new chats by itself every 4 hours</span>
+          </span>
+        )}
+        {user?.role === 'admin' && (
+          <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <button type="button" className="btn" disabled={accepting} onClick={acceptAll}>{accepting ? 'Saving…' : 'Accept all AI changes'}</button>
+            <span className="mut" style={{ fontSize: 11 }}>Unreviewed suggestions are accepted automatically after 3 hours</span>
           </span>
         )}
       </div>

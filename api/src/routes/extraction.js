@@ -5,6 +5,7 @@
 //   POST /conversations/:id/extract         run the model over a chat      body: { lead_id } | { create_lead: true, owner_id?, confirm_new_purchase? }
 //   GET  /conversations/:id/extractions     the runs made on a chat (latest first), to resume a review
 //   GET  /leads/:id/extractions             the runs made for a lead, shown in the lead drawer
+//   POST /extractions/accept-all           admin: accept every pending suggestion of every run now (unreviewed ones are also accepted after 3 hours)
 //   POST /extractions/:id/accept            save pending suggestions through the normal lead edit   body: { suggestion_ids? } (none = all)
 //   POST /extractions/:id/dismiss           throw pending suggestions away                          body: { suggestion_ids? }
 //
@@ -16,7 +17,7 @@ import { getConversation } from '../services/conversations.js';
 import { decide, extractFromChat, extractionDto } from '../services/extraction.js';
 import { getLead } from '../services/leads.js';
 import { requireRole } from '../services/scope.js';
-import { readUnreadNow } from '../services/whatsappInbound.js';
+import { acceptPending, readUnreadNow } from '../services/whatsappInbound.js';
 
 export const extractionRouter = Router();
 
@@ -39,5 +40,9 @@ extractionRouter.get('/leads/:id/extractions', async (req, res) => {
   res.json((await Extraction.find({ tenant_id: req.scope.tenantId, lead_id: lead._id }).sort({ created_at: -1 }).limit(10).lean()).map(extractionDto));
 });
 
+extractionRouter.post('/extractions/accept-all', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  res.json(await acceptPending({ tenantId: req.scope.tenantId }));
+});
 extractionRouter.post('/extractions/:id/accept', async (req, res) => res.json(await decide(req.scope, req.params.id, req.body, 'accept')));
 extractionRouter.post('/extractions/:id/dismiss', async (req, res) => res.json(await decide(req.scope, req.params.id, req.body, 'dismiss')));

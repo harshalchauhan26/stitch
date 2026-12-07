@@ -97,6 +97,7 @@ export default {
   extract: (id, body) => req('POST', `/conversations/${id}/extract`, body),       // { lead_id } or { create_lead: true, owner_id?, confirm_new_purchase? }
   chatExtractions: (id) => req('GET', `/conversations/${id}/extractions`),        // earlier reads of this chat, latest first
   leadExtractions: (id) => req('GET', `/leads/${id}/extractions`),                // earlier reads for this lead (the drawer shows the one with pending values)
+  acceptAll: () => req('POST', '/extractions/accept-all', {}),                      // admin: accept every pending AI suggestion now
   acceptExtraction: (id, ids) => req('POST', `/extractions/${id}/accept`, { suggestion_ids: ids }),    // ids omitted = all pending
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),
 

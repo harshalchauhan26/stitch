@@ -20,8 +20,8 @@
 // The payload shapes follow Meta's Cloud API webhook reference; the raw payloads are kept so the first real ones from the pilot
 // can be checked against this code.
 import crypto from 'node:crypto';
-import { Brand, Client, Conversation, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { extractFromChat } from './extraction.js';
+import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
+import { decide, extractFromChat } from './extraction.js';
 import { llmReady } from './llm.js';
 import { loadScope } from './scope.js';
 
@@ -437,4 +437,39 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
   }
   if (urlKey && key && safeEqual(key, urlKey)) return null;
   return 'bad_signature';
+}
+
+// ---------------------------------------------------------------- accepting the AI's suggestions
+
+/**
+ * Accepts every pending AI suggestion (the "Accept all" button), or only those of runs older than olderThanHours (the automatic
+ * pass: a person has had that long to review, after that the AI's values are saved). Goes through decide(), so each value is an
+ * ordinary lead edit with the chat as its source, and ones that no longer fit are marked failed. One company's when tenantId is given.
+ */
+export async function acceptPending({ tenantId = null, olderThanHours = 0 } = {}) {
+  const out = { runs: 0, applied: 0, failed: 0 };
+  const runs = await Extraction.find({
+    ...(tenantId ? { tenant_id: tenantId } : {}),
+    'suggestions.status': 'pending',
+    ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
+  }).select('_id tenant_id').lean();
+  const scopes = new Map();                                                                  // one admin scope per company
+  for (const r of runs) {
+    try {
+      const key = String(r.tenant_id);
+      if (!scopes.has(key)) { const a = await User.findOne({ tenant_id: r.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 }); scopes.set(key, a ? await loadScope(a) : null); }
+      if (!scopes.get(key)) continue;
+      const d = await decide(scopes.get(key), r._id, {}, 'accept');
+      out.runs++; out.applied += d.applied; out.failed += d.failed;
+    } catch (e) { if (e.status !== 400) console.error('accept pending:', e?.message ?? e); }     // 400 = nothing left pending (someone just decided it)
+  }
+  return out;
+}
+
+/** Every 15 minutes: save the AI's suggestions nobody reviewed within AUTO_ACCEPT_AFTER_HOURS (default 3). AUTO_ACCEPT=off stops it. */
+export function startAutoAccept() {
+  if (process.env.AUTO_ACCEPT === 'off') return;
+  const hours = Number(process.env.AUTO_ACCEPT_AFTER_HOURS) || 3;
+  const run = () => acceptPending({ olderThanHours: hours }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
+  setInterval(run, 15 * 60_000).unref();
 }
