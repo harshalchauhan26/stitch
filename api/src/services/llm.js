@@ -30,7 +30,11 @@ export async function complete({ system, user }) {
   if (override) { const r = await override({ system, user }); return typeof r === 'string' ? { text: r, model: 'mock' } : r; }
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new HttpError(503, 'GROQ_API_KEY is not set, so chats cannot be read yet', { code: 'llm_not_configured' });
-  const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  const primary = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  // Groq's daily token limit is per model: when the main model is out for the day, the next one in GROQ_FALLBACK_MODELS (comma list) takes over.
+  // ponytail: the first model is tried again on every call; a cache of "out until X" would save one rejected call each time.
+  const models = [primary, ...(process.env.GROQ_FALLBACK_MODELS ?? 'openai/gpt-oss-20b,llama-3.3-70b-versatile,llama-3.1-8b-instant').split(',').map((m) => m.trim()).filter((m) => m && m !== primary)];
+  let model = primary;
   const request = () => fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(60_000),
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -45,6 +49,8 @@ export async function complete({ system, user }) {
   });
   let res;
   try {
+   for (const m of models) {
+    model = m;
     res = await request();
     // 429 = Groq's per-minute limit. It says how long to wait ("try again in 7.5s"): wait that long and retry, up to twice.
     // A long wait (the daily limit, minutes or hours) is not waited for: it fails at once with llm_rate_limited.
@@ -55,9 +61,13 @@ export async function complete({ system, user }) {
       await new Promise((ok) => setTimeout(ok, wait));
       res = await request();
     }
+    if (res.status !== 429 && res.status !== 404) break;               // worked, or failed for another reason: do not switch model
+    if (res.status === 404 && !/model_not_found/.test(await res.clone().text().catch(() => ''))) break;   // 404 only means "this account cannot use that model" when it says so
+   }
   } catch (e) { throw new HttpError(502, `Could not reach Groq: ${e.message}`, { code: 'llm_error' }); }
   if (!res.ok) {
-    const body = (await res.text().catch(() => '')).slice(0, 300);
+    const raw = await res.text().catch(() => '');
+    const body = (res.status === 429 ? (() => { try { return JSON.parse(raw).error.message; } catch { return raw; } })() : raw).slice(0, 300);   // 429: just Groq's sentence, not the JSON around it
     // 404 model_not_found: the key is fine but its Groq organisation cannot use this model. The fix is a setting, so say so.
     const hint = /model_not_found/.test(body) ? ` To fix it, set GROQ_MODEL to a model your Groq account can use (for example openai/gpt-oss-120b; the list is in the Groq console, Playground).` : '';
     throw new HttpError(502, `Groq answered ${res.status}: ${body}${hint}`, { code: res.status === 429 ? 'llm_rate_limited' : /model_not_found/.test(body) ? 'llm_model_not_found' : 'llm_error' });

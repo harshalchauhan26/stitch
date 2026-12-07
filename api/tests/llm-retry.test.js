@@ -22,10 +22,30 @@ test('a short 429 is waited out and retried', async () => {
   assert.equal(calls, 2);
 });
 
-test('a long 429 fails at once as llm_rate_limited', async () => {
-  process.env.GROQ_API_KEY = 'x';
+test('a long 429 with no fallback fails at once as llm_rate_limited', async () => {
+  process.env.GROQ_API_KEY = 'x'; process.env.GROQ_FALLBACK_MODELS = '';
   let calls = 0;
   globalThis.fetch = async () => { calls++; return reply(429, 'Rate limit reached for tokens per day. Please try again in 2h3m1s'); };
   await assert.rejects(complete({ system: 's', user: 'u' }), (e) => e.extra.code === 'llm_rate_limited');
+  delete process.env.GROQ_FALLBACK_MODELS;
   assert.equal(calls, 1);
+});
+
+test('a model that is out for the day hands over to the fallback model', async () => {
+  process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big';
+  const tried = [];
+  globalThis.fetch = async (_u, o) => { const m = JSON.parse(o.body).model; tried.push(m); return m === 'big' ? reply(429, { error: { message: 'tokens per day (TPD): Limit 200000. Please try again in 2h3m1s' } }) : reply(200, OK); };
+  const r = await complete({ system: 's', user: 'u' });
+  delete process.env.GROQ_MODEL;
+  assert.deepEqual(tried, ['big', 'openai/gpt-oss-20b']);
+  assert.equal(r.model, 'openai/gpt-oss-20b');
+});
+
+test('three fallbacks are tried in order, then it gives up as llm_rate_limited', async () => {
+  process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big';
+  const tried = [];
+  globalThis.fetch = async (_u, o) => { tried.push(JSON.parse(o.body).model); return reply(429, 'try again in 5h'); };
+  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => e.extra.code === 'llm_rate_limited');
+  delete process.env.GROQ_MODEL;
+  assert.deepEqual(tried, ['big', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
 });
