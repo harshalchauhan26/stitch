@@ -13,7 +13,7 @@ export const integrationsRouter = Router();
 // ---------- products (the brand's catalogue) ----------
 const productDto = (p) => ({
   id: p._id, brand_id: p.brand_id, sku: p.sku, name: p.name, category: p.category, base_price: p.base_price, currency: p.currency,
-  customisable_fields: p.customisable_fields, lead_time_days: p.lead_time_days, images: p.images, active: p.active,
+  customisable_fields: p.customisable_fields, lead_time_days: p.lead_time_days, images: p.images, handle: p.handle, url: p.url, active: p.active,
   shopify: !!p.shopify_product_id,                       // true = comes from Shopify (the screen shows it read-only)
 });
 

@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { badRequest } from '../lib/errors.js';
 import { id, int, oneOf, str, todayIso } from '../lib/validate.js';
-import { Brand, Client, Lead, LeadEvent, User } from '../models/index.js';
+import { Brand, Client, Lead, LeadEvent, Product, User } from '../models/index.js';
 import { clientDto } from '../services/clients.js';
 import { eventDto } from '../services/events.js';
 import { computeGaps } from '../services/gaps.js';
@@ -15,7 +15,7 @@ export const leadsRouter = Router();
 
 const daysTo = (iso) => (iso ? Math.round((Date.parse(iso) - Date.parse(todayIso())) / 86400000) : null);
 const byId = (list) => new Map(list.map((x) => [String(x._id), x]));
-const itemDto = (i) => ({ id: i._id, product: i.product, product_id: i.product_id, quantity: i.quantity, unit_price: i.unit_price, wearer: i.wearer, fields: i.fields });
+const itemDto = (i, catalogue = new Map()) => ({ id: i._id, product: i.product, product_id: i.product_id, quantity: i.quantity, unit_price: i.unit_price, wearer: i.wearer, fields: i.fields, image: catalogue.get(String(i.product_id))?.images?.[0] ?? null, url: catalogue.get(String(i.product_id))?.url ?? null });
 
 /** Which fields this brand asks for at each stage, for the lead form (first stage that asks wins) */
 function layout(rb) {
@@ -36,10 +36,11 @@ async function leadView(scope, lead) {
     User.findById(lead.owner_id).select('name initials').lean(), rules(lead.brand_id),
   ]);
   const gaps = computeGaps({ recordType: 'lead', stage: lead.stage, lead, client }, rb);
+  const catalogue = byId(await Product.find({ _id: { $in: lead.items.map((i) => i.product_id).filter(Boolean) } }).select('images url').lean());   // the picture and page of each matched product
   return {
     id: lead._id, lead_no: lead.lead_no, stage: lead.stage, stage_type: lead.stage_type, version: lead.version, pipeline: rb.pipeline.stages,
     brand: { id: brand._id, code: brand.code, name: brand.name }, owner: owner && { id: owner._id, name: owner.name, initials: owner.initials },
-    client: clientDto(client), fields: lead.fields, items: lead.items.filter((i) => !i.removed_at).map(itemDto),
+    client: clientDto(client), fields: lead.fields, items: lead.items.filter((i) => !i.removed_at).map((i) => itemDto(i, catalogue)),
     gaps, open_gap_count: gaps.length, blocking_gap_count: gaps.filter((g) => g.level === 'blocking').length, open_issue_count: lead.open_issue_count,
     days_to_event: daysTo(lead.fields.event_date), intake_method: lead.intake_method,
     lost_reason: lead.lost_reason, lost_note: lead.lost_note, converted_order_id: lead.converted_order_id,

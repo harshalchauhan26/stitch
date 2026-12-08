@@ -13,8 +13,9 @@
 //   price = the LOWEST variant price (in paise)        category = product type        picture = the main image
 //   lead time = the brand's default production days, set only when the product is first created
 import { notFound } from '../lib/errors.js';
-import { AuditLog, Brand, Product } from '../models/index.js';
-import { actorFor, requireBrand } from './scope.js';
+import { AuditLog, Brand, Product, User } from '../models/index.js';
+import { alertAdmins } from './alerts.js';
+import { actorFor, loadScope, requireBrand } from './scope.js';
 import { listActiveProducts } from './shopify.js';
 
 // "1800.00" -> 180000 paise. Anything that is not a plain, non-negative number gives null.
@@ -60,7 +61,7 @@ export async function syncProducts(scope, brandId) {
 
     const fields = {
       sku, name: title, category: p.category ?? null, base_price: Math.min(...prices), currency: p.currency || brand.defaults?.currency || 'INR',
-      images: p.image ? [p.image] : [], shopify_product_id: String(p.id), active: true,
+      images: p.image ? [p.image] : [], handle: p.handle ? String(p.handle).toLowerCase() : null, url: p.url ?? null, shopify_product_id: String(p.id), active: true,
     };
     if (!doc) {
       await Product.create({ tenant_id: scope.tenantId, brand_id: brand._id, lead_time_days: brand.defaults?.production_days ?? null, ...fields });
@@ -84,4 +85,34 @@ export async function syncProducts(scope, brandId) {
     data: { created: r.created, updated: r.updated, unchanged: r.unchanged, deactivated: r.deactivated, exceptions: r.exceptions.length },
   });
   return r;
+}
+
+/**
+ * Syncs every brand that has a Shopify connection (SHOPIFY_<CODE>_DOMAIN and _TOKEN in the environment), as that company's first admin.
+ * A brand without a connection is skipped quietly; a Shopify failure tells the admins (once an hour) and moves on to the next brand.
+ */
+export async function syncAllBrands() {
+  const out = { brands: 0, created: 0, updated: 0, failed: 0 };
+  for (const brand of await Brand.find({ status: 'active' }).select('_id code name tenant_id').lean()) {
+    const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    if (!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) continue;
+    try {
+      const admin = await User.findOne({ tenant_id: brand.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
+      if (!admin) continue;
+      const r = await syncProducts(await loadScope(admin), brand._id);
+      out.brands++; out.created += r.created; out.updated += r.updated;
+    } catch (e) {
+      out.failed++;
+      await alertAdmins({ kind: 'shopify', tenantId: brand.tenant_id, title: `Shopify products could not be fetched for ${brand.name}`, detail: String(e?.message ?? e).slice(0, 250), link: '/products' });
+    }
+  }
+  return out;
+}
+
+/** Fetches the products again every SHOPIFY_SYNC_EVERY_HOURS (default 6), and once a minute after start-up. SHOPIFY_SYNC=off stops it. */
+export function startAutoProductSync() {
+  if (process.env.SHOPIFY_SYNC === 'off') return;
+  const run = () => syncAllBrands().then((r) => { if (r.brands || r.failed) console.log('auto product sync:', JSON.stringify(r)); }).catch((e) => console.error('auto product sync:', e?.message ?? e));
+  setTimeout(run, 60_000).unref();
+  setInterval(run, (Number(process.env.SHOPIFY_SYNC_EVERY_HOURS) || 6) * 3_600_000).unref();
 }
