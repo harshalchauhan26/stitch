@@ -372,11 +372,60 @@ function PeopleTab() {
   );
 }
 
+// ------------------------------------------------------------------ PayPerWA webhooks (admins)
+// Each PayPerWA webhook has its own signing secret. Add one per PayPerWA account (or per test link): Stitch accepts calls signed with any
+// active one, so there can be several at once. The URL to paste into PayPerWA is the same for all of them.
+function PayperwaTab() {
+  const { say } = useApp();
+  const [data, setData] = useState(null);
+  const [name, setName] = useState('');
+  const [secret, setSecret] = useState('');
+  const url = `${window.location.origin}/api/whatsapp/payperwa`;
+  const load = useCallback(() => api.payperwaEndpoints().then(setData).catch((e) => say(e.message)), [say]);
+  useEffect(() => { load(); }, [load]);
+  const run = async (fn, msg) => { try { await fn(); await load(); say(msg); return true; } catch (e) { say(e.message); return false; } };
+  if (!data) return <div className="mut">Loading…</div>;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 900 }}>
+      <section className="tbl" style={box}>
+        <div className="lbl">Webhook URL for PayPerWA</div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <code className="m" style={{ overflowWrap: 'anywhere' }}>{url}</code>
+          <button type="button" className="btn sm" onClick={() => navigator.clipboard?.writeText(url).then(() => say('Copied'))}>Copy</button>
+        </div>
+        <span className="mut" style={{ fontSize: 12 }}>In PayPerWA: Settings, API, Webhook Events, Add Webhook Endpoint. Paste this URL, tick Message Received and Message Sent, create it, then add the signing secret it shows below. Which brand a message belongs to comes from each brand's WhatsApp numbers (Settings, Brands).</span>
+      </section>
+      <div className="tbl">
+        <div className="r h" style={{ gridTemplateColumns: '1.2fr 120px 1fr 80px 150px' }}><span>Name</span><span>Secret</span><span>Last call</span><span>Calls</span><span /></div>
+        {data.endpoints.map((e) => (
+          <div key={e.id} className="r" style={{ gridTemplateColumns: '1.2fr 120px 1fr 80px 150px' }}>
+            <span><b style={{ fontWeight: 500 }}>{e.name}</b>{!e.active && <span className="chip" style={{ marginLeft: 8 }}>paused</span>}</span>
+            <span className="m mut">whsec_{e.secret_hint}</span>
+            <span className="mut" style={{ fontSize: 12 }}>{e.last_call_at ? new Date(e.last_call_at).toLocaleString('en-IN') : 'no call yet'}</span>
+            <span className="m">{e.calls}</span>
+            <span style={{ display: 'flex', gap: 6, justifySelf: 'end' }}>
+              <button type="button" className="btn gh sm" onClick={() => run(() => api.updatePayperwaEndpoint(e.id, { active: !e.active }), e.active ? 'Paused' : 'Resumed')}>{e.active ? 'Pause' : 'Resume'}</button>
+              <button type="button" className="btn gh sm" onClick={() => window.confirm(`Remove "${e.name}"? Calls signed with its secret will be refused.`) && run(() => api.deletePayperwaEndpoint(e.id), 'Removed')}>Remove</button>
+            </span>
+          </div>
+        ))}
+        {data.env_secrets > 0 && <div className="r" style={{ gridTemplateColumns: '1fr' }}><span className="mut" style={{ fontSize: 12 }}>{plural(data.env_secrets, 'more signing secret')} set on the server (PAYPERWA_WEBHOOK_SECRET) also work.</span></div>}
+        {!data.endpoints.length && !data.env_secrets && <div className="r" style={{ gridTemplateColumns: '1fr' }}><span className="mut">No webhook added yet: PayPerWA calls are refused until you add one.</span></div>}
+      </div>
+      <section style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <input className="inp" placeholder="Name, e.g. Rohit Bal account" aria-label="Webhook name" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 240 }} />
+        <input className="inp" placeholder="Signing secret: whsec_…" aria-label="Signing secret" value={secret} onChange={(e) => setSecret(e.target.value)} style={{ width: 340 }} autoComplete="off" />
+        <button type="button" className="btn pri" disabled={!name.trim() || !secret.trim()} onClick={async () => { if (await run(() => api.addPayperwaEndpoint(name.trim(), secret.trim()), 'Webhook added')) { setName(''); setSecret(''); } }}><Icon name="plus" />Add webhook</button>
+      </section>
+    </div>
+  );
+}
+
 export default function Settings() {
   const { tab } = useParams();
   const { user } = useApp();
   const admin = user?.role === 'admin';
-  const tabs = [['brands', 'Brands'], ...(admin ? [['teams', 'Teams'], ['people', 'People']] : [])];
+  const tabs = [['brands', 'Brands'], ...(admin ? [['teams', 'Teams'], ['people', 'People'], ['payperwa', 'PayPerWA']] : [])];
   if (!tabs.some(([k]) => k === tab)) return <Navigate to="/settings/brands" replace />;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 }}>
@@ -386,6 +435,7 @@ export default function Settings() {
         {tab === 'brands' && <BrandsTab />}
         {tab === 'teams' && <TeamsTab />}
         {tab === 'people' && <PeopleTab />}
+        {tab === 'payperwa' && <PayperwaTab />}
       </div>
     </div>
   );

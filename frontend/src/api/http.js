@@ -31,6 +31,10 @@ export default {
   whatsappAccounts: (brandId) => req('GET', `/brands/${brandId}/whatsapp-accounts`),
   addWhatsappAccount: (brandId, phone, displayName) => req('POST', `/brands/${brandId}/whatsapp-accounts`, { phone, ...(displayName ? { display_name: displayName } : {}) }),
   renameWhatsappAccount: (accountId, displayName) => req('PATCH', `/whatsapp-accounts/${accountId}`, { display_name: displayName }),
+  payperwaEndpoints: () => req('GET', '/whatsapp/payperwa-endpoints'),                // admin: the PayPerWA webhooks added in Settings
+  addPayperwaEndpoint: (name, secret) => req('POST', '/whatsapp/payperwa-endpoints', { name, secret }),
+  updatePayperwaEndpoint: (id, body) => req('PATCH', `/whatsapp/payperwa-endpoints/${id}`, body),
+  deletePayperwaEndpoint: (id) => req('DELETE', `/whatsapp/payperwa-endpoints/${id}`),
   setPayperwaChannel: (accountId, channelId) => req('PUT', `/whatsapp-accounts/${accountId}/payperwa-channel`, { channel_id: channelId }),
   templates: () => req('GET', '/templates'),
   brandFields: (id) => req('GET', `/brands/${id}/fields`),

@@ -4,6 +4,7 @@
 //   GET  /whatsapp/webhook              Meta's one-time check when the URL is saved (hub.verify_token must be WA_VERIFY_TOKEN)
 //   POST /whatsapp/webhook              every message; stored, answered 200 at once, processed right after
 //   POST /whatsapp/payperwa             the same for PayPerWA's webhook (its own format and signature)
+//   GET/POST /whatsapp/payperwa-endpoints, PATCH/DELETE .../:id   admin: the PayPerWA webhooks (signing secrets) added in Settings
 //   PUT  /whatsapp-accounts/:id/payperwa-channel   admin: which PayPerWA channel a number is
 //   GET  /whatsapp/inbound              admin: the latest calls with what happened to each (for the pilot)
 //   GET  /whatsapp/inbound-stats        admin: real totals over every stored call (the list is capped at the latest 100)
@@ -11,9 +12,9 @@
 import { Router } from 'express';
 import { HttpError, conflict, notFound } from '../lib/errors.js';
 import { id, str } from '../lib/validate.js';
-import { WaInbound, WhatsappAccount } from '../models/index.js';
+import { PayperwaEndpoint, WaInbound, WhatsappAccount } from '../models/index.js';
 import { requireRole } from '../services/scope.js';
-import { checkCaller, checkPayPerWA, kickInbound } from '../services/whatsappInbound.js';
+import { checkCaller, checkPayPerWA, kickInbound, signatureOk } from '../services/whatsappInbound.js';
 import { requireAuth } from './auth.js';
 
 export const whatsappRouter = Router();
@@ -39,14 +40,56 @@ whatsappRouter.post('/whatsapp/webhook', async (req, res) => {
 // PayPerWA calls the same way, in its own format and with its own check (X-PayPerWA-Signature). It sends each event once and never
 // retries, so the call is stored first and answered 200 at once; kickInbound() does the rest, with the same queue and retry as Meta's.
 whatsappRouter.post('/whatsapp/payperwa', async (req, res) => {
-  const problem = checkPayPerWA({ rawBody: req.rawBody, signature: req.get('x-payperwa-signature') });
+  // the secrets in the environment (PAYPERWA_WEBHOOK_SECRET) plus every active webhook added in Settings
+  const added = await PayperwaEndpoint.find({ active: true }).select('secret').lean();
+  const env = { PAYPERWA_WEBHOOK_SECRET: [process.env.PAYPERWA_WEBHOOK_SECRET, ...added.map((e) => e.secret)].filter(Boolean).join(',') };
+  const problem = checkPayPerWA({ rawBody: req.rawBody, signature: req.get('x-payperwa-signature') }, env);
   if (problem) console.warn(`payperwa webhook refused: ${problem}`);   // a refused call stores nothing, so this log line is its only trace (never the secret or the body)
-  if (problem === 'not_configured') throw new HttpError(503, 'PayPerWA is not set up: set PAYPERWA_WEBHOOK_SECRET', { code: 'payperwa_not_configured' });
+  if (problem === 'not_configured') throw new HttpError(503, 'PayPerWA is not set up: add a webhook in Settings, or set PAYPERWA_WEBHOOK_SECRET', { code: 'payperwa_not_configured' });
   if (problem) throw new HttpError(401, 'Invalid signature', { code: 'bad_signature' });
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) throw new HttpError(400, 'Expected a JSON object');
   await WaInbound.create({ payload: req.body, provider: 'payperwa' });
   res.status(200).json({ ok: true });
   kickInbound();
+  // note which added webhook this was, so Settings can show "last call" (a call made with an environment secret matches none)
+  const hit = added.find((e) => signatureOk(req.rawBody, req.get('x-payperwa-signature'), e.secret));
+  if (hit) PayperwaEndpoint.updateOne({ _id: hit._id }, { $set: { last_call_at: new Date() }, $inc: { calls: 1 } }).catch(() => {});
+});
+
+// ---------- the PayPerWA webhooks added in Settings (admins) ----------
+const endpointDto = (e) => ({ id: e._id, name: e.name, secret_hint: `…${e.secret.slice(-4)}`, active: e.active, last_call_at: e.last_call_at, calls: e.calls });
+
+whatsappRouter.get('/whatsapp/payperwa-endpoints', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const rows = await PayperwaEndpoint.find({ tenant_id: req.scope.tenantId }).sort({ created_at: 1 }).lean();
+  res.json({ endpoints: rows.map(endpointDto), env_secrets: String(process.env.PAYPERWA_WEBHOOK_SECRET ?? '').split(',').filter((x) => x.trim()).length });
+});
+
+whatsappRouter.post('/whatsapp/payperwa-endpoints', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const name = str(req.body?.name, 'Name', { required: true, max: 80 });
+  const secret = str(req.body?.secret, 'Signing secret', { required: true, max: 200 });
+  if (!/^whsec_\S{16,}$/.test(secret)) throw new HttpError(400, 'The signing secret looks like whsec_ followed by letters and numbers (PayPerWA shows it when you create the webhook)');
+  if (await PayperwaEndpoint.exists({ secret })) throw conflict('This signing secret is already added', { code: 'duplicate_secret' });
+  res.status(201).json(endpointDto(await PayperwaEndpoint.create({ tenant_id: req.scope.tenantId, name, secret })));
+});
+
+async function ownEndpoint(req) {
+  const e = await PayperwaEndpoint.findOne({ _id: id(req.params.id), tenant_id: req.scope.tenantId });
+  if (!e) throw notFound('Webhook');
+  return e;
+}
+whatsappRouter.patch('/whatsapp/payperwa-endpoints/:id', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const e = await ownEndpoint(req);
+  if (req.body?.name !== undefined) e.name = str(req.body.name, 'Name', { required: true, max: 80 });
+  if (req.body?.active !== undefined) e.active = req.body.active === true;
+  res.json(endpointDto(await e.save()));
+});
+whatsappRouter.delete('/whatsapp/payperwa-endpoints/:id', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  await (await ownEndpoint(req)).deleteOne();
+  res.status(204).end();
 });
 
 // Admin: which PayPerWA channel is this WhatsApp number (the webhook names the number by its channelId). Empty clears it.
