@@ -18,6 +18,7 @@ import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
 import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
+import { pickCatalogue } from '../lib/productMatch.js';
 import { id, ids, int, str, todayIso } from '../lib/validate.js';
 import { Client, Conversation, Extraction, Lead, Message, Product } from '../models/index.js';
 import { clientInput } from './clients.js';
@@ -118,7 +119,7 @@ const rupees = (p) => (p == null ? null : p / 100);
  * came from (it becomes source_message_id). A chat longer than maxChars() keeps its NEWEST lines.
  * Returns { system, user, read, truncated } so the screen can say how much of the chat was read.
  */
-export function buildPrompt({ rb, fill, client, lead, products, messages, today }) {
+export function buildPrompt({ rb, fill, client, lead, products, linked = [], messages, today }) {
   const items = activeItems(lead);
   // "Already known": item numbers here (1, 2 ...) are the numbers the model must use when it answers about an item
   const known = {
@@ -133,8 +134,9 @@ export function buildPrompt({ rb, fill, client, lead, products, messages, today 
   while (from > 0 && used + lines[from - 1].length < maxChars()) used += lines[--from].length + 1;
   // the newest message alone is over the budget (a pasted brief): send its start rather than an empty chat
   if (from === lines.length && lines.length) lines[--from] = `${lines[from].slice(0, maxChars())} …`;
-  const catalogue = products.slice(0, 30).map((p) => `${p.sku} | ${p.name} | ${rupees(p.base_price) ?? '-'}`).join('\n');
-  const system = `${GUIDE}\n\n## Fields you may fill\n${schemaText(fill)}\n\n## Product catalogue (sku | name | price in rupees)\n${catalogue || '(none)'}`;
+  const sent = new Set(linked.map((p) => p.sku));                    // products whose page link the customer pasted: certainly what they mean
+  const catalogue = products.slice(0, 30).map((p) => `${p.sku} | ${p.name} | ${rupees(p.base_price) ?? '-'}${sent.has(p.sku) ? ' | LINK SENT BY CUSTOMER' : ''}`).join('\n');
+  const system = `${GUIDE}\n\n## Fields you may fill\n${schemaText(fill)}\n\n## Product catalogue (sku | name | price in rupees). A product marked LINK SENT BY CUSTOMER is the exact one they linked: use its sku\n${catalogue || '(none)'}`;
   const omitted = from ? `(${from} earlier messages are not shown)\n` : '';
   return { system, user: `## Already known\n${JSON.stringify(known)}\n\n## Chat\n${omitted}${lines.slice(from).join('\n')}`, read: lines.length - from, truncated: from > 0 };
 }
@@ -185,14 +187,16 @@ const evidenceOf = (s) => (s?.evidence ? String(s.evidence).slice(0, 200) : null
  * quantity outside 1-50, becomes an exception instead of an item.
  * ctx: { products: Map(SKU -> product), msg: Map(chat line number -> message id) }
  */
-export function readNewItems(out, { products, msg }) {
+export function readNewItems(out, { products, msg, linked = [] }) {
   const items = [], exceptions = [];
   for (const n of Array.isArray(out?.new_items) ? out.new_items : []) {
     const at = { scope: 'new_item', field: 'item', message_id: msg.get(Number(n?.message)) ?? null, evidence: evidenceOf(n) };
     let product, quantity = 1;
     try { product = str(n?.product, 'Product', { required: true, max: 200 }); if (n.quantity != null) quantity = int(n.quantity, 'Quantity', { min: 1, max: 50 }); }
     catch (e) { exceptions.push({ ...at, code: 'invalid_value', value: n?.product ?? null, reason: e.message }); continue; }
-    const p = n.sku ? products.get(String(n.sku).trim().toUpperCase()) : null;
+    // the model's SKU, else a catalogue product named exactly like it, else the one product whose link the customer sent
+    const only = linked.length === 1 && (out.new_items?.length ?? 0) === 1 ? linked[0] : null;
+    const p = (n.sku && products.get(String(n.sku).trim().toUpperCase())) || [...products.values()].find((x) => x.name.toLowerCase() === product.toLowerCase()) || only || null;
     items.push({ product, product_id: p?._id ?? null, quantity, confidence: clamp(n.confidence), source_message_id: at.message_id, evidence: at.evidence });
   }
   return { items, exceptions };
@@ -353,11 +357,12 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   const fill = fillable(rb);
   const [messages, productList] = await Promise.all([
     Message.find({ conversation_id: conv._id }).sort({ idx: 1 }).lean(),
-    Product.find({ tenant_id: scope.tenantId, brand_id: conv.brand_id, active: true }).sort({ name: 1 }).limit(80).lean(),
+    Product.find({ tenant_id: scope.tenantId, brand_id: conv.brand_id, active: true }).select('sku name base_price handle').sort({ name: 1 }).limit(3000).lean(),
   ]);
   const products = new Map(productList.map((p) => [p.sku, p]));       // SKU -> product, for matching the model's products to the catalogue
   const msg = new Map(messages.map((m) => [m.idx, m._id]));           // chat line number -> message id, for source_message_id
-  const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: productList, messages, today: todayIso() });
+  const { shown, linked } = pickCatalogue(productList, messages.map((m) => m.text));                // links in the chat first, then the products that look most like what was said
+  const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: shown, linked, messages, today: todayIso() });
   const { text, model, cutOff } = await complete(prompt);
   // the AI has now read this chat up to its last message: the 4-hourly sweep (services/whatsappInbound.js) skips it until
   // something newer arrives. Set only after the model answered, so a failed call is tried again at the next sweep.
@@ -372,7 +377,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   if (createNew && onlyIfFound && !out.new_items?.length && !out.suggestions?.length) return null;
   let addItems = null, warnings = [], created = false;
   if (createNew) {
-    const ni = readNewItems(out, { products, msg });
+    const ni = readNewItems(out, { products, msg, linked });
     extra.push(...ni.exceptions);
     const r = await createLead(scope, {
       brand_id: String(conv.brand_id), owner_id: body.owner_id, intake_method: 'Chat export', confirm_new_purchase: body.confirm_new_purchase,
@@ -382,7 +387,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     lead = await getLead(scope, r.id);
     warnings = r.warnings; created = true;
   } else {
-    const ni = readNewItems(out, { products, msg });
+    const ni = readNewItems(out, { products, msg, linked });
     extra.push(...ni.exceptions);
     addItems = ni.items;
   }

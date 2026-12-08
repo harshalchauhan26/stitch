@@ -18,6 +18,8 @@ const ProductSchema = new Schema({
   lead_time_days: { type: Number, default: null },
   images: { type: [String], default: [] },
   shopify_product_id: { type: String, default: null },
+  handle: { type: String, default: null },                 // the product's address in the store (/products/<handle>): how a pasted link is matched
+  url: { type: String, default: null },                    // the product page, to open from a lead
   active: { type: Boolean, default: true },
 }, baseOptions('products'));
 ProductSchema.index({ tenant_id: 1, brand_id: 1, sku: 1 }, { unique: true });

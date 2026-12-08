@@ -12,19 +12,19 @@ import { HttpError } from '../lib/errors.js';
 let override = null;
 export const setShopify = (fn) => { override = fn; };
 
-// Active products with the little we need: title, handle, type, picture and each variant's SKU and price.
+// Active products with the little we need: title, handle, page address, type, picture and each variant's SKU and price.
 // "currencyCode" is the store's currency: prices come back in it.
 const QUERY = `query ($cursor: String) {
   shop { currencyCode }
   products(first: 100, after: $cursor, query: "status:active") {
     pageInfo { hasNextPage endCursor }
-    nodes { id title handle productType featuredImage { url } variants(first: 50) { nodes { sku price } } }
+    nodes { id title handle onlineStoreUrl productType featuredImage { url } variants(first: 50) { nodes { sku price } } }
   }
 }`;
 const MAX_PAGES = 50;                    // 100 products a page, so up to 5,000 products per brand
 
 /**
- * brand -> [{ id, title, handle, category, image, currency, variants: [{ sku, price }] }]
+ * brand -> [{ id, title, handle, url, category, image, currency, variants: [{ sku, price }] }]
  * Throws 503 shopify_not_connected when the brand has no domain / token yet, and 502 when Shopify refuses or cannot be reached.
  */
 export async function listActiveProducts(brand) {
@@ -53,7 +53,7 @@ export async function listActiveProducts(brand) {
     if (j.errors?.length) throw new HttpError(502, `Shopify refused the request: ${JSON.stringify(j.errors).slice(0, 300)}`, { code: 'shopify_error' });
     currency = j.data?.shop?.currencyCode ?? currency;
     for (const n of j.data?.products?.nodes ?? []) {
-      out.push({ id: n.id, title: n.title, handle: n.handle, category: n.productType || null, image: n.featuredImage?.url ?? null, currency, variants: (n.variants?.nodes ?? []).map((v) => ({ sku: v.sku, price: v.price })) });
+      out.push({ id: n.id, title: n.title, handle: n.handle, url: n.onlineStoreUrl ?? null, category: n.productType || null, image: n.featuredImage?.url ?? null, currency, variants: (n.variants?.nodes ?? []).map((v) => ({ sku: v.sku, price: v.price })) });
     }
     if (!j.data?.products?.pageInfo?.hasNextPage) break;
     cursor = j.data.products.pageInfo.endCursor;

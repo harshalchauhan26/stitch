@@ -228,7 +228,8 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
               <div key={it.id} style={{ border: '1px solid var(--ln)', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sf)' }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span className="m mut" style={{ fontSize: 11 }}>Item {n + 1}</span>
-                  <b style={{ fontWeight: 600 }}>{it.product}</b>
+                  {it.image && <img src={it.image} alt="" width="40" height="40" style={{ objectFit: 'cover', borderRadius: 6 }} />}
+                  <b style={{ fontWeight: 600 }}>{it.url ? <a href={it.url} target="_blank" rel="noreferrer" style={{ color: 'inherit' }} title="Open the product page">{it.product}</a> : it.product}</b>
                   <span className="mut">× {it.quantity}</span>
                   {it.unit_price != null && <span className="m mut" style={{ fontSize: 12 }}>{inr(it.unit_price)}</span>}
                   <span style={{ flexGrow: 1 }} />
