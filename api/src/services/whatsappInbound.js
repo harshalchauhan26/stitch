@@ -306,6 +306,8 @@ export function drainInbound() {
       try {
         const r = await processPayload(row.payload);
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: r.status, tenant_id: r.tenant_id, summary: r.summary, error: null }, $inc: { attempts: 1 } });
+        // A customer's message may have just created the chat that waiting phone replies were missing: try those again now, not at the next sweep.
+        if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent' }, { $set: { status: 'pending', attempts: 0, error: null } });
       } catch (e) {
         const attempts = row.attempts + 1;
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', error: String(e?.message ?? e).slice(0, 500) }, $inc: { attempts: 1 } });
