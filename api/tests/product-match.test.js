@@ -50,3 +50,21 @@ describe('end to end', () => {
     assert.equal(lead.items[0].unit_price, 450000, 'the catalogue price came with the match');
   });
 });
+
+describe('the first product link names the product even when the model and the catalogue do not', () => {
+  let t, o;
+  before(async () => { t = await startApp(); o = await seedOrg(t); delete process.env.GROQ_API_KEY; });
+  after(async () => { setLlm(null); await t.close(); });
+  const chat = async (brand, link) => {
+    const account = (await t.api('GET', `/brands/${brand}/whatsapp-accounts`, undefined, o.tokens.meera)).body[0];
+    return ok(await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: `WhatsApp Chat with +91 98${Math.floor(Math.random() * 1e8)}.txt`, text: `[12/10/26, 10:02:00 AM] +91 98111 2${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}: ${link} hi` }, o.tokens.meera), 201).id;
+  };
+  test('no catalogue, no product from the model: the item is named from the link; both brands behave the same', async () => {
+    setLlm(async () => JSON.stringify({ suggestions: [], new_items: [] }));
+    for (const brand of [o.na.id, o.vm.id]) {
+      const run = ok(await t.api('POST', `/conversations/${await chat(brand, 'https://shop.example/products/zar-velvet-shawl-black?variant=1')}/extract`, { create_lead: true }, o.tokens.meera), 201);
+      const lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.meera));
+      assert.deepEqual(lead.items.map((i) => i.product), ['Zar Velvet Shawl Black']);
+    }
+  });
+});

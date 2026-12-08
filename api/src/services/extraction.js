@@ -18,7 +18,7 @@ import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
 import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
-import { pickCatalogue } from '../lib/productMatch.js';
+import { firstLink, pickCatalogue } from '../lib/productMatch.js';
 import { id, ids, int, str, todayIso } from '../lib/validate.js';
 import { Client, Conversation, Extraction, Lead, Message, Product } from '../models/index.js';
 import { clientInput } from './clients.js';
@@ -29,6 +29,9 @@ import { recountLeads } from './recount.js';
 import { loadBrandRules } from './rules.js';
 
 // The domain rules the model is given (distilled from the Field & Flow spec). Read once at start-up.
+// An amount whose evidence talks about a tracking / order / invoice number and shows no currency is a reference number, not a price.
+const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|ship global|\border\s*(no|number|id|#)|invoice|\bref(erence)?\b/i;
+const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
 // Groq's on-demand tier allows 8,000 tokens a minute, answer included: the newest part of a long chat is read
@@ -143,7 +146,7 @@ export function buildPrompt({ rb, fill, client, lead, products, linked = [], mes
 
 // The model is asked for a JSON object, but may still wrap it in a ```json fence. Anything that is not a JSON object fails the
 // whole run with a clear 502 (and the first 500 characters of what came back, for debugging) instead of guessing.
-function parseJson(text) {
+export function parseJson(text) {
   const s = String(text ?? '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   try { const j = JSON.parse(s); if (j && typeof j === 'object' && !Array.isArray(j)) return j; } catch { /* below */ }
   throw new HttpError(502, 'The model did not return valid JSON, so nothing was read from this chat', { code: 'llm_bad_output', raw: String(text ?? '').slice(0, 500) });
@@ -207,7 +210,7 @@ export function readNewItems(out, { products, msg, linked = [] }) {
  * A value is kept only if the manual edit path would accept it; everything else is reported with the reason:
  *   unknown_field   Stitch has no such field            computed       filled by Stitch from payments
  *   not_allowed     phone / product                      not_used       the brand does not use the field
- *   bad_item        the item number is not on the lead   invalid_value  wrong type, range, option, date, email ...
+ *   bad_item        the item number is not on the lead   invalid_value  wrong type, range, option, date, email ...   not_a_price  an amount taken from a tracking / order number
  * Values that equal what is already stored, empty values, and weaker duplicates of the same field are dropped quietly: they
  * are not mistakes. `keys` is the set of fields that got a suggestion (used for the coverage report).
  * ctx: { rb, fill, client, lead, products, msg, addItems }  (addItems: products to propose for an EXISTING lead)
@@ -239,6 +242,7 @@ export function validateOutput(out, ctx) {
     const key = String(s.field ?? '').trim();
     const attr = ATTR[key];
     const def = rb.defs.get(key) ?? EXTRA_ITEM.find((e) => e.key === key);
+    if (def?.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? '')) && !CURRENCY_MARK.test(String(s.evidence ?? ''))) { raise(s, 'not_a_price', 'The chat line is about a tracking, order or invoice number, not a price'); continue; }
     // 1. is it a field we may fill at all?
     if (!def) { raise(s, 'unknown_field', `Stitch has no field called "${key}"`); continue; }
     if (def.computed) { raise(s, 'computed', `${def.label} is filled in by Stitch from payments and cannot be set from a chat`); continue; }
@@ -369,6 +373,12 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date() } });
   if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
   const out = liftProducts(parseJson(text));
+  // the chat's first product link names the product: used when the model gave no product (and the lead has none yet)
+  const link = firstLink(messages);
+  if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
+    const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
+    out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
+  }
 
   // products: a new lead gets them now (through the normal createLead, so owner, duplicate and brand checks apply);
   // for an existing lead they come back as "Add product" suggestions

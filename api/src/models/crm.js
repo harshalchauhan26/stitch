@@ -188,7 +188,7 @@ const ExtractionSchema = new Schema({
   stats: { type: Mixed, default: null },
   suggestions: { type: [SuggestionSchema], default: [] },
   // everything the model said that did not fit: { code, scope, field, item, value, reason, message_id, evidence }
-  // codes: unknown_field, computed, not_allowed, not_used, bad_item, invalid_value
+  // codes: unknown_field, computed, not_allowed, not_used, bad_item, invalid_value, not_a_price
   exceptions: { type: [Mixed], default: [] },
 }, baseOptions('extractions'));
 ExtractionSchema.index({ tenant_id: 1, lead_id: 1, created_at: -1 });          // the lead drawer: runs for this lead

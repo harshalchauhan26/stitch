@@ -26,3 +26,19 @@ export function pickCatalogue(products, texts, limit = 30) {
     .sort((a, b) => b.score - a.score);
   return { shown: [...linked, ...rest.map((r) => r.p)].slice(0, limit), linked };
 }
+
+/** "khizaan-foils-sphire-blue-kurta-set" -> "Khizaan Foils Sphire Blue Kurta Set" (a name read from a link, for a product the catalogue does not have) */
+export const nameFromHandle = (h) => String(h).replace(/[-_+]+/g, ' ').trim().replace(/\b\w/g, (c) => c.toUpperCase());
+
+/**
+ * The first product link in the chat -> { handle, name, idx } (idx = the message it is in), or null.
+ * Chats from the brands' stores start with the product link the customer clicked, so this names the product even when the
+ * Shopify catalogue is not connected or the AI missed it.
+ */
+export function firstLink(messages) {
+  for (const m of messages) {
+    const handle = [...handlesIn([m.text])][0];
+    if (handle) return { handle, name: nameFromHandle(handle), idx: m.idx };
+  }
+  return null;
+}

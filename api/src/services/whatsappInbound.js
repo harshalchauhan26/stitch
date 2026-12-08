@@ -126,7 +126,10 @@ export function flattenPayPerWA(payload) {
   };
   if (event === 'message.received') {
     const type = d.type || 'text';
-    const text = bodyText(d.content), media = type === 'text' ? null : type;
+    const media = type === 'text' ? null : type;
+    // a photo, video or voice note arrives with its WhatsApp media id as the "content" (a bare 15-16 digit number): that is not words, and
+    // must never be shown as a message or read by the AI as an amount. The message stays, as ‹image› / ‹video› ...
+    const raw = bodyText(d.content), text = media && /^\d{10,}$/.test(raw.trim()) ? '' : raw;
     if (!text && !media) return { messages: out, ignored: { ...ignored, 'empty': 1 } };
     push(e164(d.from), d.contactName, 'customer', text, media, firstDate(d.timestamp, d.receivedAt, payload.timestamp));
   } else if (event === 'message.sent' && d.sentFrom === 'whatsapp_app') {

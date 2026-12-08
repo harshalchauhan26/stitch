@@ -38,6 +38,10 @@ value before it is saved, so be thorough, but never invent anything.
   (one product). Never put a budget in the quote, or a quote in the budget. Shipping, discount and surcharge are their own
   fields. If two staff prices conflict, the latest one wins. If the chat says the price includes or excludes tax or
   shipping, say so in the evidence.
+- **Never take a price from a reference number.** Order numbers, invoice numbers, tracking / AWB / consignment numbers, phone
+  numbers, dates and pin codes are not amounts, even when they sit at the start of a staff message ("49968 ship global tracking
+  number SG3261..." is a courier update, not a quote of 49,968). An amount needs a currency (symbol or word), or clear price
+  words next to it (price, cost, quote, total, budget, advance, paid). When unsure, leave the field out.
 - **number** with unit `in` (measurements): a number in inches. If the customer gives centimetres, give a string like
   `"71 cm"` (or `"710 mm"`) and the code converts it. A fraction is fine: `"28 1/2"`. Height is text: copy it as written
   (`5 ft 6 in`). Never guess a measurement.
