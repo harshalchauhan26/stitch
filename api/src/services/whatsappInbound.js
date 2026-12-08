@@ -144,9 +144,11 @@ export function checkPayPerWA({ rawBody, signature }, env = process.env) {
   // comma separated when brands sit on separate PayPerWA accounts (each account's endpoint has its own secret)
   const secrets = String(env.PAYPERWA_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!secrets.length) return 'not_configured';
-  const sig = (secret) => `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`;
-  return secrets.some((x) => safeEqual(signature, sig(x))) ? null : 'bad_signature';
+  return secrets.some((x) => signatureOk(rawBody, signature, x)) ? null : 'bad_signature';
 }
+
+/** Does this signature belong to this secret? ("sha256=" + hex HMAC-SHA256 of the raw body) */
+export const signatureOk = (rawBody, signature, secret) => safeEqual(signature, `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`);
 
 // ---------------------------------------------------------------- storing
 

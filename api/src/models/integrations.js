@@ -91,6 +91,20 @@ WaInboundSchema.index({ status: 1, created_at: 1 });
 WaInboundSchema.index({ created_at: -1 });
 
 export const WaInbound = mongoose.model('WaInbound', WaInboundSchema);
+
+// A PayPerWA webhook the admins added in Settings: each PayPerWA endpoint has its own signing secret (whsec_...), so one Stitch can
+// listen to several PayPerWA accounts at once. The secret must be stored as written (the signature is computed from it); only admins
+// can read this list and the API only ever sends back its last 4 characters.
+const PayperwaEndpointSchema = new Schema({
+  tenant_id: tenantRef,
+  name: { type: String, required: true, trim: true },
+  secret: { type: String, required: true },
+  active: { type: Boolean, default: true },
+  last_call_at: { type: Date, default: null },
+  calls: { type: Number, default: 0 },
+}, baseOptions('payperwa_endpoints'));
+PayperwaEndpointSchema.index({ secret: 1 }, { unique: true });
+export const PayperwaEndpoint = mongoose.model('PayperwaEndpoint', PayperwaEndpointSchema);
 export const WebhookEndpoint = mongoose.model('WebhookEndpoint', WebhookEndpointSchema);
 export const Outbox = mongoose.model('Outbox', OutboxSchema);
 export const WebhookDelivery = mongoose.model('WebhookDelivery', WebhookDeliverySchema);
