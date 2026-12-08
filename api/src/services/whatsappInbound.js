@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
 import { decide, extractFromChat } from './extraction.js';
 import { llmReady } from './llm.js';
+import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
 import { loadScope } from './scope.js';
 
@@ -458,30 +459,44 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
  * pass: a person has had that long to review, after that the AI's values are saved). Goes through decide(), so each value is an
  * ordinary lead edit with the chat as its source, and ones that no longer fit are marked failed. One company's when tenantId is given.
  */
-export async function acceptPending({ tenantId = null, olderThanHours = 0 } = {}) {
+export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0 } = {}) {
   const out = { runs: 0, applied: 0, failed: 0 };
   const runs = await Extraction.find({
     ...(tenantId ? { tenant_id: tenantId } : {}),
     'suggestions.status': 'pending',
     ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
-  }).select('_id tenant_id').lean();
+  }).select('_id tenant_id conversation_id suggestions').lean();
   const scopes = new Map();                                                                  // one admin scope per company
   for (const r of runs) {
     try {
       const key = String(r.tenant_id);
       if (!scopes.has(key)) { const a = await User.findOne({ tenant_id: r.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 }); scopes.set(key, a ? await loadScope(a) : null); }
       if (!scopes.get(key)) continue;
-      const d = await decide(scopes.get(key), r._id, {}, 'accept');
+      // with a confidence bar (the automatic pass) only values the model was sure of AND whose quote really is in the chat are saved;
+      // the rest stay pending for a person. ponytail: such runs are looked at again every pass, cheap while there are few of them.
+      let want = {};
+      if (minConfidence > 0) {
+        const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
+        const ok = r.suggestions.filter((s) => s.status === 'pending' && (s.confidence ?? 0) >= minConfidence && verify(s, msgs).ok).map((s) => String(s._id));
+        if (!ok.length) continue;
+        want = { suggestion_ids: ok };
+      }
+      const d = await decide(scopes.get(key), r._id, want, 'accept');
       out.runs++; out.applied += d.applied; out.failed += d.failed;
     } catch (e) { if (e.status !== 400) console.error('accept pending:', e?.message ?? e); }     // 400 = nothing left pending (someone just decided it)
   }
   return out;
 }
 
-/** Every 15 minutes: save the AI's suggestions nobody reviewed within AUTO_ACCEPT_AFTER_HOURS (default 3). AUTO_ACCEPT=off stops it. */
+/**
+ * Every 15 minutes: save the AI's suggestions nobody reviewed within AUTO_ACCEPT_AFTER_HOURS (default 3), but only the ones the model
+ * was at least AUTO_ACCEPT_MIN_CONFIDENCE (default 0.8) sure of and whose quote is really in the chat. AUTO_ACCEPT=off stops it.
+ * The "Accept all AI changes" button is a person's decision and takes everything.
+ */
 export function startAutoAccept() {
   if (process.env.AUTO_ACCEPT === 'off') return;
   const hours = Number(process.env.AUTO_ACCEPT_AFTER_HOURS) || 3;
-  const run = () => acceptPending({ olderThanHours: hours }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
+  const minConfidence = Number(process.env.AUTO_ACCEPT_MIN_CONFIDENCE ?? 0.8);
+  const run = () => acceptPending({ olderThanHours: hours, minConfidence }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
   setInterval(run, 15 * 60_000).unref();
 }

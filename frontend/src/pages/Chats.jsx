@@ -265,7 +265,7 @@ export default function Chats() {
         {user?.role === 'admin' && (
           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
             <button type="button" className="btn" disabled={accepting} onClick={acceptAll}>{accepting ? 'Saving…' : 'Accept all AI changes'}</button>
-            <span className="mut" style={{ fontSize: 11 }}>Unreviewed suggestions are accepted automatically after 3 hours</span>
+            <span className="mut" style={{ fontSize: 11 }}>After 3 hours, suggestions the AI was 80%+ sure of are accepted automatically; the rest wait for you</span>
           </span>
         )}
       </div>
