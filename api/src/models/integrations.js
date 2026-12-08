@@ -86,6 +86,7 @@ const WaInboundSchema = new Schema({
   summary: { type: Mixed, default: null },                    // what processing did: { stored, repeats, ignored, unmatched_numbers, unmatched_channels }
   error: { type: String, default: null },
   attempts: { type: Number, default: 0 },
+  place_account_id: { type: ObjectId, ref: 'WhatsappAccount', default: null },   // an admin put this call on that brand number by hand (a phone reply names none)
 }, baseOptions('wa_inbound'));
 WaInboundSchema.index({ status: 1, created_at: 1 });
 WaInboundSchema.index({ created_at: -1 });

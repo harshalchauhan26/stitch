@@ -67,8 +67,10 @@ const day = (d) => {
   const t = new Date(), y = new Date(Date.now() - 864e5);
   return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 };
-function Bubble({ r, x, fresh, onRetry, onPick, brand, acct }) {
+function Bubble({ r, x, fresh, onRetry, onPick, onPlace, onRemove, accounts, brand, acct }) {
   const st = STATUS[r.status] ?? STATUS.pending;
+  const [to, setTo] = useState('');                                 // the brand number an admin picks for a waiting phone reply
+  const waiting = (r.status === 'unmatched' || r.status === 'failed') && !r.summary?.unmatched_channels?.length;
   const chat = r.summary?.conversations?.[0];
   const out = x.kind === 'out';
   const time = new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
@@ -91,6 +93,15 @@ function Bubble({ r, x, fresh, onRetry, onPick, brand, acct }) {
         {chat && <Link to={'/chats/' + chat} className="btn sm">Open chat</Link>}
         {(r.status === 'unmatched' || r.status === 'failed') && <button type="button" className="btn gh sm" onClick={() => onRetry(r.id)}>Try again</button>}
         {r.status === 'unmatched' && !r.summary?.unmatched_channels?.length && <span className="mut" style={{ fontSize: 11 }}>{r.payload?.event === 'message.sent' ? 'a phone reply names no brand number: with more than one number linked it waits until this customer writes' : 'this brand number is not linked to a brand yet'}</span>}
+        {waiting && r.payload?.event === 'message.sent' && accounts.length > 0 && (
+          <>
+            <select className="inp" aria-label="Brand number for this reply" value={to} onChange={(e) => setTo(e.target.value)} style={{ height: 28, fontSize: 12 }}>
+              <option value="">Place on brand number…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+            </select>
+            <button type="button" className="btn sm" disabled={!to} onClick={() => onPlace(r.id, to)}>Place</button>
+          </>
+        )}
+        {waiting && <button type="button" className="btn gh sm" onClick={() => { if (window.confirm('Remove this saved message? It will not be added to any chat.')) onRemove(r.id); }}>Remove</button>}
         {r.error && <span className="err-t">{r.error}</span>}
       </div>
     </div>
@@ -228,6 +239,8 @@ export default function Live() {
     } catch (e) { say(e.message); } finally { setBusy(false); }
   };
   const retry = async (id) => { try { await api.retryInbound(id); await load(); } catch (e) { say(e.message); } };
+  const place = async (id, accountId) => { try { await api.placeInbound(id, accountId); say('Placed on that brand number'); await load(); } catch (e) { say(e.message); } };
+  const remove = async (id) => { try { await api.deleteInbound(id); say('Message removed'); await load(); } catch (e) { say(e.message); } };
 
   return (
     <div className="lv-page" style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -295,7 +308,7 @@ export default function Live() {
             <Customer key={g.key} g={g} brand={g.items[0].brand ? brandById(g.items[0].brand) : null} open={openKey === g.key} onToggle={() => setOpenKey(openKey === g.key ? null : g.key)}>
               {items.map((e) => {
                 const d = new Date(e.x.at), key = d.toDateString(), sep = key !== last ? (last = key, <div className="wa-day">{day(d)}</div>) : null;
-                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} onPick={set('q')} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
+                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} onPlace={place} onRemove={remove} accounts={accounts} onPick={set('q')} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
               })}
             </Customer>
           );

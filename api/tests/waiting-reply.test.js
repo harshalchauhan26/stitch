@@ -48,3 +48,31 @@ test('a reply that came first waits, then is placed on the brand the customer wr
   assert.equal(chats[0].message_count, 2, 'the customer message and the reply are in the same chat, on that brand');
   assert.equal((await t.api('GET', `/conversations?brand=${org.na.id}`, undefined, org.admin)).body.length, 0);
 });
+
+test('an admin can place a waiting reply on a brand number by hand, or remove it; sales cannot', async () => {
+  const D = '+919876500088';
+  const send = async (customer, text) => {
+    const wamid = `wr${++n}`, when = new Date();
+    const raw = JSON.stringify({ event: 'message.sent', timestamp: when.toISOString(), data: { contactPhone: customer, type: 'text', text, wamid, sentFrom: 'whatsapp_app', sentAt: when.toISOString() } });
+    await fetch(`${t.url}/whatsapp/payperwa`, { method: 'POST', body: raw, headers: { 'content-type': 'application/json', 'x-payperwa-signature': `sha256=${crypto.createHmac('sha256', SECRET).update(raw).digest('hex')}` } });
+    await drainInbound();
+  };
+  await send(D, 'Your order is ready');
+  await send('+919876500099', 'Wrong number, ignore');
+  const waiting = await WaInbound.find({ status: 'unmatched' }).sort({ created_at: 1 }).lean();
+  assert.equal(waiting.length, 2);
+  const accNa = (await t.api('GET', `/brands/${org.na.id}/whatsapp-accounts`, undefined, org.admin)).body[0];
+
+  assert.equal((await t.api('POST', `/whatsapp/inbound/${waiting[0]._id}/place`, { account_id: accNa.id }, org.tokens.priya)).status, 403);
+  assert.equal((await t.api('DELETE', `/whatsapp/inbound/${waiting[1]._id}`, undefined, org.tokens.priya)).status, 403);
+
+  assert.equal((await t.api('POST', `/whatsapp/inbound/${waiting[0]._id}/place`, { account_id: accNa.id }, org.admin)).status, 200);
+  await drainInbound();
+  const chats = (await t.api('GET', `/conversations?brand=${org.na.id}`, undefined, org.admin)).body;
+  assert.equal(chats.length, 1, 'the reply opened a chat on the number the admin picked');
+  assert.equal(chats[0].message_count, 1);
+
+  assert.equal((await t.api('DELETE', `/whatsapp/inbound/${waiting[1]._id}`, undefined, org.admin)).status, 204);
+  assert.equal(await WaInbound.countDocuments({ status: 'unmatched' }), 0);
+  assert.equal((await t.api('DELETE', `/whatsapp/inbound/${waiting[0]._id}`, undefined, org.admin)).status, 404, 'a placed (processed) call cannot be removed');
+});

@@ -9,6 +9,8 @@
 //   GET  /whatsapp/inbound              admin: the latest calls with what happened to each (for the pilot)
 //   GET  /whatsapp/inbound-stats        admin: real totals over every stored call (the list is capped at the latest 100)
 //   POST /whatsapp/inbound/:id/retry    admin: process an unmatched or failed call again (after adding the number to a brand)
+//   POST /whatsapp/inbound/:id/place    admin: put a waiting call (a phone reply) on a brand number by hand { account_id }
+//   DELETE /whatsapp/inbound/:id        admin: remove an unmatched or failed call that should not be kept
 import { Router } from 'express';
 import { HttpError, conflict, notFound } from '../lib/errors.js';
 import { id, str } from '../lib/validate.js';
@@ -138,4 +140,25 @@ whatsappRouter.post('/whatsapp/inbound/:id/retry', requireAuth, async (req, res)
   if (!r) throw notFound('Unmatched or failed WhatsApp call');
   kickInbound();
   res.json(inboundDto(r));
+});
+
+// A phone reply names no brand number, so with two or more numbers linked it waits. An admin can say which number it belongs to.
+whatsappRouter.post('/whatsapp/inbound/:id/place', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const acc = await WhatsappAccount.findOne({ _id: id(req.body?.account_id), tenant_id: req.scope.tenantId, active: true }).select('_id').lean();
+  if (!acc) throw notFound('WhatsApp number');
+  const r = await WaInbound.findOneAndUpdate(
+    { _id: id(req.params.id), tenant_id: { $in: [req.scope.tenantId, null] }, status: { $in: ['unmatched', 'failed'] } },
+    { $set: { status: 'pending', attempts: 0, error: null, place_account_id: acc._id } }, { returnDocument: 'after' },
+  ).lean();
+  if (!r) throw notFound('Unmatched or failed WhatsApp call');
+  kickInbound();
+  res.json(inboundDto(r));
+});
+
+whatsappRouter.delete('/whatsapp/inbound/:id', requireAuth, async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const r = await WaInbound.findOneAndDelete({ _id: id(req.params.id), tenant_id: { $in: [req.scope.tenantId, null] }, status: { $in: ['unmatched', 'failed'] } }).lean();
+  if (!r) throw notFound('Unmatched or failed WhatsApp call');
+  res.status(204).end();
 });

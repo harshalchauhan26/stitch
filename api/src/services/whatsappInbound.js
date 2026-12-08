@@ -244,7 +244,7 @@ async function refreshCounts(conversationId) {
 const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };
 
 /** One stored webhook call -> messages in Stitch. Returns { status, tenant_id, summary } for its wa_inbound row. */
-export async function processPayload(payload) {
+export async function processPayload(payload, placeOn = null) {
   const { messages, ignored } = typeof payload?.event === 'string' ? flattenPayPerWA(payload) : flatten(payload);   // PayPerWA's calls have an event name, Meta's do not
   const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [], conversations: [] };
   if (!messages.length) return { status: 'processed', tenant_id: null, summary };
@@ -253,7 +253,7 @@ export async function processPayload(payload) {
   const touched = new Map();                                // conversation id -> needs renumbering
   const toRead = new Set();                                 // chats with a new customer message: the AI reads them soon
   for (const m of messages) {
-    const acc = await findAccount(m.phoneNumberId, m.business, m.channelId, m.byCustomer ? m.customer : null);
+    const acc = placeOn && !m.channelId ? placeOn : await findAccount(m.phoneNumberId, m.business, m.channelId, m.byCustomer ? m.customer : null);   // placeOn: put here by an admin
     if (!acc) {
       if (m.channelId) { if (!summary.unmatched_channels.includes(m.channelId)) summary.unmatched_channels.push(m.channelId); }
       else if (!summary.unmatched_numbers.includes(m.business ?? m.customer)) summary.unmatched_numbers.push(m.business ?? m.customer);
@@ -304,7 +304,7 @@ export function drainInbound() {
       const row = await WaInbound.findOne({ status: 'pending', attempts: { $lt: MAX_ATTEMPTS } }).sort({ created_at: 1, _id: 1 }).lean();
       if (!row) break;
       try {
-        const r = await processPayload(row.payload);
+        const r = await processPayload(row.payload, row.place_account_id ? await WhatsappAccount.findById(row.place_account_id).lean() : null);
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: r.status, tenant_id: r.tenant_id, summary: r.summary, error: null }, $inc: { attempts: 1 } });
         // A customer's message may have just created the chat that waiting phone replies were missing: try those again now, not at the next sweep.
         if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent' }, { $set: { status: 'pending', attempts: 0, error: null } });
