@@ -17,7 +17,7 @@ import { recountLeads } from './recount.js';
 import { loadBrandRules } from './rules.js';
 
 // An amount whose evidence mentions a tracking / order / invoice number and shows no currency is a reference number, not a price.
-const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|ship global|\border\s*(no|number|id|#)|invoice|\bref(erence)?\b/i;
+export const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|ship global|\border\s*(no|number|id|#)|invoice|\bref(erence)?\b/i;
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
@@ -336,8 +336,12 @@ export function validateOutput(out, ctx) {
   const at = new Map();                                              // suggestion -> chat line number, for "latest wins"
   const textOf = (mid) => { for (const [i, m] of msg ?? []) if (String(m) === String(mid)) return texts.get(i); return ''; };
 
+  // every value the model gave ends in exactly one place: a suggestion, an exception, already on the lead, merged into the same
+  // value, or carried on an "Add product" suggestion. dropped counts the rest (the audit job checks it stays 0).
+  const sum = { seen: 0, same: 0, merged: 0, rode: 0, ex0: exceptions.length };
   for (const s of suggestions0) {
     if (s?.value === null || s?.value === undefined || String(s.value).trim() === '') continue;        // nothing found is not an error
+    sum.seen++;
     if (other.has(s)) { raise(s, 'mixed_currency', `This lead has one currency (${main}) but this amount is in ${detectCurrency(s.value)}. Enter it by hand, or on its own lead`, 'lead'); continue; }
     let key = String(s.field ?? '').trim();
     const attr = ATTR[key];
@@ -394,7 +398,8 @@ export function validateOutput(out, ctx) {
       note = `${s.value} is past ${def.label}'s limits; saved as ${alt.label}`; key = alt.key; def = alt; value = parse(def);
     }
     current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
-    if (value === null || same(value, current)) continue;
+    if (value === null) { raise(s, 'invalid_value', `"${String(s.value).slice(0, 60)}" could not be read as ${def.label}`, scope); continue; }
+    if (same(value, current)) { sum.same++; continue; }
 
     const evidence = evidenceOf(s);
     const { evidence_type, derived } = trustOf(def, value, evidence, texts.get(Number(s.message)), String(s.value));
@@ -409,6 +414,7 @@ export function validateOutput(out, ctx) {
       (attr ? target.attrs : target.fields)[key] = value;
       target.derived ||= derived;
       if (note) target.note = [target.note, note].filter(Boolean).join('. ');
+      sum.rode++;
       continue;
     }
     // one suggestion per field (per item): the more confident one wins; a different value that loses is kept as a conflict
@@ -423,7 +429,8 @@ export function validateOutput(out, ctx) {
       // the customer's latest word wins when it is reasonably sure (0.6+); otherwise the more confident one
       const later = (a, b) => at.get(a) != null && at.get(b) != null && at.get(a) > at.get(b) && (a.confidence ?? 0) >= 0.6;
       const [win, lose] = later(entry, prev) ? [entry, prev] : later(prev, entry) ? [prev, entry] : (prev.confidence ?? 0) >= (conf ?? 0) ? [prev, entry] : [entry, prev];
-      if (!same(win.value, lose.value)) {
+      if (same(win.value, lose.value)) sum.merged++;
+      else {
         exceptions.push({ code: 'conflict', scope, field: key, label: def.label, type: def.type, item: null, item_id: lose.item_id, value: lose.value, status: 'open',
           reason: `The chat gives two values for ${def.label}; the other one (${def.type === 'currency' ? win.value / 100 : win.value}) is suggested`, message_id: lose.source_message_id, evidence: lose.evidence });
       }
@@ -432,6 +439,7 @@ export function validateOutput(out, ctx) {
     }
     kept.set(k, entry);
   }
+  const dropped = sum.seen - kept.size - (exceptions.length - sum.ex0) - sum.same - sum.merged - sum.rode;
   // what the customer said that has no field: kept, with their words, for a person
   for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
     if (!String(u?.text ?? '').trim()) continue;
@@ -448,7 +456,7 @@ export function validateOutput(out, ctx) {
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
       confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, note: n.note ?? null, source_message_id: n.source_message_id });
   }
-  return { suggestions, exceptions, keys: new Set([...kept.keys()]) };
+  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped };
 }
 
 /**
@@ -589,7 +597,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
       parts: prompts.length, last_idx: messages.at(-1)?.idx ?? null, fields_offered: rows.length,
       suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
       found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
-      exception_fields: rows.filter((r) => r.state === 'exception').length, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length,
+      exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length,
       not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
     };
     // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)
@@ -643,7 +651,7 @@ async function currentValue(lead, s) {
  * Accept or dismiss a run's pending suggestions (body.suggestion_ids, or all). Each accept is its own updateLead with a
  * fresh version; one that no longer applies is marked failed and the rest still go through.
  */
-export async function decide(scope, extractionId, body, action, { onlyIfEmpty = false } = {}) {
+export async function decide(scope, extractionId, body, action, { onlyIfEmpty = false, auto = false } = {}) {
   const ex = await loadExtraction(scope, extractionId);
   const want = ids(body?.suggestion_ids, 'suggestion_ids');
   const pending = ex.suggestions.filter((s) => s.status === 'pending' && (!want || want.some((w) => w.equals(s._id))));
@@ -654,7 +662,7 @@ export async function decide(scope, extractionId, body, action, { onlyIfEmpty = 
     try {
       const lead = await getLead(scope, ex.lead_id);                                                     // fresh version for each edit
       if (onlyIfEmpty && s.scope !== 'new_item' && !blank(await currentValue(lead, s))) continue;        // filled since the read: a person decides
-      s.decided_by = scope.user._id; s.decided_at = new Date();
+      s.decided_by = scope.user._id; s.decided_at = new Date(); if (auto) s.auto = true;
       await updateLead(scope, lead._id, {
         version: lead.version, ...editFor(s), source: 'chat', source_message_id: s.source_message_id ? String(s.source_message_id) : undefined,
         reason: 'Accepted from a chat suggestion',

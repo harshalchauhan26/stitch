@@ -485,7 +485,7 @@ export function acceptThresholds(raw = process.env.AUTO_ACCEPT_MIN_CONFIDENCE) {
   catch { return { default: 0.8 }; }
 }
 
-const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.field)
+export const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.field)
   || (s.scope === 'new_item' && (s.value?.unit_price != null || Object.keys(s.value?.fields ?? {}).some((k) => NEVER_AUTO_ACCEPT.has(k))));
 
 /**
@@ -523,7 +523,7 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
         if (!ok.length) continue;
         want = { suggestion_ids: ok };
       }
-      const d = await decide(scopes.get(key), r._id, want, 'accept', { onlyIfEmpty: auto });
+      const d = await decide(scopes.get(key), r._id, want, 'accept', { onlyIfEmpty: auto, auto });
       out.runs++; out.applied += d.applied; out.failed += d.failed;
     } catch (e) { if (e.status !== 400) console.error('accept pending:', e?.message ?? e); }     // 400 = nothing left pending (someone just decided it)
   }

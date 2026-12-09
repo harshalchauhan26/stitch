@@ -180,6 +180,7 @@ const SuggestionSchema = new Schema({
   error: { type: String, default: null },                 // why a failed one failed
   decided_by: { type: ObjectId, ref: 'User', default: null },
   decided_at: { type: Date, default: null },
+  auto: { type: Boolean, default: false },                // accepted by the automatic pass, not a person
 });
 const ExtractionSchema = new Schema({
   tenant_id: tenantRef,
@@ -202,6 +203,19 @@ ExtractionSchema.index({ tenant_id: 1, lead_id: 1, created_at: -1 });          /
 ExtractionSchema.index({ tenant_id: 1, conversation_id: 1, created_at: -1 });  // the Chats page: runs on this chat
 
 export const Extraction = mongoose.model('Extraction', ExtractionSchema);
+
+// ---- the daily AI quality audit (services/qa.js) ----
+// One row per tenant per run: the numbers for the whole tenant, by brand and by model, and the accepted values that look wrong.
+const QaRunSchema = new Schema({
+  tenant_id: tenantRef,
+  totals: { type: Mixed, default: null },
+  by_brand: { type: [Mixed], default: [] },
+  by_model: { type: [Mixed], default: [] },
+  pass: { type: Mixed, default: null },
+  review: { type: [Mixed], default: [] },                 // accepted values that look derived, paraphrased or on the wrong field
+}, baseOptions('qa_runs'));
+QaRunSchema.index({ tenant_id: 1, created_at: -1 });
+export const QaRun = mongoose.model('QaRun', QaRunSchema);
 export const Client = mongoose.model('Client', ClientSchema);
 export const Lead = mongoose.model('Lead', LeadSchema);
 export const LeadEvent = mongoose.model('LeadEvent', eventSchema('lead_id', 'lead_events'));

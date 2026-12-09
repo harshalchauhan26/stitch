@@ -5,7 +5,8 @@ import { ROLES } from '../lib/constants.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { requirePhone } from '../lib/normalise.js';
 import { bool, id, ids, oneOf, str } from '../lib/validate.js';
-import { Brand, RequiredRule, Team, User, WhatsappAccount } from '../models/index.js';
+import { Brand, QaRun, RequiredRule, Team, User, WhatsappAccount } from '../models/index.js';
+import { auditTenant } from '../services/qa.js';
 import { addWhatsappAccount, brandDto, checkBrand, createBrand, setBrandStatus, updateBrand } from '../services/brands.js';
 import { requireBrand, requireRole } from '../services/scope.js';
 
@@ -226,4 +227,16 @@ orgRouter.patch('/users/:id', async (req, res) => {
   }
   await u.save();
   res.json(userDto(u));
+});
+
+// ---------- AI quality audit (services/qa.js) ----------
+orgRouter.get('/qa', async (req, res) => {
+  admin(req);
+  const runs = await QaRun.find({ tenant_id: req.scope.tenantId }).sort({ created_at: -1 }).limit(30).lean();
+  res.json({ latest: runs[0] ?? null, history: runs.map(({ created_at, totals, pass }) => ({ created_at, totals, pass })) });
+});
+orgRouter.post('/qa/run', async (req, res) => {
+  admin(req);
+  const r = await auditTenant(req.scope.tenantId);
+  res.status(201).json((await QaRun.create({ tenant_id: req.scope.tenantId, ...r })).toObject());
 });

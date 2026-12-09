@@ -24,6 +24,7 @@ export default function Sidebar() {
       <nav className="nav" aria-label="Admin">
         {user?.role === 'admin' && <NavLink to="/live" className={link}><Icon name="chat" />Live feed<span className="lv-pulse" style={{ marginLeft: 'auto' }} /></NavLink>}
         {user?.role === 'admin' && <NavLink to="/mail" className={link}><Icon name="mail" />E-mails</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/quality" className={link}><Icon name="check" />AI quality</NavLink>}
         <NavLink to="/settings" className={link}><Icon name="settings" />Settings</NavLink>
       </nav>
       <div className="hl" style={{ padding: '12px 10px 0', display: 'flex', alignItems: 'center', gap: 10 }}>

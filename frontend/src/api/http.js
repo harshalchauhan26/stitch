@@ -105,6 +105,8 @@ export default {
   leadAttention: (id) => req('GET', `/leads/${id}/attention`),
   resolveAttention: (id, entry, body) => req('POST', `/leads/${id}/attention/${entry}`, body),   // { action: 'apply', field, item_id?, value } | { action: 'dismiss' }
   acceptAll: () => req('POST', '/extractions/accept-all', {}),                      // admin
+  qa: () => req('GET', '/qa'),                                                     // admin: latest daily AI audit + history
+  runQa: () => req('POST', '/qa/run', {}),
   acceptExtraction: (id, ids) => req('POST', `/extractions/${id}/accept`, { suggestion_ids: ids }),    // ids omitted = all pending
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),
 

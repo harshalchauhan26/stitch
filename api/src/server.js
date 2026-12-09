@@ -8,6 +8,7 @@ import { startMailWorker } from './services/mail.js';
 import { startWebhookWorker } from './services/webhooks.js';
 import { startAutoProductSync } from './services/productSync.js';
 import { backfillTrust, kickInbound, startAutoAccept, startAutoReadSweep } from './services/whatsappInbound.js';
+import { startDailyAudit } from './services/qa.js';
 import { reprocessExceptions } from './services/attention.js';
 
 const config = loadConfig();
@@ -31,5 +32,6 @@ backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
   .then(reprocessExceptions).then((r) => console.log('exceptions reprocessed:', JSON.stringify(r)))
   .catch((e) => console.error('backfill:', e?.message ?? e));
 startAutoAccept();                                // every 15 min: save AI suggestions nobody reviewed within 3 hours
+startDailyAudit();                                 // every day: the AI quality audit over every chat (the admin "AI quality" page)
 startAutoReadSweep();                              // every 4 hours: read the chats the AI has not read yet, place waiting phone replies
 createApp(config).listen(config.port, () => console.log(`Stitch API on http://localhost:${config.port}/api`));

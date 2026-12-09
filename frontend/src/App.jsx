@@ -9,6 +9,7 @@ import Chats from './pages/Chats.jsx';
 import Products from './pages/Products.jsx';
 import Live from './pages/Live.jsx';
 import Mail from './pages/Mail.jsx';
+import Quality from './pages/Quality.jsx';
 import Dispatches from './pages/Dispatches.jsx';
 import Settings from './pages/Settings.jsx';
 import Login from './pages/Login.jsx';
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="/products" element={<Products />} />
         <Route path="/dispatches" element={<Dispatches />} />
         <Route path="/mail" element={<Mail />} />
+        <Route path="/quality" element={<Quality />} />
         <Route path="/settings" element={<Navigate to="/settings/brands" replace />} />
         <Route path="/settings/:tab" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,0 +1,29 @@
+# Every push and pull request: the API tests (golden set included, with the model's recorded answers) and the frontend build.
+name: test
+on: [push, pull_request]
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: MongoDB (one-node replica set: the app uses transactions)
+        run: |
+          docker run -d --name mongo -p 27018:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1})' && break; sleep 1; done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate()'
+      - run: npm ci
+        working-directory: api
+      - run: npm test
+        working-directory: api
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend

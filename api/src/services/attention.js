@@ -15,7 +15,11 @@ const keyOf = (e) => `${e.code}|${e.field ?? ''}|${JSON.stringify(e.value ?? nul
 
 // one entry per distinct exception; refs = its open copies. A copy re-read later ('reprocessed') counts for nothing.
 async function entries(tenantId, leadId) {
-  const runs = await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean();
+  return openEntries(await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean());
+}
+
+/** The open queue entries of these runs (newest first). Also used by the audit job (services/qa.js). */
+export function openEntries(runs) {
   const seen = new Map();
   for (const r of runs) {
     r.exceptions.forEach((e, i) => {
