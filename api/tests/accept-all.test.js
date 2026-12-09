@@ -19,7 +19,7 @@ before(async () => {
   delete process.env.GROQ_API_KEY;
   const account = (await t.api('GET', `/brands/${o.na.id}/whatsapp-accounts`, undefined, o.tokens.priya)).body[0];
   conv = ok(await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: 'WhatsApp Chat with +91 98111 22222.txt', text: CHAT }, o.tokens.priya), 201).id;
-  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Bridal lehenga', quantity: 1, message: 1 }], suggestions: [{ field: 'city', value: 'Pune', message: 2, confidence: 0.9, evidence: 'I am in Pune' }] }));
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Bridal lehenga', quantity: 1, message: 0 }], suggestions: [{ field: 'city', value: 'Pune', message: 1, confidence: 0.9, evidence: 'I am in Pune' }] }));
 });
 after(async () => { setLlm(null); await t.close(); });
 
@@ -44,9 +44,9 @@ test('the timed pass keeps unsure or unquoted values for a person', async () => 
   const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98222 33333' }, items: [{ product: 'Sharara' }], confirm_new_purchase: true }, o.tokens.priya), 201);
   const c2 = ok(await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: 'WhatsApp Chat with +91 98222 33333.txt', text: '[12/10/26, 10:02:00 AM] +91 98222 33333: I live in Jaipur, wedding on 14 Dec' }, o.tokens.priya), 201).id;
   answer([
-    { field: 'city', value: 'Jaipur', message: 1, confidence: 0.95, evidence: 'I live in Jaipur' },          // sure and quoted: saved
-    { field: 'event_date', value: '2026-12-14', message: 1, confidence: 0.5, evidence: 'wedding on 14 Dec' },    // not sure: waits
-    { field: 'occasion_type', value: 'Wedding', message: 1, confidence: 0.95, evidence: 'a quote nobody wrote' }, // sure but the quote is not in the chat: waits
+    { field: 'city', value: 'Jaipur', message: 0, confidence: 0.95, evidence: 'I live in Jaipur' },          // sure and quoted: saved
+    { field: 'event_date', value: '2026-12-14', message: 0, confidence: 0.5, evidence: 'wedding on 14 Dec' },    // not sure: waits
+    { field: 'occasion_type', value: 'Wedding', message: 0, confidence: 0.95, evidence: 'a quote nobody wrote' }, // sure but the quote is not in the chat: waits
   ]);
   const run = ok(await t.api('POST', `/conversations/${c2}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
   await age(run.id);

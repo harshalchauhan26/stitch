@@ -4,9 +4,11 @@
 //
 // The token is the logged-in app's localStorage "stitch.token". --rerun asks the AI to read again every stale chat and every
 // chat with a bad_item exception (POST /conversations/:id/extract on its open lead), then audits again.
-// Pass: stale = 0, no accepted or 0.8+ derived money, bad_item = 0, invalid_value = 0, evidence mismatch under 5 %.
+// Pass: stale = 0, no accepted or 0.8+ derived money, bad_item = 0, invalid_value = 0, evidence mismatch under 5 %,
+// evidence_type filled on every suggestion.
 import { writeFileSync } from 'node:fs';
 import { numbersIn } from '../src/services/extraction.js';
+import { acceptThresholds, autoAcceptable } from '../src/services/whatsappInbound.js';
 
 const STALE_MS = 4.25 * 3_600_000;
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
@@ -14,7 +16,7 @@ const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, 
 /** get(path) -> parsed JSON. Returns the report for the chats linked to a lead (the latest read of each). */
 export async function audit(get, { now = Date.now() } = {}) {
   const list = await get('/conversations?limit=200');
-  const r = { chats: 0, suggestions: 0, stale: [], derivedMoney: [], evidenceMiss: 0, exceptions: {}, emptyLong: [], badItemChats: [] };
+  const r = { chats: 0, suggestions: 0, stale: [], derivedMoney: [], unflagged: 0, quotes: 0, derived: 0, autoCandidates: [], evidenceMiss: 0, exceptions: {}, emptyLong: [], badItemChats: [] };
   for (const c of list.filter((x) => x.lead_ids?.length)) {
     const [conv, runs] = await Promise.all([get(`/conversations/${c.id}?limit=1000`), get(`/conversations/${c.id}/extractions`)]);
     const x = [...runs].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
@@ -34,6 +36,10 @@ export async function audit(get, { now = Date.now() } = {}) {
     if (!x.suggestions.length && msgs.length >= 20) r.emptyLong.push(c.id);
     for (const s of x.suggestions) {
       r.suggestions++;
+      if (!s.evidence_type) r.unflagged++;
+      if (s.evidence_type === 'quote') r.quotes++;
+      if (s.derived) r.derived++;
+      if (s.status === 'pending' && autoAcceptable(s, acceptThresholds())) r.autoCandidates.push({ id: c.id, field: s.field, value: s.value, evidence: s.evidence });
       // 3. money that is not a number in the chat = worked out
       if (s.type === 'currency' && !chatNumbers.some((n) => Math.abs(n - Number(s.value) / 100) < 0.5)) {
         r.derivedMoney.push({ id: c.id, field: s.field, value: s.value / 100, confidence: s.confidence, status: s.status, flagged: !!s.derived });
@@ -52,6 +58,7 @@ export async function audit(get, { now = Date.now() } = {}) {
     bad_item: !r.exceptions.bad_item,
     invalid_value: !r.exceptions.invalid_value,
     evidence: r.evidenceMissRate < 0.05,
+    flags_filled: r.unflagged === 0,
   };
   return r;
 }
@@ -68,7 +75,7 @@ export async function rerun(get, post, report) {
   return out;
 }
 
-const summary = (r) => `chats ${r.chats} · suggestions ${r.suggestions} · stale ${r.stale.length} · derived money ${r.derivedMoney.length} (accepted ${r.derivedMoney.filter((d) => d.status === 'accepted').length}) · bad_item ${r.exceptions.bad_item ?? 0} · invalid_value ${r.exceptions.invalid_value ?? 0} · evidence mismatch ${(r.evidenceMissRate * 100).toFixed(1)}% · empty long chats ${r.emptyLong.length}`;
+const summary = (r) => `chats ${r.chats} · suggestions ${r.suggestions} · stale ${r.stale.length} · derived money ${r.derivedMoney.length} (accepted ${r.derivedMoney.filter((d) => d.status === 'accepted').length}) · bad_item ${r.exceptions.bad_item ?? 0} · invalid_value ${r.exceptions.invalid_value ?? 0} · evidence mismatch ${(r.evidenceMissRate * 100).toFixed(1)}% · quotes ${r.quotes} · derived ${r.derived} · flags missing ${r.unflagged} · auto-accept candidates ${r.autoCandidates.length} · empty long chats ${r.emptyLong.length}`;
 
 if (process.argv[1]?.endsWith('audit-api.js')) {
   const base = (process.env.STITCH_URL || 'https://stitch-lgh2.onrender.com').replace(/\/$/, '') + '/api';

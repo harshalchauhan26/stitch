@@ -51,7 +51,7 @@ value before it is saved, so be thorough, but never invent anything.
   shipping, say so in the evidence.
 - **Only amounts that are written.** Never work out a total from an advance ("30% advance Rs 7000" does NOT give a quote of
   23,333) or multiply a price. "Rs 1200 each outfit" is `unit_price` 1200 per item (or the shipping per piece in the
-  evidence), not a total. If you still give a value that is not written in the chat, set `"derived": true`.
+  evidence), not a total.
 - **Never take a price from a reference number.** Order numbers, invoice numbers, tracking / AWB / consignment numbers, phone
   numbers, dates and pin codes are not amounts, even when they sit at the start of a staff message ("49968 ship global tracking
   number SG3261..." is a courier update, not a quote of 49,968). An amount needs a currency (symbol or word), or clear price
@@ -116,8 +116,7 @@ Reply with ONE JSON object and nothing else:
 {
   "suggestions": [
     { "field": "<key from the list>", "item": <item number or null>, "value": <the value>,
-      "message": <number of the chat line that shows it>, "confidence": <0 to 1>, "evidence": "<exact words from that line>",
-      "derived": <true only if the value is worked out, not written> }
+      "message": <number of the chat line that shows it>, "confidence": <0 to 1>, "evidence": "<exact words from that line>" }
   ],
   "new_items": [
     { "product": "<name>", "sku": "<catalogue sku or null>", "quantity": <number>, "message": <number>, "confidence": <0 to 1>, "evidence": "<short quote>" }
@@ -125,8 +124,7 @@ Reply with ONE JSON object and nothing else:
 }
 ```
 
-- `confidence`: 0.9+ stated outright, 0.6 to 0.9 stated indirectly or by staff, below 0.6 a weak inference. A derived
-  value is never above 0.5.
+- `confidence`: 0.9+ stated outright, 0.6 to 0.9 stated indirectly or by staff, below 0.6 a weak inference.
 - `evidence`: copy the exact words from the line `message` points at (max 120 characters). No summaries, no joining two
   messages, no "chat started on WhatsApp". If no single line shows it, leave the field out.
 - Item fields: always give `item`. Measurements for a product that is not on the lead go with that product's number in

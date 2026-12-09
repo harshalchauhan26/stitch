@@ -3,11 +3,13 @@
 // the API audit script (scripts/audit-api.js) itself.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import mongoose from 'mongoose';
 import { audit } from '../scripts/audit-api.js';
-import { FieldDef, RequiredRule, Tenant } from '../src/models/index.js';
+import { Client, Extraction, FieldDef, Lead, RequiredRule, Tenant } from '../src/models/index.js';
 import { seedCatalogue } from '../src/services/bootstrap.js';
+import { trustOf } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
-import { acceptPending, sweepUnread } from '../src/services/whatsappInbound.js';
+import { acceptPending, acceptThresholds, autoAcceptable, backfillTrust, sweepUnread } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, account;
@@ -72,6 +74,53 @@ test('the automatic pass saves only confident, written, non-money values', async
   assert.equal(status.quote_amount, 'pending', 'worked out, and money');
   assert.equal(status.shipping_cost, 'pending', 'money always needs a person');
   assert.equal(status.city, 'pending', 'below 0.8 and not a real quote');
+});
+
+test('trust is decided by the server: quote vs paraphrase, worked-out numbers and dates', () => {
+  const num = { type: 'number', key: 'sleeve_length' };
+  assert.deepEqual(trustOf(num, 10.5, 'sleeve 10½', 'Sleeve 10½ please'), { evidence_type: 'quote', derived: false });
+  assert.equal(trustOf(num, 28.5, 'x', 'length twenty-eight, 28 and a half').derived, false);
+  assert.equal(trustOf({ type: 'currency', key: 'quote_amount' }, 2333333, 'Advance Rs.7000', 'Advance Rs.7000').derived, true);
+  assert.equal(trustOf({ type: 'currency', key: 'quote_amount' }, 8500000, '85,000', 'Total Rs 85,000').derived, false);
+  assert.equal(trustOf({ type: 'date', key: 'delivery_deadline' }, '2026-12-15', 'by 15th dec', 'Can it be delivered by 15th dec?').derived, false);
+  assert.equal(trustOf({ type: 'date', key: 'delivery_deadline' }, '2026-12-15', 'soon', 'Need it soon').derived, true);
+  assert.equal(trustOf({ type: 'date', key: 'event_date' }, '2026-12-11', 'next friday', 'wedding is next friday').derived, false);
+  assert.equal(trustOf({ type: 'text', key: 'city' }, 'Pune', 'customer is from Pune', 'I live in Pune').evidence_type, 'paraphrase');
+  assert.equal(trustOf({ type: 'text', key: 'city' }, 'Pune', null, 'I live in Pune').evidence_type, 'paraphrase', 'no evidence is not a quote');
+});
+
+test('auto-accept: a quote, not worked out, not money, an empty field, and confident enough for the field type', () => {
+  const s = { scope: 'item', field: 'bust', type: 'number', value: 38, confidence: 0.85, evidence_type: 'quote', derived: false, previous: null };
+  const min = acceptThresholds('{"default":0.8,"text":0.9}');
+  assert.deepEqual(min, { default: 0.8, text: 0.9 });
+  assert.deepEqual(acceptThresholds('0.7'), { default: 0.7 });
+  assert.deepEqual(acceptThresholds('nonsense'), { default: 0.8 });
+  assert.equal(autoAcceptable(s, min), true);
+  assert.equal(autoAcceptable({ ...s, evidence_type: 'paraphrase' }, min), false, 'a summary waits');
+  assert.equal(autoAcceptable({ ...s, evidence_type: null }, min), false, 'not checked yet waits');
+  assert.equal(autoAcceptable({ ...s, derived: true }, min), false);
+  assert.equal(autoAcceptable({ ...s, previous: 36 }, min), false, 'never overwrites');
+  assert.equal(autoAcceptable({ ...s, type: 'text', field: 'city', scope: 'client' }, min), false, 'text needs 0.9 here');
+  assert.equal(autoAcceptable({ ...s, type: 'currency', field: 'advance' }, min), false);
+  assert.equal(autoAcceptable({ ...s, scope: 'new_item', type: null, field: 'item', value: { product: 'Set', fields: { shipping_cost: 120000 } } }, min), false, 'money inside a new product');
+});
+
+test('a field filled by hand after the read is not overwritten by the automatic pass; the backfill fills the trust flags', async () => {
+  const conv = await upload('+91 98111 30009', ['[02/12/26, 11:00:00 AM] +91 98111 30009: I live in Jaipur, need a sharara']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Sharara', quantity: 1, message: 0 }], suggestions: [{ field: 'city', value: 'Jaipur', message: 0, confidence: 0.95, evidence: 'I live in Jaipur' }] }));
+  const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
+  assert.equal(byField(run, 'city').evidence_type, 'quote');
+
+  // an old run: flags missing, as before the server decided them
+  await Extraction.collection.updateOne({ _id: new mongoose.Types.ObjectId(run.id) }, { $set: { 'suggestions.$[].evidence_type': null } });
+  const b = await backfillTrust();
+  assert.ok(b.pending >= 1 && b.auto_candidates >= 1);
+  assert.equal(byField((await t.api('GET', `/conversations/${conv}/extractions`, undefined, o.admin)).body[0], 'city').evidence_type, 'quote');
+
+  await Client.updateOne({ _id: (await Lead.findById(run.lead.id)).client_id }, { $set: { city: 'Udaipur' } });
+  await acceptPending({ olderThanHours: 0, minConfidence: acceptThresholds() });
+  assert.equal(byField((await t.api('GET', `/conversations/${conv}/extractions`, undefined, o.admin)).body[0], 'city').status, 'pending', 'a person decides');
+  assert.equal((await Client.findOne({ city: 'Udaipur' })).city, 'Udaipur');
 });
 
 test('measurements for a product that is not on the lead ride on its "Add product" suggestion and are saved with it', async () => {

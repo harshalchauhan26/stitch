@@ -3,7 +3,7 @@
 // first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { decide, extractFromChat, NEVER_AUTO_ACCEPT } from './extraction.js';
+import { decide, extractFromChat, NEVER_AUTO_ACCEPT, trustOf } from './extraction.js';
 import { NO_KEY, llmReady } from './llm.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
@@ -411,15 +411,28 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
 
 // ---------------------------------------------------------------- accepting the AI's suggestions
 
-/** May the automatic pass save this suggestion? Confident, written in the chat (not worked out), and not money. */
-export const autoAcceptable = (s, minConfidence) => (s.confidence ?? 0) >= minConfidence && !s.derived
-  && s.type !== 'currency' && !NEVER_AUTO_ACCEPT.has(s.field) && !(s.scope === 'new_item' && s.value?.unit_price != null);
+/** Minimum confidence per field type. AUTO_ACCEPT_MIN_CONFIDENCE: one number (0.8), or JSON like {"default":0.8,"text":0.9,"new_item":0.9}. */
+export function acceptThresholds(raw = process.env.AUTO_ACCEPT_MIN_CONFIDENCE) {
+  try { const v = JSON.parse(raw ?? '0.8'); return typeof v === 'number' ? { default: v } : { default: 0.8, ...v }; }
+  catch { return { default: 0.8 }; }
+}
+
+const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.field)
+  || (s.scope === 'new_item' && (s.value?.unit_price != null || Object.keys(s.value?.fields ?? {}).some((k) => NEVER_AUTO_ACCEPT.has(k))));
+
+/**
+ * May the automatic pass save this suggestion? Its evidence is a real quote of the cited message, the value is written
+ * there (not worked out), it is not money, it fills an empty field, and it is confident enough for its field type.
+ */
+export const autoAcceptable = (s, min) => s.evidence_type === 'quote' && !s.derived && !money(s) && s.previous == null
+  && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default);
 
 /**
  * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
  * (the automatic pass). One tenant when tenantId is given.
  */
 export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0 } = {}) {
+  const auto = typeof minConfidence === 'object' || minConfidence > 0;
   const out = { runs: 0, applied: 0, failed: 0 };
   const runs = await Extraction.find({
     ...(tenantId ? { tenant_id: tenantId } : {}),
@@ -435,13 +448,13 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
       // the automatic pass saves only confident values whose quote really is in the chat, never a value worked out from other
       // numbers and never money; the rest wait for a person. Limitation: such runs are re-checked every pass; cheap while few.
       let want = {};
-      if (minConfidence > 0) {
+      if (auto) {
         const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
         const ok = r.suggestions.filter((s) => s.status === 'pending' && autoAcceptable(s, minConfidence) && verify(s, msgs).ok).map((s) => String(s._id));
         if (!ok.length) continue;
         want = { suggestion_ids: ok };
       }
-      const d = await decide(scopes.get(key), r._id, want, 'accept');
+      const d = await decide(scopes.get(key), r._id, want, 'accept', { onlyIfEmpty: auto });
       out.runs++; out.applied += d.applied; out.failed += d.failed;
     } catch (e) { if (e.status !== 400) console.error('accept pending:', e?.message ?? e); }     // 400 = nothing left pending (someone just decided it)
   }
@@ -449,13 +462,36 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
 }
 
 /**
- * Every 15 minutes: saves suggestions unreviewed for AUTO_ACCEPT_AFTER_HOURS (default 3) with confidence at least
- * AUTO_ACCEPT_MIN_CONFIDENCE (default 0.8) and a verified quote. AUTO_ACCEPT=off stops it.
+ * Recomputes evidence_type and derived on every pending suggestion with trustOf (runs written before the server decided
+ * them, or by an older rule). Idempotent; runs at each start. -> counts, including how many auto-accept may now take.
+ */
+export async function backfillTrust() {
+  const out = { runs: 0, pending: 0, quote: 0, paraphrase: 0, derived: 0, auto_candidates: 0 };
+  const min = acceptThresholds();
+  for await (const ex of Extraction.find({ 'suggestions.status': 'pending' })) {
+    const pending = ex.suggestions.filter((s) => s.status === 'pending');
+    const msgs = await Message.find({ _id: { $in: pending.map((s) => s.source_message_id).filter(Boolean) } }).select('text').lean();
+    const text = new Map(msgs.map((m) => [String(m._id), m.text]));
+    for (const s of pending) {
+      const t = trustOf({ type: s.scope === 'new_item' ? null : s.type, key: s.field }, s.value, s.evidence, text.get(String(s.source_message_id)));
+      s.evidence_type = t.evidence_type;
+      if (s.scope !== 'new_item') s.derived = t.derived;                 // a new product's flag comes from its bundled values
+      out.pending++; out[s.evidence_type]++; if (s.derived) out.derived++;
+      if (autoAcceptable(s, min)) out.auto_candidates++;
+    }
+    await ex.save(); out.runs++;
+  }
+  return out;
+}
+
+/**
+ * Every 15 minutes: saves suggestions unreviewed for AUTO_ACCEPT_AFTER_HOURS (default 3) that autoAcceptable allows
+ * (thresholds from AUTO_ACCEPT_MIN_CONFIDENCE) and whose quote verify() finds. AUTO_ACCEPT=off stops it.
  */
 export function startAutoAccept() {
   if (process.env.AUTO_ACCEPT === 'off') return;
   const hours = Number(process.env.AUTO_ACCEPT_AFTER_HOURS) || 3;
-  const minConfidence = Number(process.env.AUTO_ACCEPT_MIN_CONFIDENCE ?? 0.8);
+  const minConfidence = acceptThresholds();
   const run = () => acceptPending({ olderThanHours: hours, minConfidence }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
   setInterval(run, 15 * 60_000).unref();
 }

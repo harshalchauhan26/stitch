@@ -29,13 +29,34 @@ const HEAD_LINES = 8;                       // the opening: product link, first 
 const DERIVED_MAX_CONFIDENCE = 0.5;
 // "15½", "28 1/2" -> "15.5", "28.5", so a quoted measurement matches its numeric value
 const fractions = (t) => String(t ?? '').replace(/(\d+)\s*([½¼¾])/g, (_, n, f) => String(Number(n) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[f]))
-  .replace(/(\d+)\s+(\d)\/(\d)\b/g, (_, n, a, b) => String(Number(n) + Number(a) / Number(b)));
+  .replace(/(\d+)\s+(\d)\/(\d)\b/g, (_, n, a, b) => String(Number(n) + Number(a) / Number(b)))
+  .replace(/(\d+)\s+and\s+a\s+half\b/gi, (_, n) => String(Number(n) + 0.5));
 // every number in a text, with its multiplier applied ("2.5 lakh" -> 250000); "15 kurta" stays 15
 const MULT = { lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7, cr: 1e7, k: 1e3 };
 export const numbersIn = (t) => [...fractions(t).toLowerCase().matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr|k)?\b/g)]
   .flatMap((m) => { const n = Number(m[1].replace(/,/g, '')); return [m[2] ? n * MULT[m[2]] : n]; }).filter(Number.isFinite);
 const near = (a, b) => Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.001);
 const quoteNorm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
+const RELATIVE_DAY = /\b(today|tonight|tomorrow|tmrw|tmr|kal|parso|next|this|coming|week|weekend|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+
+/**
+ * Decided by the server, never the model. evidence_type: 'quote' when the evidence is in the cited message, else
+ * 'paraphrase'. derived: a number (rupees, measurement, quantity) the cited message does not contain, or a date whose day
+ * is not in it (and no "tomorrow" / "next week"). raw = the model's own value, so "97 cm" still matches 38.2 inches.
+ */
+export function trustOf(def, value, evidence, source, raw = null) {
+  const text = String(source ?? '');
+  const evidence_type = evidence && quoteNorm(text).includes(quoteNorm(String(evidence).replace(/\s*…$/, ''))) ? 'quote' : 'paraphrase';
+  let derived = false;
+  if (def.type === 'currency' || def.type === 'number' || def.key === 'quantity') {
+    const wanted = [def.type === 'currency' ? Number(value) / 100 : Number(value), ...numbersIn(raw)];
+    derived = !numbersIn(text).some((n) => wanted.some((w) => near(n, w)));
+  } else if (def.type === 'date' && value) {
+    const day = Number(String(value).slice(8, 10));
+    derived = ![...text.matchAll(/(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\b/gi)].some((m) => Number(m[1]) === day) && !RELATIVE_DAY.test(text);
+  }
+  return { evidence_type, derived };
+}
 
 // Select values the model writes in words; mapped only when the target is one of the field's options.
 const SYNONYMS = {
@@ -235,6 +256,7 @@ export function validateOutput(out, ctx) {
   let draft = null;
   const draftItem = () => (draft ??= { product: ctx.draftName || 'Outfit from chat (rename)', product_id: null, quantity: 1, confidence: 0.5, evidence: null, source_message_id: null, existing: null, fields: {}, attrs: {}, derived: false, draft: true });
   const texts = ctx.texts ?? new Map();
+  const textOf = (mid) => { for (const [i, m] of msg ?? []) if (String(m) === String(mid)) return texts.get(i); return ''; };
 
   for (const s of suggestions0) {
     if (s?.value === null || s?.value === undefined || String(s.value).trim() === '') continue;        // nothing found is not an error
@@ -282,15 +304,10 @@ export function validateOutput(out, ctx) {
     current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
     if (value === null || same(value, current)) continue;
 
-    // worked out rather than written in the chat: a number the cited message does not contain, or the model says so
-    const source = texts.get(Number(s.message)) ?? '';
-    const isNumber = def.type === 'currency' || def.type === 'number' || key === 'quantity';
-    const wanted = def.type === 'currency' ? [value / 100, ...numbersIn(String(s.value))] : [Number(value), ...numbersIn(String(s.value))];
-    const derived = s.derived === true || (isNumber && !numbersIn(source).some((n) => wanted.some((w) => near(n, w))));
+    const evidence = evidenceOf(s);
+    const { evidence_type, derived } = trustOf(def, value, evidence, texts.get(Number(s.message)), String(s.value));
     let conf = clamp(s.confidence);
     if (derived && conf != null) conf = Math.min(conf, DERIVED_MAX_CONFIDENCE);
-    const evidence = evidenceOf(s);
-    const evidence_type = evidence && quoteNorm(source).includes(quoteNorm(evidence.replace(/\s*…$/, ''))) ? 'quote' : 'paraphrase';
 
     if (target) {                                                                                     // rides on the "Add product" suggestion
       (attr ? target.attrs : target.fields)[key] = value;
@@ -314,7 +331,7 @@ export function validateOutput(out, ctx) {
     if (!ctx.addItems && !n.draft) continue;
     suggestions.push({ scope: 'new_item', field: 'item', label: n.draft ? 'Add product (name it: the chat gave measurements for it)' : 'Add product', type: null, item_id: null, previous: null,
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
-      confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: n.evidence ? 'quote' : null, derived: n.derived, source_message_id: n.source_message_id });
+      confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, source_message_id: n.source_message_id });
   }
   return { suggestions, exceptions, keys: new Set([...kept.keys()]) };
 }
@@ -475,21 +492,31 @@ function editFor(s) {
   }
 }
 
+const blank = (v) => v == null || (Array.isArray(v) ? !v.length : String(v).trim() === '');
+// what the lead (or its client / item) holds now for a suggestion's field
+async function currentValue(lead, s) {
+  if (s.scope === 'lead') return lead.fields?.[s.field];
+  if (s.scope === 'client') return (await Client.findById(lead.client_id).lean())?.[CLIENT_PATHS[s.field]];
+  const item = (lead.items ?? []).find((i) => String(i._id) === String(s.item_id));
+  return ATTR[s.field] ? item?.[s.field] : item?.fields?.[s.field];
+}
+
 /**
  * Accept or dismiss a run's pending suggestions (body.suggestion_ids, or all). Each accept is its own updateLead with a
  * fresh version; one that no longer applies is marked failed and the rest still go through.
  */
-export async function decide(scope, extractionId, body, action) {
+export async function decide(scope, extractionId, body, action, { onlyIfEmpty = false } = {}) {
   const ex = await loadExtraction(scope, extractionId);
   const want = ids(body?.suggestion_ids, 'suggestion_ids');
   const pending = ex.suggestions.filter((s) => s.status === 'pending' && (!want || want.some((w) => w.equals(s._id))));
   if (!pending.length) throw badRequest('Nothing pending to decide');
   let applied = 0, failed = 0, clientChanged = false;
   for (const s of pending) {
-    s.decided_by = scope.user._id; s.decided_at = new Date();
-    if (action === 'dismiss') { s.status = 'dismissed'; continue; }
+    if (action === 'dismiss') { s.decided_by = scope.user._id; s.decided_at = new Date(); s.status = 'dismissed'; continue; }
     try {
       const lead = await getLead(scope, ex.lead_id);                                                     // fresh version for each edit
+      if (onlyIfEmpty && s.scope !== 'new_item' && !blank(await currentValue(lead, s))) continue;        // filled since the read: a person decides
+      s.decided_by = scope.user._id; s.decided_at = new Date();
       await updateLead(scope, lead._id, {
         version: lead.version, ...editFor(s), source: 'chat', source_message_id: s.source_message_id ? String(s.source_message_id) : undefined,
         reason: 'Accepted from a chat suggestion',
