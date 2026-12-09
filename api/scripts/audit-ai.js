@@ -1,6 +1,6 @@
 // Read-only audit of the AI layer: checks accepted suggestions against the chat message they quote.
 //   AUDIT_MONGODB_URI="<read-only uri>" node scripts/audit-ai.js [--per-brand 10] [--brand CODE] [--out report.json] [--rerun]
-// --rerun also asks the model again (needs GEMINI_API_KEY or GROQ_API_KEY) and checks the fresh answer, saving nothing.
+// --rerun also asks the model again (needs OPENAI_API_KEY, GEMINI_API_KEY or GROQ_API_KEY) and checks the fresh answer, saving nothing.
 // VERIFIED = the quote is in the chat and, for an amount, a number in it matches; anything else is SUSPECT.
 import { writeFileSync } from 'node:fs';
 import mongoose from 'mongoose';

@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
 import { decide, extractFromChat } from './extraction.js';
-import { llmReady } from './llm.js';
+import { NO_KEY, llmReady } from './llm.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
 import { loadScope } from './scope.js';
@@ -361,7 +361,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
     out.left = Math.max(0, (await Conversation.countDocuments(unread)) - chats.length);
     for (const [i, c] of chats.entries()) {
       try { await autoRead(c._id); out.read++; }
-      catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (['llm_not_configured', 'llm_rate_limited'].includes(e?.extra?.code)) break; }   // no key, or Groq's limit is out: the rest wait for the next sweep
+      catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (['llm_not_configured', 'llm_rate_limited'].includes(e?.extra?.code)) break; }   // no key, or every model is out of tokens: the rest wait for the next sweep
       if (gapMs && i < chats.length - 1) await new Promise((ok) => setTimeout(ok, gapMs));
     }
     return out;
@@ -370,7 +370,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
 
 /** The "Read all unread chats" button: answers at once with the count, reads in the background. One tenant only. */
 export async function readUnreadNow(tenantId) {
-  if (!llmReady()) return { started: false, unread: 0, reason: 'GROQ_API_KEY (or GEMINI_API_KEY) is not set, so chats cannot be read yet' };
+  if (!llmReady()) return { started: false, unread: 0, reason: NO_KEY };
   if (sweeping) return { started: false, unread: await Conversation.countDocuments(unreadFilter(tenantId)), reason: 'A read of all chats is already running' };
   const unread = await Conversation.countDocuments(unreadFilter(tenantId));
   if (unread) sweepUnread({ tenantId, manual: true }).then((r) => console.log('manual read of unread chats:', JSON.stringify(r))).catch((e) => console.error('manual read:', e?.message ?? e));

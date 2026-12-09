@@ -1,10 +1,10 @@
-// Groq's 429 handling in services/llm.js: wait the time Groq names and retry; give up at once on a long wait.
+// services/llm.js: provider order (OpenAI, Gemini, Groq), fallback on failure, and 429 waits.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { complete, retryAfterMs } from '../src/services/llm.js';
 
 const realFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = realFetch; delete process.env.GROQ_API_KEY; });
+afterEach(() => { globalThis.fetch = realFetch; for (const k of ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENAI_MODEL']) delete process.env[k]; });
 const reply = (status, body, headers = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
 const OK = { choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] };
 
@@ -66,4 +66,39 @@ test('three fallbacks are tried in order, then it gives up as llm_rate_limited',
   await assert.rejects(complete({ system: 's', user: 'u' }), (e) => e.extra.code === 'llm_rate_limited');
   delete process.env.GROQ_MODEL;
   assert.deepEqual(tried, ['big', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+});
+
+test('order is OpenAI, then Gemini, then Groq; any failure (bad key, no credit) moves on', async () => {
+  process.env.OPENAI_API_KEY = 'o'; process.env.GEMINI_API_KEY = 'g'; process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big';
+  const tried = [];
+  globalThis.fetch = async (u, o) => {
+    const host = new URL(u).host; tried.push(host);
+    if (host.includes('openai.com')) return reply(401, { error: { message: 'Incorrect API key provided' } });
+    if (host.includes('google')) return reply(429, { error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } });
+    return reply(200, OK);
+  };
+  const r = await complete({ system: 's', user: 'u' });
+  delete process.env.GROQ_MODEL;
+  assert.deepEqual(tried, ['api.openai.com', 'generativelanguage.googleapis.com', 'api.groq.com'], 'no waiting on an out-of-credit 429');
+  assert.equal(r.model, 'big');
+});
+
+test('OpenAI answers first when it works, with the parameters its model accepts', async () => {
+  process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x';
+  const bodies = [];
+  globalThis.fetch = async (_u, o) => { bodies.push(JSON.parse(o.body)); return reply(200, OK); };
+  assert.equal((await complete({ system: 's', user: 'u' })).model, 'gpt-5-mini');
+  assert.equal(bodies.length, 1, 'Groq is not called');
+  const b = bodies[0];
+  assert.deepEqual([b.temperature, b.max_tokens, b.reasoning_effort, b.max_completion_tokens > 0], [undefined, undefined, 'low', true], 'gpt-5 models refuse temperature and max_tokens');
+  process.env.OPENAI_MODEL = 'gpt-4.1-mini';
+  await complete({ system: 's', user: 'u' });
+  assert.deepEqual([bodies[1].temperature, bodies[1].reasoning_effort], [0, undefined], 'a non-reasoning model keeps temperature 0');
+});
+
+test('when every provider fails, the error names each one', async () => {
+  process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x'; process.env.GROQ_FALLBACK_MODELS = '';
+  globalThis.fetch = async (u) => (new URL(u).host.includes('openai.com') ? reply(500, 'boom') : reply(429, 'try again in 5h'));
+  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => /OpenAI \(gpt-5-mini\) answered 500/.test(e.message) && /Groq/.test(e.message) && e.extra.code === 'llm_rate_limited');
+  delete process.env.GROQ_FALLBACK_MODELS;
 });

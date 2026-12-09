@@ -11,7 +11,7 @@ Conversation: messages numbered 0..n, customer found by phone, brand from the Wh
 Prompt (services/extraction.js + prompts/extraction.md):
    the brand's fields, what is already known, likely catalogue products, the newest part of the chat
    ▼
-AI (services/llm.js): Gemini first if set, then Groq models  →  JSON { suggestions[], new_items[] }
+AI (services/llm.js): OpenAI, then Gemini, then Groq models  →  JSON { suggestions[], new_items[] }
    ▼  each value carries its message number, a confidence and a quote
 Checked with the same code as manual edits (wrong type, unknown field, a price taken from an order number → rejected)
    ▼

@@ -31,5 +31,7 @@ services:
         sync: false
       - key: PAYPERWA_WEBHOOK_SECRET  # PayPerWA endpoint's whsec_... secret (more can be added in Settings → PayPerWA)
         sync: false
-      - key: GROQ_API_KEY           # AI that reads chats (GEMINI_API_KEY can be added too, tried first)
+      - key: OPENAI_API_KEY         # AI that reads chats: OpenAI first, then GEMINI_API_KEY, then GROQ_API_KEY as backups
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
