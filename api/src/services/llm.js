@@ -21,7 +21,7 @@ export function retryAfterMs(res, body) {
 /** Every model to try, in order. Groq's daily token limit is per model, so it has several (GROQ_FALLBACK_MODELS, comma list). */
 function targets() {
   const env = process.env, out = [];
-  if (env.OPENAI_API_KEY) out.push({ name: 'OpenAI', model: env.OPENAI_MODEL || 'gpt-5-mini', key: env.OPENAI_API_KEY, url: 'https://api.openai.com/v1/chat/completions' });
+  if (env.OPENAI_API_KEY) out.push({ name: 'OpenAI', model: env.OPENAI_MODEL || 'gpt-5-nano', key: env.OPENAI_API_KEY, url: 'https://api.openai.com/v1/chat/completions' });
   if (env.GEMINI_API_KEY) out.push({ name: 'Gemini', model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite', key: env.GEMINI_API_KEY, url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' });
   if (env.GROQ_API_KEY) {
     const primary = env.GROQ_MODEL || 'llama-3.3-70b-versatile';
