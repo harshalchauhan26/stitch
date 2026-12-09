@@ -51,6 +51,7 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
           {s.evidence && (s.evidence_type === 'paraphrase'
             ? <span className="mut" style={{ fontSize: 11, opacity: 0.7 }} title="Not the exact words of the message">AI summary: {s.evidence}</span>
             : <span className="mut" style={{ fontSize: 11, fontStyle: 'italic' }}>“{s.evidence}”</span>)}
+          {s.note && <span className="chip amb" style={{ fontSize: 11, height: 'auto', padding: '2px 8px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>Check: {s.note}</span>}
         </div>
       ))}
       {pending.length === 0 && decided.length === 0 && <span className="mut" style={{ fontSize: 12 }}>The model found nothing it could fill from this chat.</span>}

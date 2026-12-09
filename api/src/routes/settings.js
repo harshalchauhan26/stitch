@@ -14,6 +14,7 @@ export const settingsRouter = Router();
 const defDto = (d) => ({
   key: d.key, label: d.label, scope: d.scope, record_types: d.record_types, type: d.type, options: d.options ?? null,
   done_values: d.done_values ?? null, unit: d.unit, min: d.min, max: d.max, hint: d.hint, computed: d.computed, applies_when: d.applies_when,
+  aliases: d.aliases ?? [], value_aliases: d.value_aliases ?? null, overflow_to: d.overflow_to ?? [],
 });
 
 settingsRouter.get('/field-defs', async (req, res) => {

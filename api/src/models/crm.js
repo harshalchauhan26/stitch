@@ -172,6 +172,7 @@ const SuggestionSchema = new Schema({
   evidence: { type: String, default: null },              // short quote from the chat that shows the value
   evidence_type: { type: String, enum: ['quote', 'paraphrase', null], default: null },   // quote = really in the cited message
   derived: { type: Boolean, default: false },             // worked out from other numbers, not written in the chat: never auto-accepted
+  note: { type: String, default: null },                  // what the server changed (a range, another field the quote names): a person checks
   source_message_id: { type: ObjectId, ref: 'Message', default: null },   // the chat message it came from; carried onto the lead's history when accepted
   status: { type: String, enum: ['pending', 'accepted', 'dismissed', 'failed'], default: 'pending' },   // failed = accepted but could not be applied
   error: { type: String, default: null },                 // why a failed one failed
@@ -190,7 +191,8 @@ const ExtractionSchema = new Schema({
   stats: { type: Mixed, default: null },
   suggestions: { type: [SuggestionSchema], default: [] },
   // everything the model said that did not fit: { code, scope, field, item, value, reason, message_id, evidence }
-  // codes: unknown_field, computed, not_allowed, not_used, bad_item, invalid_value, not_a_price
+  // codes: unknown_field, computed, not_allowed, not_used, bad_item, invalid_value, not_a_price, unmapped (the customer said it,
+  // Stitch has no field for it: value = their words)
   exceptions: { type: [Mixed], default: [] },
   raw_output: { type: String, default: null },            // the model's answer, kept only when a long chat gave nothing
 }, baseOptions('extractions'));

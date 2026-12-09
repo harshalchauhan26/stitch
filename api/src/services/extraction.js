@@ -58,15 +58,36 @@ export function trustOf(def, value, evidence, source, raw = null) {
   return { evidence_type, derived };
 }
 
-// Select values the model writes in words; mapped only when the target is one of the field's options.
-const SYNONYMS = {
-  'extra small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', xlarge: 'XL',
-  '2xl': 'XXL', 'xx large': 'XXL', 'double xl': 'XXL', 'free size': 'Custom', 'custom size': 'Custom', 'made to measure': 'Custom',
-  online: 'Website', web: 'Website', site: 'Website', 'web site': 'Website', google: 'Website',
-  insta: 'Instagram', ig: 'Instagram', 'instagram reel': 'Instagram', shopify: 'Shopify store', friend: 'Referral', referred: 'Referral',
-};
-// A measurement that is out of range for one field is often another one: a "blouse length" of 45 is a kurta length.
-const REROUTE = { blouse_length: ['kurta_length', 'dress_length'], garment_length: ['kurta_length', 'dress_length'] };
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * The field a quote names right before the number: "Tummy at fullest – 36" -> tummy, "Skirt waist 32.5" -> bottom_waist.
+ * Looks only at the words between the previous number and this one; the longest alias wins. null when nothing, more than
+ * one field, or the given field itself is named. -> { def, alias }
+ */
+export function namedField(evidence, values, defs, current) {
+  const text = fractions(String(evidence ?? '')).toLowerCase();
+  const want = values.flatMap((v) => [Number(v), ...numbersIn(String(v))]).filter(Number.isFinite);
+  let from = 0;
+  const segs = [];                                           // the words before each place the number appears
+  for (const m of text.matchAll(/\d+(?:\.\d+)?/g)) {
+    if (want.some((w) => near(Number(m[0]), w))) segs.push(text.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  const named = segs.map((seg) => {
+    let best = [], len = 0;
+    for (const d of defs) {
+      for (const a of d.aliases ?? []) {
+        if (a.length < len || !new RegExp(`(^|[^a-z])${esc(a)}([^a-z]|$)`).test(seg)) continue;
+        if (a.length > len) { best = []; len = a.length; }
+        best.push({ def: d, alias: a });
+      }
+    }
+    return new Set(best.map((b) => b.def.key)).size === 1 ? best[0] : null;
+  });
+  // only when every place the number appears names the same other field
+  if (!named.length || named.some((n) => !n || n.def.key === current?.key) || new Set(named.map((n) => n.def.key)).size > 1) return null;
+  return named[0];
+}
 // Money fields always need a person, however confident the model is.
 export const NEVER_AUTO_ACCEPT = new Set(['quote_amount', 'unit_price', 'discount', 'shipping_cost']);
 
@@ -116,6 +137,7 @@ export function schemaFor(fill) {
   const list = [...fill.values()].map(({ def, stage, level }) => compact({
     key: def.key, label: def.label, scope: def.scope, type: def.type, options: def.options, unit: def.unit, min: def.min, max: def.max,
     hint: def.hint, done_when: def.done_values, only_when: cond(def.applies_when), stage, level,
+    said_as: def.aliases?.length ? def.aliases : null, words: def.value_aliases && Object.keys(def.value_aliases).length ? def.value_aliases : null,
   }));
   for (const e of EXTRA_ITEM) if (!fill.has(e.key)) list.push(compact({ ...e, level: 'optional' }));
   return list;
@@ -123,12 +145,14 @@ export function schemaFor(fill) {
 
 /**
  * schemaFor() as one line per field, about half the size of the JSON, so schema plus chat fit Groq's token limit.
- * e.g. `blouse_size | item | select | one of: XS / S / M / L / XL / XXL / Custom`
+ * e.g. `blouse_size | item | select | one of: XS / S / M / L / XL / XXL / Custom (small = S, ...)`,
+ * `arm_round | item | number in in 6-25 | said as: around arm / bicep`
  */
 export function schemaText(fill) {
   const line = (f) => [
     f.key, f.scope, f.unit ? `${f.type} in ${f.unit}${f.min != null ? ` ${f.min}-${f.max}` : ''}` : f.type,
-    f.options && `one of: ${f.options.join(' / ')}`, f.done_when && `counts only as ${f.done_when.join(' / ')}`, f.only_when && `only when ${f.only_when}`, f.hint,
+    f.options && `one of: ${f.options.join(' / ')}${f.words ? ` (${Object.entries(f.words).map(([w, o]) => `${w} = ${o}`).join(', ')})` : ''}`,
+    f.said_as && `said as: ${f.said_as.join(' / ')}`, f.done_when && `counts only as ${f.done_when.join(' / ')}`, f.only_when && `only when ${f.only_when}`, f.hint,
   ].filter(Boolean).join(' | ');
   return `key | scope | type | notes\n${schemaFor(fill).map(line).join('\n')}`;
 }
@@ -266,6 +290,12 @@ export function validateOutput(out, ctx) {
     let def = rb.defs.get(key) ?? EXTRA_ITEM.find((e) => e.key === key);
     if (def?.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? '')) && !CURRENCY_MARK.test(String(s.evidence ?? ''))) { raise(s, 'not_a_price', 'The chat line is about a tracking, order or invoice number, not a price'); continue; }
     if (!def) { raise(s, 'unknown_field', `Stitch has no field called "${key}"`); continue; }
+    // a measurement whose quote names another measurement field goes there (the model's nearest guess is not trusted)
+    let note = null;
+    if (def.type === 'number' && def.unit) {
+      const named = namedField(s.evidence, [s.value], [...fill.values()].map((x) => x.def).filter((d) => d.scope === def.scope && d.type === 'number' && d.unit), def);
+      if (named) { note = `The AI chose ${def.label}; the chat says "${named.alias}"`; key = named.def.key; def = named.def; }
+    }
     if (def.computed) { raise(s, 'computed', `${def.label} is filled in by Stitch from payments and cannot be set from a chat`); continue; }
     if (key === 'phone') { raise(s, 'not_allowed', 'The phone number identifies the customer and is not changed from a chat'); continue; }
     if (key === 'product') { raise(s, 'not_allowed', 'Products are added as items, not as a field'); continue; }
@@ -283,9 +313,16 @@ export function validateOutput(out, ctx) {
       else target = draftItem();                                                                       // no such item, or none named on a lead with several
     }
 
-    // select values in words ("Small", "Online") -> the option they mean
+    // select values in words ("Small", "Online") -> the option they mean, from the field's value_aliases
     let raw = s.value;
-    if (def.type === 'select' && typeof raw === 'string' && def.options?.includes(SYNONYMS[raw.trim().toLowerCase()])) raw = SYNONYMS[raw.trim().toLowerCase()];
+    const word = def.type === 'select' && typeof raw === 'string' ? def.value_aliases?.[raw.trim().toLowerCase()] : null;
+    if (word && def.options?.includes(word)) raw = word;
+    // numbers: "10½" / "28 1/2" -> decimals; a range "40-42" keeps the upper value and says so
+    if (def.type === 'number' && typeof raw === 'string') {
+      raw = fractions(raw);
+      const r = raw.match(/^\s*(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(cm|mm|in|inch|inches|")?\s*$/i);
+      if (r) { raw = `${Math.max(Number(r[1]), Number(r[2]))} ${r[3] ?? ''}`.trim(); note = [note, `The customer gave a range (${s.value}); the upper value is used`].filter(Boolean).join(". "); }
+    }
 
     // the same checks a manual edit goes through; an out-of-range measurement is tried on the field it probably is
     let value, current;
@@ -297,9 +334,9 @@ export function validateOutput(out, ctx) {
     };
     try { value = parse(def); }
     catch (e) {
-      const alt = (REROUTE[key] ?? []).map((k2) => rb.defs.get(k2)).find((d) => d && fill.has(d.key) && (() => { try { parse(d); return true; } catch { return false; } })());
+      const alt = (def.overflow_to ?? []).map((k2) => rb.defs.get(k2)).find((d) => d && fill.has(d.key) && (() => { try { parse(d); return true; } catch { return false; } })());
       if (!alt) { raise(s, 'invalid_value', e.message, scope); continue; }
-      key = alt.key; def = alt; value = parse(def);
+      note = `${s.value} is past ${def.label}'s limits; saved as ${alt.label}`; key = alt.key; def = alt; value = parse(def);
     }
     current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
     if (value === null || same(value, current)) continue;
@@ -312,6 +349,7 @@ export function validateOutput(out, ctx) {
     if (target) {                                                                                     // rides on the "Add product" suggestion
       (attr ? target.attrs : target.fields)[key] = value;
       target.derived ||= derived;
+      if (note) target.note = [target.note, note].filter(Boolean).join('. ');
       continue;
     }
     // one suggestion per field (per item): the more confident one wins
@@ -319,8 +357,13 @@ export function validateOutput(out, ctx) {
     if (kept.has(k) && (kept.get(k).confidence ?? 0) >= (conf ?? 0)) continue;
     kept.set(k, {
       scope, field: key, label: def.label, type: def.type, item_id: item?._id ?? null, value, previous: current ?? null,
-      confidence: conf, evidence, evidence_type, derived, source_message_id: msg.get(Number(s.message)) ?? null,
+      confidence: conf, evidence, evidence_type, derived, note, source_message_id: msg.get(Number(s.message)) ?? null,
     });
+  }
+  // what the customer said that has no field: kept, with their words, for a person
+  for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
+    if (!String(u?.text ?? '').trim()) continue;
+    exceptions.push({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120) });
   }
 
   // products the chat adds to a lead that already exists wait for a person (with the values the chat gave for them);
@@ -331,7 +374,7 @@ export function validateOutput(out, ctx) {
     if (!ctx.addItems && !n.draft) continue;
     suggestions.push({ scope: 'new_item', field: 'item', label: n.draft ? 'Add product (name it: the chat gave measurements for it)' : 'Add product', type: null, item_id: null, previous: null,
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
-      confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, source_message_id: n.source_message_id });
+      confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, note: n.note ?? null, source_message_id: n.source_message_id });
   }
   return { suggestions, exceptions, keys: new Set([...kept.keys()]) };
 }
@@ -361,7 +404,7 @@ export const extractionDto = (e) => ({
   id: e._id, lead_id: e.lead_id, conversation_id: e.conversation_id, model: e.model, created_at: e.created_at, stats: e.stats, exceptions: e.exceptions,
   suggestions: e.suggestions.map((s) => ({
     id: s._id, scope: s.scope, field: s.field, label: s.label, type: s.type, item_id: s.item_id, value: s.value, previous: s.previous,
-    confidence: s.confidence, evidence: s.evidence, evidence_type: s.evidence_type ?? null, derived: s.derived ?? false, source_message_id: s.source_message_id, status: s.status, error: s.error,
+    confidence: s.confidence, evidence: s.evidence, evidence_type: s.evidence_type ?? null, derived: s.derived ?? false, note: s.note ?? null, source_message_id: s.source_message_id, status: s.status, error: s.error,
   })),
 });
 

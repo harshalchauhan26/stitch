@@ -55,6 +55,7 @@ test('a worked-out quote is flagged and capped; wrong fields are routed; words b
   assert.equal(byField(runA, 'shipping_cost').derived, true, '1200 each x 3 is not written in the chat');
   assert.equal(byField(runA, 'bust').derived, false);
   assert.equal(byField(runA, 'kurta_length').value, 45, 'a 45 in "blouse length" is a kurta length');
+  assert.match(byField(runA, 'kurta_length').note, /Blouse length; the chat says "kurta length"/);
   assert.ok(!byField(runA, 'blouse_length'));
   assert.equal(byField(runA, 'arm_round').value, 16);
   assert.equal(byField(runA, 'blouse_size').value, 'S');
@@ -70,7 +71,7 @@ test('the automatic pass saves only confident, written, non-money values', async
   const run = (await t.api('GET', `/conversations/${chatA}/extractions`, undefined, o.admin)).body[0];
   const status = Object.fromEntries(run.suggestions.map((x) => [x.field, x.status]));
   assert.equal(status.bust, 'accepted');
-  assert.equal(status.kurta_length, 'accepted');
+  assert.equal(status.kurta_length, 'pending', 'moved from blouse length by the server: a person checks');
   assert.equal(status.quote_amount, 'pending', 'worked out, and money');
   assert.equal(status.shipping_cost, 'pending', 'money always needs a person');
   assert.equal(status.city, 'pending', 'below 0.8 and not a real quote');
@@ -169,6 +170,49 @@ test('a field added to the catalogue later is offered to existing brands once, a
   await RequiredRule.deleteMany({ tenant_id: tenant._id, field: 'arm_round' });
   await seedCatalogue(tenant._id);
   assert.equal(await RequiredRule.countDocuments({ tenant_id: tenant._id, field: 'arm_round' }), 0, 'removed by an admin: not added back');
+});
+
+test('the words in the quote decide the field; ranges and fractions are read; what has no field is kept as unmapped', async () => {
+  ok(await t.api('PATCH', `/brands/${o.na.id}/fields/arm_round`, { stage: 'Quoted', level: 'optional' }, o.admin));   // removed by the test above
+  const conv = await upload('+91 98111 30010', [
+    '[03/12/26, 10:00:00 AM] +91 98111 30010: https://shop.com/products/blue-anarkali-set this one',
+    '[03/12/26, 10:05:00 AM] +91 98111 30010: Tummy at fullest – 36. Upper 36 Bust 38 Under 32.5 Skirt waist 32.5',
+    '[03/12/26, 10:06:00 AM] +91 98111 30010: hip 40-42, around arm 16, sleeve 10½, lower back 14',
+  ]);
+  const [a, b] = await Promise.all(['Tummy', 'hip 40'].map((w) => idxOf(conv, w)));
+  setLlm(async () => JSON.stringify({
+    new_items: [{ product: 'Blue anarkali set', quantity: 1, message: 0, confidence: 0.95, evidence: 'blue-anarkali-set' }],
+    suggestions: [
+      { field: 'waist', item: 1, value: 36, message: a, confidence: 0.95, evidence: 'Tummy at fullest – 36' },
+      { field: 'bust', item: 1, value: 38, message: a, confidence: 0.95, evidence: 'Bust 38' },
+      { field: 'waist', item: 1, value: 32.5, message: a, confidence: 0.9, evidence: 'Skirt waist 32.5' },
+      { field: 'hip', item: 1, value: '40-42', message: b, confidence: 0.9, evidence: 'hip 40-42' },
+      { field: 'armhole', item: 1, value: 16, message: b, confidence: 0.9, evidence: 'around arm 16' },
+      { field: 'sleeve_length', item: 1, value: '10½', message: b, confidence: 0.9, evidence: 'sleeve 10½' },
+    ],
+    unmapped: [{ text: 'lower back 14', message: b, item: 1 }],
+  }));
+  const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
+  const v = (f) => byField(run, f)?.value;
+  assert.deepEqual([v('tummy'), v('bottom_waist'), v('arm_round'), v('bust'), v('hip'), v('sleeve_length')], [36, 32.5, 16, 38, 42, 10.5]);
+  assert.ok(!byField(run, 'waist') && !byField(run, 'armhole'), 'nothing left in the near-miss fields');
+  assert.match(byField(run, 'tummy').note, /Waist; the chat says "tummy/);
+  assert.match(byField(run, 'hip').note, /range \(40-42\)/);
+  assert.equal(byField(run, 'bust').note, null);
+  assert.deepEqual(run.exceptions.map((e) => [e.code, e.value]), [['unmapped', 'lower back 14']]);
+});
+
+test('the words table: seeded once for existing fields, editable by an admin, shared fields only by an admin', async () => {
+  const tenant = await Tenant.findOne({ slug: 'test' }).lean();
+  await FieldDef.updateOne({ tenant_id: tenant._id, key: 'tummy' }, { $unset: { aliases: 1 } });
+  await seedCatalogue(tenant._id);
+  assert.ok((await FieldDef.findOne({ tenant_id: tenant._id, key: 'tummy' })).aliases.includes('belly'), 'filled in for a field from before the table');
+  const saved = ok(await t.api('PATCH', `/brands/${o.na.id}/fields/hip`, { aliases: ['hip', 'Seat', 'lower hip'] }, o.admin));
+  assert.deepEqual(saved.fields.find((f) => f.key === 'hip').aliases, ['hip', 'seat', 'lower hip']);
+  await seedCatalogue(tenant._id);
+  assert.deepEqual((await FieldDef.findOne({ tenant_id: tenant._id, key: 'hip' })).aliases, ['hip', 'seat', 'lower hip'], 'an edit is never reset');
+  assert.equal((await t.api('PATCH', `/brands/${o.na.id}/fields/hip`, { aliases: ['x'] }, o.tokens.priya)).status, 403);
+  assert.equal((await t.api('PATCH', `/brands/${o.na.id}/fields/blouse_size`, { value_aliases: { tiny: 'XXS' } }, o.admin)).status, 400, 'only real options');
 });
 
 test('the API audit script runs against the app and its pass criteria hold for what the fixes control', async () => {

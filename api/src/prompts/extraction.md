@@ -63,20 +63,16 @@ value before it is saved, so be thorough, but never invent anything.
   probably centimetres: answer `"71 cm"` and lower the confidence. Never split "34-28-38" into guesses: if the chat says
   "bust 34, waist 28, hip 38" give each one; if it is only "34-28-38" with no labels, give them as bust, waist, hip in that
   usual order with confidence below 0.6.
-- **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist. Sizes in words map to
-  the options: small = S, medium = M, large = L, extra large = XL, 2XL = XXL.
-- **Which measurement field** (never put a measurement in the wrong field to fill it, and never in `customisation_notes`
-  when a field exists):
-  - "around arm", "arm round", "bicep" = `arm_round`. NEVER `armhole` (armhole is the armhole round, said as "armhole").
-  - "kurta length", "dress length", "kameez length", or any top length over 30 in = `kurta_length` (or `dress_length` for a
-    gown). NEVER `blouse_length` (a blouse is 8 to 30 in).
-  - "under", "under bust" = `under_bust`. "chest" for a woman = `bust`. "upper bust" is not bust: leave it out.
-  - "bottom length", "salwar/pant/palazzo length" = `bottom_length`. "bottom waist", "pant waist" = `bottom_waist`.
-  - "front neck", "neck depth" = `front_neck_depth`. "sleeve opening", "sleeve round at the end" = `sleeve_opening`.
-  - "sleeve length", including "10 elbow / 16 3/4 / 22 full": the length of the sleeve style chosen.
+- **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist.
+- **Which field**: the field list gives the words customers use for a field (`said as`). Put each value in the field
+  whose words match the words the customer wrote next to it. Never put it in a nearby field just to fill one: a tummy is
+  not a waist, "around arm" is not the armhole, a kurta length is not a blouse length, "upper bust" is not the bust. If no
+  field fits, put it in `unmapped` with the customer's words. Never put a measurement in `customisation_notes`.
   - Measurements written in one line ("Bust 38 Waist 32.5 Hip 40") are still one field each.
-- **select**: exactly one of the listed options, spelled as listed. If nothing fits, leave the field out.
-  Lead source: "online", "website", "google" = Website; "insta", "IG" = Instagram.
+  - "sleeve length", including "10 elbow / 16 3/4 / 22 full": the length of the sleeve style chosen.
+  - A range ("hip 40-42"): give it as written, `"40-42"`. The code keeps the upper value and tells the reviewer.
+- **select**: exactly one of the listed options, spelled as listed (the words in brackets map to an option). If nothing
+  fits, leave the field out.
 - **bool**: `"Yes"` or `"No"`. **paid** is never yours.
 - **phone**: never answer a phone field. The customer's number is already known.
 - **text / longtext / url**: the customer's own words, shortened. Reference image links: one per line.
@@ -120,6 +116,9 @@ Reply with ONE JSON object and nothing else:
   ],
   "new_items": [
     { "product": "<name>", "sku": "<catalogue sku or null>", "quantity": <number>, "message": <number>, "confidence": <0 to 1>, "evidence": "<short quote>" }
+  ],
+  "unmapped": [
+    { "text": "<what the customer said, their words>", "message": <number>, "item": <item number or null> }
   ]
 }
 ```
@@ -130,4 +129,6 @@ Reply with ONE JSON object and nothing else:
 - Item fields: always give `item`. Measurements for a product that is not on the lead go with that product's number in
   `new_items`.
 - One entry per field (per item for item fields). Use the strongest, latest evidence.
-- If nothing can be filled, answer `{"suggestions": [], "new_items": []}`.
+- `unmapped`: every value the customer states that no field fits (a measurement with no field, a request with no
+  field). Nothing the customer states is left out silently.
+- If nothing can be filled, answer `{"suggestions": [], "new_items": [], "unmapped": []}`.

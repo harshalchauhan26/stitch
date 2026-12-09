@@ -2,7 +2,7 @@
 import { CORE_FIELDS, GATE_FIELDS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { ORDER_STAGES } from '../lib/constants.js';
-import { badRequest, conflict, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { bool, int, oneOf, str } from '../lib/validate.js';
 import { AuditLog, Brand, FieldDef, Lead, RequiredRule } from '../models/index.js';
 import { commitWrite } from './events.js';
@@ -120,7 +120,7 @@ export async function brandFields(scope, brandId) {
   const ruleOf = new Map(rules.map((r) => [r.field, r]));
   const dto = (d) => ({
     key: d.key, label: d.label, scope: d.scope, type: d.type, options: d.options ?? null, unit: d.unit, hint: d.hint, computed: d.computed,
-    custom: !!d.brand_id, active: d.active, stage: ruleOf.get(d.key)?.stage ?? null, level: ruleOf.get(d.key)?.level ?? null, locked: !!ruleOf.get(d.key)?.locked,
+    aliases: d.aliases ?? [], value_aliases: d.value_aliases ?? null, custom: !!d.brand_id, active: d.active, stage: ruleOf.get(d.key)?.stage ?? null, level: ruleOf.get(d.key)?.level ?? null, locked: !!ruleOf.get(d.key)?.locked,
     core: CORE_FIELDS.includes(d.key), gate: GATE_FIELDS.includes(d.key),
   });
   const used = defs.filter((d) => ruleOf.has(d.key) && d.active).map(dto).sort((a, b) => p.open.indexOf(a.stage) - p.open.indexOf(b.stage) || a.label.localeCompare(b.label));
@@ -176,7 +176,26 @@ export async function createCustomField(scope, brandId, body = {}) {
   });
 }
 
-/** Label / options / hint / active for the brand's own fields; stage and level for any field this brand uses. */
+// the words customers use for a field: lower case, unique, at most 40 of 40 characters
+const words = (v) => {
+  if (!Array.isArray(v) || v.length > 40) throw badRequest('aliases: a list of at most 40 words or phrases');
+  return [...new Set(v.map((w) => str(w, 'Alias', { required: true, max: 40 }).toLowerCase()))];
+};
+// select fields: word -> one of the field's options
+const optionWords = (v, def) => {
+  if (v === null) return undefined;
+  if (typeof v !== 'object' || Array.isArray(v)) throw badRequest('value_aliases: an object like {"small": "S"}');
+  return Object.fromEntries(Object.entries(v).map(([w, o]) => {
+    if (!def.options?.includes(o)) throw badRequest(`value_aliases: "${o}" is not an option of ${def.label}`);
+    return [str(w, 'Word', { required: true, max: 40 }).toLowerCase(), o];
+  }));
+};
+
+/**
+ * Label / options / hint / active for the brand's own fields; stage and level for any field this brand uses. aliases and
+ * value_aliases (the words customers use, read by the AI) for any field: on a shared field they apply to every brand, so
+ * only an admin changes them.
+ */
 export async function updateBrandField(scope, brandId, key, body = {}) {
   return withTransaction(async (session) => {
     const brand = await brandOr404(scope, brandId, session);
@@ -185,6 +204,12 @@ export async function updateBrandField(scope, brandId, key, body = {}) {
     const custom = String(def.brand_id) === String(brand._id);
     const wantsShape = ['label', 'options', 'hint', 'unit', 'min', 'max', 'active'].some((k) => body[k] !== undefined);
     if (wantsShape && !custom) throw badRequest('Only the stage and level of a shared field can be changed for one brand');
+    if (body.aliases !== undefined || body.value_aliases !== undefined) {
+      if (!custom && scope.user.role !== 'admin') throw forbidden(`Only an admin can change the words for ${def.label}: they apply to every brand`);
+      if (body.aliases !== undefined) def.aliases = words(body.aliases);
+      if (body.value_aliases !== undefined) def.value_aliases = optionWords(body.value_aliases, def);
+      await def.save({ session });
+    }
     if (wantsShape) {
       Object.assign(def, fieldShape(body, def));
       if (body.active !== undefined) def.active = bool(body.active, 'active');

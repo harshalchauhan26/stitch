@@ -10,6 +10,11 @@ export async function seedCatalogue(tenantId) {
   })));
   const added = Object.keys(res.upsertedIds ?? {}).map((i) => FIELD_DEFS[i].key);
   if (added.length) await addFieldsToBrands(tenantId, added);
+  // the words-customers-use table, for fields created before it existed; once set it is the tenant's to edit
+  const words = FIELD_DEFS.filter((d) => d.aliases || d.value_aliases || d.overflow_to);
+  await FieldDef.bulkWrite(words.map((d) => ({
+    updateOne: { filter: { tenant_id: tenantId, key: d.key, aliases: { $exists: false }, value_aliases: { $exists: false } }, update: { $set: { aliases: d.aliases ?? [], ...(d.value_aliases ? { value_aliases: d.value_aliases } : {}), ...(d.overflow_to ? { overflow_to: d.overflow_to } : {}) } } },
+  })));
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));

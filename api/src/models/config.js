@@ -25,6 +25,9 @@ const FieldDefSchema = new Schema({
   min: { type: Number, default: null },
   max: { type: Number, default: null },
   hint: { type: String, default: '' },
+  aliases: { type: [String], default: undefined },          // words customers use for it ("around arm"): read by the AI prompt and by validation
+  value_aliases: { type: Mixed, default: undefined },       // select only: word -> option ("small" -> "S")
+  overflow_to: { type: [String], default: undefined },      // a value over max is tried on these fields (a 45 in blouse length is a kurta length)
   computed: { type: Boolean, default: false },              // filled by Stitch (payments ledger, dispatches), never typed
   applies_when: { type: ConditionSchema, default: null },
   blocks_move_to: { type: String, default: null },          // a blocking field normally gates the next stage; this overrides it

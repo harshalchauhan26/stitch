@@ -422,9 +422,10 @@ const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.field)
 
 /**
  * May the automatic pass save this suggestion? Its evidence is a real quote of the cited message, the value is written
- * there (not worked out), it is not money, it fills an empty field, and it is confident enough for its field type.
+ * there (not worked out), the server changed nothing (no note), it is not money, it fills an empty field, and it is
+ * confident enough for its field type.
  */
-export const autoAcceptable = (s, min) => s.evidence_type === 'quote' && !s.derived && !money(s) && s.previous == null
+export const autoAcceptable = (s, min) => s.evidence_type === 'quote' && !s.derived && !s.note && !money(s) && s.previous == null
   && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default);
 
 /**

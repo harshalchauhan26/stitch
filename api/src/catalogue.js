@@ -5,6 +5,9 @@ const f = (key, label, scope, type, extra = {}) => ({ key, label, scope, type, .
 const LEAD = { record_types: ['lead'] };
 const ORDER = { record_types: ['order'] };
 const IN = (min, max) => ({ unit: 'in', min, max });
+// the words customers use for a field: the AI is told them and the server re-routes a value whose quote names another field
+const said = (...aliases) => ({ aliases });
+const SIZE_WORDS = { value_aliases: { 'extra small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', xlarge: 'XL', '2xl': 'XXL', 'xx large': 'XXL', 'double xl': 'XXL', 'free size': 'Custom', 'custom size': 'Custom', 'made to measure': 'Custom' } };
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Custom'];
 const linkSent = { field: 'payment_link_sent', scope: 'lead', op: 'eq', value: 'Yes' };
 
@@ -20,7 +23,8 @@ export const FIELD_DEFS = [
   // ---- lead: New ----
   f('event_date', 'Event date', 'lead', 'date', { ...LEAD, hint: 'Drives days-to-event and the risk score' }),
   f('country', 'Country', 'lead', 'text', { ...LEAD, hint: 'Delivery country; decides currency, duty and courier' }),
-  f('lead_source', 'Lead source', 'lead', 'select', { ...LEAD, options: ['Instagram', 'WhatsApp', 'Website', 'Shopify store', 'Referral', 'Walk-in', 'Other'] }),
+  f('lead_source', 'Lead source', 'lead', 'select', { ...LEAD, options: ['Instagram', 'WhatsApp', 'Website', 'Shopify store', 'Referral', 'Walk-in', 'Other'],
+    value_aliases: { online: 'Website', web: 'Website', site: 'Website', 'web site': 'Website', google: 'Website', insta: 'Instagram', ig: 'Instagram', 'instagram reel': 'Instagram', shopify: 'Shopify store', friend: 'Referral', referred: 'Referral' } }),
   f('next_followup_date', 'Next follow-up date', 'lead', 'date', LEAD),
   f('occasion_type', 'Occasion type', 'lead', 'select', { ...LEAD, options: ['Wedding', 'Engagement', 'Sangeet', 'Reception', 'Festive', 'Other'] }),
   f('budget_min', 'Budget from', 'lead', 'currency', LEAD),
@@ -60,14 +64,14 @@ export const FIELD_DEFS = [
   // womenswear spec
   f('neckline', 'Neckline', 'item', 'text', { ...LEAD, hint: 'Round, V, Sweetheart, ...' }),
   f('lining_colour', 'Lining colour', 'item', 'text', LEAD),
-  f('blouse_size', 'Blouse size', 'item', 'select', { ...LEAD, options: SIZES }),
+  f('blouse_size', 'Blouse size', 'item', 'select', { ...LEAD, options: SIZES, ...SIZE_WORDS }),
   f('dupatta_border', 'Dupatta border', 'item', 'text', { ...LEAD, hint: 'Gota, Zari, Plain, ...' }),
   f('sleeve_style', 'Sleeve style', 'item', 'select', { ...LEAD, options: ['Cap', 'Elbow', 'Full', 'Sleeveless'] }),
   f('back_design', 'Back design', 'item', 'text', LEAD),
   f('skirt_flare', 'Skirt/lehenga flare', 'item', 'text', LEAD),
   // menswear spec
   f('collar_style', 'Collar style', 'item', 'select', { ...LEAD, options: ['Mandarin', 'Band', 'Shawl', 'Notch', 'Spread', 'Other'] }),
-  f('garment_size', 'Garment size', 'item', 'select', { ...LEAD, options: SIZES }),
+  f('garment_size', 'Garment size', 'item', 'select', { ...LEAD, options: SIZES, ...SIZE_WORDS }),
   f('closure_type', 'Closure type', 'item', 'select', { ...LEAD, options: ['Buttons', 'Hooks', 'Zip', 'Toggle', 'Other'] }),
   f('fit_type', 'Fit type', 'item', 'select', { ...LEAD, options: ['Slim', 'Regular', 'Relaxed'] }),
   // shared spec
@@ -78,27 +82,28 @@ export const FIELD_DEFS = [
   f('design_approval_status', 'Design approval status', 'item', 'select', { ...LEAD, options: ['Not sent', 'Sent', 'Changes requested', 'Approved'], done_values: ['Approved'] }),
   f('customisation_notes', 'Customisation notes', 'item', 'longtext', LEAD),
   // measurements (inches, indicative on the lead; verified on the order)
-  f('bust', 'Bust', 'item', 'number', { ...LEAD, ...IN(20, 70) }),
-  f('waist', 'Waist', 'item', 'number', { ...LEAD, ...IN(18, 70) }),
-  f('hip', 'Hip', 'item', 'number', { ...LEAD, ...IN(20, 80) }),
-  f('shoulder', 'Shoulder', 'item', 'number', { ...LEAD, ...IN(10, 30) }),
-  f('armhole', 'Armhole', 'item', 'number', { ...LEAD, ...IN(10, 30) }),
-  f('sleeve_length', 'Sleeve length', 'item', 'number', { ...LEAD, ...IN(2, 40) }),
-  f('blouse_length', 'Blouse length', 'item', 'number', { ...LEAD, ...IN(8, 30) }),
-  f('chest', 'Chest', 'item', 'number', { ...LEAD, ...IN(24, 70) }),
-  f('neck', 'Neck', 'item', 'number', { ...LEAD, ...IN(10, 25) }),
-  f('garment_length', 'Garment length', 'item', 'number', { ...LEAD, ...IN(15, 60) }),
-  f('trouser_length', 'Trouser length', 'item', 'number', { ...LEAD, ...IN(20, 50) }),
-  f('thigh', 'Thigh', 'item', 'number', { ...LEAD, ...IN(12, 40) }),
+  f('bust', 'Bust', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('bust', 'full bust', 'chest') }),
+  f('waist', 'Waist', 'item', 'number', { ...LEAD, ...IN(18, 70), ...said('waist', 'kamar') }),
+  f('hip', 'Hip', 'item', 'number', { ...LEAD, ...IN(20, 80), ...said('hip', 'hips', 'seat') }),
+  f('shoulder', 'Shoulder', 'item', 'number', { ...LEAD, ...IN(10, 30), ...said('shoulder', 'shoulders') }),
+  f('armhole', 'Armhole', 'item', 'number', { ...LEAD, ...IN(10, 30), ...said('armhole', 'arm hole') }),
+  f('sleeve_length', 'Sleeve length', 'item', 'number', { ...LEAD, ...IN(2, 40), ...said('sleeve length', 'sleeve', 'sleeves') }),
+  f('blouse_length', 'Blouse length', 'item', 'number', { ...LEAD, ...IN(8, 30), ...said('blouse length'), overflow_to: ['kurta_length', 'dress_length'] }),
+  f('chest', 'Chest', 'item', 'number', { ...LEAD, ...IN(24, 70), ...said('chest') }),
+  f('neck', 'Neck', 'item', 'number', { ...LEAD, ...IN(10, 25), ...said('neck', 'collar') }),
+  f('garment_length', 'Garment length', 'item', 'number', { ...LEAD, ...IN(15, 60), ...said('garment length', 'sherwani length', 'jacket length'), overflow_to: ['dress_length'] }),
+  f('trouser_length', 'Trouser length', 'item', 'number', { ...LEAD, ...IN(20, 50), ...said('trouser length', 'pant length', 'pajama length') }),
+  f('thigh', 'Thigh', 'item', 'number', { ...LEAD, ...IN(12, 40), ...said('thigh') }),
   f('height', 'Height', 'item', 'text', { ...LEAD, hint: 'e.g. 5 ft 6 in' }),
-  f('kurta_length', 'Kurta/dress length', 'item', 'number', { ...LEAD, ...IN(20, 65), hint: 'Kurta, kameez, anarkali or dress length' }),
-  f('dress_length', 'Dress/gown length', 'item', 'number', { ...LEAD, ...IN(25, 70) }),
-  f('bottom_length', 'Bottom length', 'item', 'number', { ...LEAD, ...IN(20, 50), hint: 'Salwar, pant, palazzo or skirt length' }),
-  f('bottom_waist', 'Bottom waist', 'item', 'number', { ...LEAD, ...IN(18, 70) }),
-  f('front_neck_depth', 'Front neck depth', 'item', 'number', { ...LEAD, ...IN(2, 15) }),
-  f('arm_round', 'Arm round (bicep)', 'item', 'number', { ...LEAD, ...IN(6, 25), hint: '"Around arm", bicep. Not the armhole' }),
-  f('under_bust', 'Under bust', 'item', 'number', { ...LEAD, ...IN(20, 60) }),
-  f('sleeve_opening', 'Sleeve opening', 'item', 'number', { ...LEAD, ...IN(4, 20), hint: 'Round of the sleeve at its end' }),
+  f('kurta_length', 'Kurta/dress length', 'item', 'number', { ...LEAD, ...IN(20, 65), ...said('kurta length', 'kurti length', 'kameez length', 'top length', 'anarkali length', 'length of kurta'), hint: 'Kurta, kameez, anarkali or dress length' }),
+  f('dress_length', 'Dress/gown length', 'item', 'number', { ...LEAD, ...IN(25, 70), ...said('dress length', 'gown length') }),
+  f('bottom_length', 'Bottom length', 'item', 'number', { ...LEAD, ...IN(20, 50), ...said('bottom length', 'salwar length', 'pant length', 'palazzo length', 'skirt length', 'lehenga length'), hint: 'Salwar, pant, palazzo or skirt length' }),
+  f('bottom_waist', 'Bottom waist', 'item', 'number', { ...LEAD, ...IN(18, 70), ...said('bottom waist', 'pant waist', 'skirt waist', 'lehenga waist', 'salwar waist') }),
+  f('front_neck_depth', 'Front neck depth', 'item', 'number', { ...LEAD, ...IN(2, 15), ...said('front neck', 'front neck depth', 'neck depth') }),
+  f('arm_round', 'Arm round (bicep)', 'item', 'number', { ...LEAD, ...IN(6, 25), ...said('around arm', 'arm round', 'arm around', 'bicep', 'biceps', 'upper arm'), hint: '"Around arm", bicep. Not the armhole' }),
+  f('under_bust', 'Under bust', 'item', 'number', { ...LEAD, ...IN(20, 60), ...said('under bust', 'underbust', 'under') }),
+  f('tummy', 'Tummy', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('tummy', 'belly', 'stomach', 'abdomen', 'fullest tummy'), hint: 'Round of the tummy at its fullest. Not the waist' }),
+  f('sleeve_opening', 'Sleeve opening', 'item', 'number', { ...LEAD, ...IN(4, 20), ...said('sleeve opening', 'sleeve round', 'wrist'), hint: 'Round of the sleeve at its end' }),
 
   // ---- order ----
   f('final_spec_sheet', 'Final spec sheet/version', 'order', 'text', ORDER),
@@ -130,7 +135,7 @@ export const CORE_FIELDS = ['client_name', 'phone', 'product'];
 export const GATE_FIELDS = ['advance_amount', 'payment_link_sent', 'customer_sign_off', 'customer_approval', 'balance_payment', 'address_confirmed'];
 
 // Measurements added after launch (Dec 2026 audit): existing brands get them as optional on first start (services/bootstrap.js)
-export const NEW_MEASUREMENTS = ['kurta_length', 'dress_length', 'bottom_length', 'bottom_waist', 'front_neck_depth', 'arm_round', 'under_bust', 'sleeve_opening'];
+export const NEW_MEASUREMENTS = ['kurta_length', 'dress_length', 'bottom_length', 'bottom_waist', 'front_neck_depth', 'arm_round', 'under_bust', 'sleeve_opening', 'tummy'];
 
 // ---- templates ----
 const r = (stage, level, fields, extra = {}) => fields.map((field) => ({ record_type: 'lead', stage, field, level, ...extra }));
