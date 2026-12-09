@@ -70,10 +70,10 @@ export async function uploadConversation(scope, body = {}) {
     if (fresh.length) await Message.insertMany(fresh, { session });
     const all = await Message.aggregate([
       { $match: { conversation_id: conv._id } },
-      { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' } } },
+      { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
     ]).session(session);
     await Conversation.updateOne({ _id: conv._id }, { $set: {
-      message_count: all[0]?.n ?? 0, customer_message_count: all[0]?.c ?? 0, first_msg_at: all[0]?.first ?? null, last_msg_at: all[0]?.last ?? null,
+      message_count: all[0]?.n ?? 0, customer_message_count: all[0]?.c ?? 0, first_msg_at: all[0]?.first ?? null, last_msg_at: all[0]?.last ?? null, last_customer_msg_at: all[0]?.lastC ?? null,
       ...(existing ? { file_name: fileName, content_hash: hash } : {}),
     } }, { session });
     const openLeads = await Lead.find({ tenant_id: scope.tenantId, client_id: client._id, brand_id: account.brand_id, stage_type: 'open' }).select('lead_no stage').session(session).lean();

@@ -4,7 +4,8 @@
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
 import { decide, extractFromChat, NEVER_AUTO_ACCEPT, trustOf } from './extraction.js';
-import { NO_KEY, llmReady } from './llm.js';
+import { NO_KEY, llmReady, primaryModel } from './llm.js';
+import { ATTENTION } from './attention.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
 import { loadScope } from './scope.js';
@@ -202,9 +203,9 @@ async function renumber(conversationId) {
 async function refreshCounts(conversationId) {
   const [a] = await Message.aggregate([
     { $match: { conversation_id: conversationId } },
-    { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' } } },
+    { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
   ]);
-  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null } });
+  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null, last_customer_msg_at: a?.lastC ?? null } });
 }
 
 const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };
@@ -319,7 +320,8 @@ export async function drainReads() {
 export async function autoRead(conversationId) {
   const conv = await Conversation.findById(conversationId).lean();
   if (!conv || conv.status === 'archived') return null;
-  if (conv.ai_read_at && conv.last_msg_at && conv.ai_read_at > conv.last_msg_at) return null;     // nothing newer since the last read (a sweep may have just done it)
+  const lastCustomer = conv.last_customer_msg_at ?? conv.last_msg_at;
+  if (conv.ai_read_at && lastCustomer && conv.ai_read_at > lastCustomer) return null;               // no customer message since the last read (a sweep may have just done it)
   const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
   if (!admin) return null;
   const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
@@ -335,14 +337,14 @@ export async function autoRead(conversationId) {
 
 // ---------------------------------------------------------------- the catch-up sweep (every 4 hours)
 
-// Safety net for the in-memory reads: retries waiting/failed calls, then reads every chat (linked or not) with a message newer
-// than its last successful read. Never-tried and least-recently-tried chats go first, so a chat that keeps failing does not
+// Safety net for the in-memory reads: retries waiting/failed calls, then reads every chat (linked or not) with a customer
+// message newer than its last successful read (staff-only replies do not cost a read). Never-tried and least-recently-tried chats go first, so a chat that keeps failing does not
 // block the others. AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (default 5000), AUTO_READ_MAX (default 200 per sweep).
 // Limitation: a late OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
 const unreadFilter = (tenantId) => ({
   ...(tenantId ? { tenant_id: tenantId } : {}),
   status: { $ne: 'archived' }, customer_message_count: { $gt: 0 },
-  $or: [{ ai_read_at: null }, { $expr: { $gt: ['$last_msg_at', '$ai_read_at'] } }],
+  $or: [{ ai_read_at: null }, { $expr: { $gt: [{ $ifNull: ['$last_customer_msg_at', '$last_msg_at'] }, '$ai_read_at'] } }],
 });
 
 let sweeping = false;
@@ -377,11 +379,77 @@ export async function readUnreadNow(tenantId) {
   return { started: unread > 0, unread, reason: unread ? null : 'Every chat has been read already' };
 }
 
-/** Runs the sweep a minute after start-up, then every AUTO_READ_EVERY_HOURS */
+// ---------------------------------------------------------------- the one-time full re-read
+
+/** last_customer_msg_at for chats from before the field existed (once; cheap afterwards: only chats still missing it) */
+export async function fillCustomerTimes() {
+  const missing = await Conversation.find({ last_customer_msg_at: null, customer_message_count: { $gt: 0 } }).select('_id').lean();
+  if (!missing.length) return 0;
+  const times = await Message.aggregate([
+    { $match: { conversation_id: { $in: missing.map((c) => c._id) }, role: 'customer' } },
+    { $group: { _id: '$conversation_id', at: { $max: '$ts' } } },
+  ]);
+  if (times.length) await Conversation.bulkWrite(times.map((x) => ({ updateOne: { filter: { _id: x._id }, update: { $set: { last_customer_msg_at: x.at } } } })));
+  return times.length;
+}
+
+const ROUND = () => process.env.READ_BACKFILL_ROUND || '2026-12-09';
+/** Why a chat's latest read should be redone, or null: stale, cut short, open exceptions, or another model than today's */
+export function backfillReason(conv, ex, model = primaryModel()) {
+  if (!ex) return null;                                                            // never read: the sweep reads it
+  if (conv.last_customer_msg_at && conv.last_customer_msg_at > ex.created_at && !(conv.ai_read_at > conv.last_customer_msg_at)) return 'stale';
+  if (ex.stats?.truncated) return 'truncated';
+  if ((ex.exceptions ?? []).some((e) => ATTENTION.includes(e.code) && (e.status ?? 'open') === 'open')) return 'exceptions';
+  if (model && ex.model && ex.model !== model && ex.model !== 'mock') return 'old_model';
+  return null;
+}
+
+/**
+ * Once per READ_BACKFILL_ROUND: reads again, whole (not only the new lines), every chat whose latest read backfillReason()
+ * picks, on the customer's open lead (chats with no open lead are skipped: a full re-read must not start a second lead from
+ * old messages). Throttled by AUTO_READ_GAP_MS; stops on a rate limit and resumes on the next start (done chats carry
+ * backfill_round). Logs progress every 10 chats. READ_BACKFILL=off turns it off.
+ */
+export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 5_000), tenantId = null } = {}) {
+  const out = { round: ROUND(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
+  if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) return { ...out, stopped: 'off' };
+  if (sweeping) return { ...out, stopped: 'a sweep is running' };
+  sweeping = true;
+  try {
+    const todo = [];
+    for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: ROUND() } }).lean()) {
+      const ex = await Extraction.findOne({ conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
+      const why = backfillReason(conv, ex);
+      if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
+    }
+    out.candidates = todo.length;
+    for (const [i, { conv, why }] of todo.entries()) {
+      const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
+      const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] }).sort({ updated_at: -1 }).select('_id').lean();
+      const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
+      if (!open || !admin) { out.skipped++; await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } }); continue; }
+      try {
+        await extractFromChat(await loadScope(admin), conv._id, { lead_id: String(open._id) }, { full: true });
+        await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
+        out.read++; out.reasons[why] = (out.reasons[why] ?? 0) + 1;
+      } catch (e) {
+        out.failed++; console.error('read backfill:', String(conv._id), e?.message ?? e);
+        if (['llm_not_configured', 'llm_rate_limited'].includes(e?.extra?.code)) { out.stopped = e.extra.code; break; }   // the rest resume later
+      }
+      if ((i + 1) % 10 === 0) console.log(`read backfill: ${i + 1}/${todo.length} (read ${out.read}, skipped ${out.skipped}, failed ${out.failed})`);
+      if (gapMs && i < todo.length - 1) await new Promise((ok) => setTimeout(ok, gapMs));
+    }
+    return out;
+  } finally { sweeping = false; }
+}
+
+/** A minute after start-up: the sweep, then the one-time full re-read; then the sweep every AUTO_READ_EVERY_HOURS */
 export function startAutoReadSweep() {
   if (process.env.AUTO_READ === 'off') return;
   const run = () => sweepUnread().then((r) => console.log('auto read sweep:', JSON.stringify(r))).catch((e) => console.error('auto read sweep:', e?.message ?? e));
-  setTimeout(run, 60_000).unref();
+  setTimeout(() => fillCustomerTimes().then(run)
+    .then(() => backfillReads()).then((r) => console.log('read backfill:', JSON.stringify(r)))
+    .catch((e) => console.error('read backfill:', e?.message ?? e)), 60_000).unref();
   setInterval(run, (Number(process.env.AUTO_READ_EVERY_HOURS) || 4) * 3_600_000).unref();
 }
 

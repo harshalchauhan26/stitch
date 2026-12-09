@@ -504,7 +504,8 @@ export async function readContext(tenantId, conv) {
   };
 }
 
-export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false } = {}) {   // onlyIfFound: internal (automatic reads), never from a request
+// onlyIfFound / full: internal, never from a request. full = read the whole chat again (the backfill), not only its new lines
+export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false, full = false } = {}) {   // onlyIfFound: internal (automatic reads), never from a request
   const conv = await getConversation(scope, conversationId);          // 404 for another brand's chat
   const createNew = body.create_lead === true;
   if (!createNew && !body.lead_id) throw badRequest('Say which lead to fill (lead_id), or send create_lead: true to start a new lead from this chat');
@@ -524,7 +525,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   const { rb, fill, messages, products, msg, texts, shown, linked, link, draftName } = await readContext(scope.tenantId, conv);
   // where the last read of this chat stopped: later lines are marked NEW in the prompt
   const prev = await Extraction.findOne({ tenant_id: scope.tenantId, conversation_id: conv._id }).sort({ created_at: -1 }).select('stats created_at').lean();
-  const readUpTo = prev ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
+  const readUpTo = prev && !full ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
   // a long chat is read in overlapping parts (a re-read: only the parts with new lines), never cut from the start
   const { parts, skipped } = chatParts(messages, readUpTo);
   const prompts = parts.map((p, i) => buildPrompt({

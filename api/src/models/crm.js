@@ -123,6 +123,7 @@ const ConversationSchema = new Schema({
   content_hash: { type: String, required: true },
   first_msg_at: { type: Date, default: null },
   last_msg_at: { type: Date, default: null },
+  last_customer_msg_at: { type: Date, default: null },        // a newer customer message than ai_read_at = read again
   message_count: { type: Number, default: 0 },
   customer_message_count: { type: Number, default: 0 },
   lead_links: { type: [LeadLinkSchema], default: [] },
@@ -133,6 +134,7 @@ const ConversationSchema = new Schema({
   // the last attempt (successful or not) and why it failed; the sweep tries least-recently-tried chats first,
   // so a chat that keeps failing cannot hold up the rest
   ai_read_tried_at: { type: Date, default: null },
+  backfill_round: { type: String, default: null },             // the one-time full re-read (backfillReads) this chat has had
   ai_read_error: { type: String, default: null },
 }, baseOptions('conversations'));
 ConversationSchema.index({ tenant_id: 1, client_id: 1 });

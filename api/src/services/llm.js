@@ -6,6 +6,8 @@ let override = null;
 export const setLlm = (fn) => { override = fn; };
 const KEYS = ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY'];
 export const llmReady = () => Boolean(override || KEYS.some((k) => process.env[k]));
+/** The model a read uses when nothing fails: older reads by another model are read again (whatsappInbound.backfillReads) */
+export const primaryModel = () => targets()[0]?.model ?? null;
 export const NO_KEY = 'OPENAI_API_KEY, GEMINI_API_KEY or GROQ_API_KEY must be set before chats can be read';
 
 const MAX_WAIT_MS = Number(process.env.LLM_MAX_WAIT_MS ?? 20_000);
@@ -51,7 +53,8 @@ function body(t, system, user) {
  */
 export async function complete({ system, user }) {
   if (override) { const r = await override({ system, user }); return typeof r === 'string' ? { text: r, model: 'mock' } : r; }
-  const list = targets();
+  // LLM_FALLBACK=off: one model for every read (the first configured); a failed read is retried later instead
+  const list = process.env.LLM_FALLBACK === 'off' ? targets().slice(0, 1) : targets();
   if (!list.length) throw new HttpError(503, NO_KEY, { code: 'llm_not_configured' });
   const fails = [];
   let last = null;

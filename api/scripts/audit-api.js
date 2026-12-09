@@ -26,8 +26,9 @@ export async function audit(get, { now = Date.now() } = {}) {
     const textN = norm(msgs.map((m) => m.text).join(' '));
     const chatNumbers = numbersIn(msgs.map((m) => m.text).join(' \n '));
 
-    // 1. freshness: a customer message more than 4h15m newer than the latest read
-    const readAt = +new Date(x.created_at);
+    // 1. freshness: a customer message more than 4h15m newer than the latest read (a read that found nothing to add, e.g.
+    // on a closed lead, counts: ai_read_at)
+    const readAt = Math.max(+new Date(x.created_at), conv.ai_read_at ? +new Date(conv.ai_read_at) : 0);
     const late = msgs.filter((m) => m.role === 'customer' && +new Date(m.ts) > readAt);
     if (late.length && now - Math.min(...late.map((m) => +new Date(m.ts))) > STALE_MS) {
       r.stale.push({ id: c.id, new_customer_msgs: late.length, read_at: x.created_at, ai_read_at: conv.ai_read_at ?? null, ai_read_error: conv.ai_read_error ?? null });

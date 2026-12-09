@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import mongoose from 'mongoose';
 import { audit } from '../scripts/audit-api.js';
-import { Client, Extraction, FieldDef, Lead, Message, RequiredRule, Tenant } from '../src/models/index.js';
+import { Client, Conversation, Extraction, FieldDef, Lead, Message, RequiredRule, Tenant } from '../src/models/index.js';
 import { reprocessExceptions } from '../src/services/attention.js';
 import { seedCatalogue } from '../src/services/bootstrap.js';
 import { trustOf } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
-import { acceptPending, acceptThresholds, autoAcceptable, backfillTrust, sweepUnread } from '../src/services/whatsappInbound.js';
+import { acceptPending, acceptThresholds, autoAcceptable, backfillReads, backfillTrust, fillCustomerTimes, sweepUnread } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, account;
@@ -301,4 +301,49 @@ test('the API audit script runs against the app and its pass criteria hold for w
   assert.equal(r.pass.bad_item, true);
   assert.equal(r.pass.invalid_value, true);
   assert.equal(r.pass.stale, true);
+});
+
+test('a staff-only reply does not trigger a read; the time of the last customer message is filled in for old chats', async () => {
+  const conv = await upload('+91 98111 30013', ['[05/12/26, 10:00:00 AM] +91 98111 30013: Need a kurta set']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Kurta set', quantity: 1, message: 0 }], suggestions: [] }));
+  ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
+  await Conversation.updateOne({ _id: conv }, { $set: { ai_read_at: new Date('2026-12-05T12:00:00Z') } });
+  await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: 'WhatsApp Chat with +91 98111 30013.txt', text: ['[05/12/26, 10:00:00 AM] +91 98111 30013: Need a kurta set', '[06/12/26, 10:00:00 AM] Noor Atelier: Sure, sharing the catalogue'].join('\n') }, o.tokens.priya);
+  const c = await Conversation.findById(conv).lean();
+  assert.ok(c.last_msg_at > c.ai_read_at && c.last_customer_msg_at < c.ai_read_at, 'staff wrote after the read, the customer did not');
+  const read = [];
+  setLlm(async ({ user }) => { read.push(user); return '{"suggestions":[],"new_items":[]}'; });
+  await sweepUnread({ gapMs: 0 });
+  assert.ok(!read.some((u) => u.includes('Need a kurta set')), 'not read again for a staff reply');
+
+  await Conversation.updateOne({ _id: conv }, { $set: { last_customer_msg_at: null } });
+  assert.ok(await fillCustomerTimes() >= 1);
+  assert.equal(+(await Conversation.findById(conv).lean()).last_customer_msg_at, +c.last_customer_msg_at);
+});
+
+test('the one-time re-read: chats read by an old model are read again whole, on open leads only, once', async () => {
+  const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30014' }, items: [{ product: 'Sharara' }], confirm_new_purchase: true }, o.tokens.priya), 201);
+  const conv = await upload('+91 98111 30014', ['[05/12/26, 10:00:00 AM] +91 98111 30014: Bust 36 for the sharara', '[05/12/26, 10:01:00 AM] +91 98111 30014: waist 30']);
+  setLlm(async () => '{"suggestions":[],"new_items":[]}');
+  const old = ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
+  await Extraction.updateOne({ _id: old.id }, { $set: { model: 'openai/gpt-oss-20b' } });
+  // a chat whose only lead is lost: a full re-read must not start a new lead from old messages
+  const lost = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30015' }, items: [{ product: 'Lehenga' }], confirm_new_purchase: true }, o.tokens.priya), 201);
+  const conv2 = await upload('+91 98111 30015', ['[05/12/26, 10:00:00 AM] +91 98111 30015: Bust 34']);
+  const old2 = ok(await t.api('POST', `/conversations/${conv2}/extract`, { lead_id: lost.id }, o.tokens.priya), 201);
+  await Extraction.updateOne({ _id: old2.id }, { $set: { model: 'openai/gpt-oss-20b' } });
+  await Lead.updateOne({ _id: lost.id }, { $set: { stage_type: 'lost', stage: 'Lost' } });
+
+  process.env.OPENAI_API_KEY = 'test';                                  // so today's model is known (the mock still answers)
+  try {
+    const read = [];
+    setLlm(async ({ user }) => { read.push(user); return { text: '{"suggestions":[],"new_items":[]}', model: 'gpt-5-mini' }; });
+    const r = await backfillReads({ gapMs: 0 });
+    assert.ok(r.reasons.old_model >= 1 && r.skipped >= 1, JSON.stringify(r));
+    const mine = read.find((u) => u.includes('Bust 36 for the sharara'));
+    assert.ok(mine && mine.includes('[0] CUSTOMER') && !mine.includes('NEW ['), 'the whole chat, not only new lines');
+    assert.ok(!read.some((u) => u.includes('+91 98111 30015')), 'the lost lead\'s chat is not read');
+    assert.equal(await Lead.countDocuments({ 'items.product': 'Lehenga', stage_type: 'open', client_id: (await Lead.findById(lost.id)).client_id }), 0);
+    assert.equal((await backfillReads({ gapMs: 0 })).candidates, 0, 'once per round');
+  } finally { delete process.env.OPENAI_API_KEY; }
 });
