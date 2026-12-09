@@ -4,6 +4,7 @@ import Icon from '../lib/Icon.jsx';
 import FieldControl, { LevelChip } from './FieldControl.jsx';
 import History from './History.jsx';
 import Suggestions from './Suggestions.jsx';
+import Attention from './Attention.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { dayLabel, inr, phone, plural, toPaise, toRupees } from '../lib/format.js';
@@ -40,10 +41,12 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
   // the latest chat extraction for this lead that still has pending suggestions
   const [chatRun, setChatRun] = useState(null);
   const [deciding, setDeciding] = useState(false);
+  const [attention, setAttention] = useState([]);
 
   const loadSide = useCallback(() => Promise.all([
     api.leadPayments(id).then(setPayments), api.leadIssues(id).then(setIssues),
     api.leadExtractions(id).then((xs) => setChatRun(xs.find((x) => x.suggestions.some((s) => s.status === 'pending')) ?? null)),
+    api.leadAttention(id).then(setAttention),
   ]).catch(() => {}), [id]);
   const load = useCallback(() => api.lead(id).then((x) => { setD(x); setError(null); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { setD(null); setBlockers(null); setLost(null); setNewItem(null); setPay(null); setIssue(null); load(); loadSide(); }, [load, loadSide]);
@@ -116,6 +119,11 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
       const r = await (action === 'accept' ? api.acceptExtraction : api.dismissExtraction)(chatRun.id, ids);
       await loadSide(); await after(null,action === 'accept' ? `${plural(r.applied, 'value')} saved from the chat${r.failed ? `, ${r.failed} could not be applied` : ''}` : 'Dismissed');
     } catch (e) { say(e.message); } finally { setDeciding(false); }
+  };
+  const resolveAttention = async (entry, body) => {
+    setDeciding(true);
+    try { setAttention(await api.resolveAttention(id, entry, body)); await after(null, body.action === 'apply' ? 'Saved from the chat' : 'Dismissed'); }
+    catch (e) { say(e.message); } finally { setDeciding(false); }
   };
   const saveIssue = async () => {
     try { await api.addIssue(id, { type: issue.type, title: issue.title, item_id: issue.item_id || null }); setIssue(null); await loadSide(); await after(null, 'Issue opened'); } catch (e) { say(e.message); }
@@ -195,6 +203,14 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
             <section className="dsec">
               <div className="lbl">Suggested from the chat · waiting for you</div>
               <Suggestions run={chatRun} items={d.items} busy={deciding} onDecide={decideChat} />
+            </section>
+          )}
+
+          {open && attention.length > 0 && (
+            <section className="dsec">
+              <div className="lbl">Needs attention · {attention.length} · from the chat, did not fit a field</div>
+              <Attention list={attention} items={d.items} busy={deciding} onResolve={resolveAttention}
+                fields={d.layout.flatMap((g) => g.fields).filter((f) => !f.computed && !['phone', 'product'].includes(f.key))} />
             </section>
           )}
 

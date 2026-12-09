@@ -102,6 +102,8 @@ export default {
   extract: (id, body) => req('POST', `/conversations/${id}/extract`, body),       // { lead_id } or { create_lead: true, owner_id?, confirm_new_purchase? }
   chatExtractions: (id) => req('GET', `/conversations/${id}/extractions`),        // latest first
   leadExtractions: (id) => req('GET', `/leads/${id}/extractions`),
+  leadAttention: (id) => req('GET', `/leads/${id}/attention`),
+  resolveAttention: (id, entry, body) => req('POST', `/leads/${id}/attention/${entry}`, body),   // { action: 'apply', field, item_id?, value } | { action: 'dismiss' }
   acceptAll: () => req('POST', '/extractions/accept-all', {}),                      // admin
   acceptExtraction: (id, ids) => req('POST', `/extractions/${id}/accept`, { suggestion_ids: ids }),    // ids omitted = all pending
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),

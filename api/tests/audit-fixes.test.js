@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import mongoose from 'mongoose';
 import { audit } from '../scripts/audit-api.js';
-import { Client, Extraction, FieldDef, Lead, RequiredRule, Tenant } from '../src/models/index.js';
+import { Client, Extraction, FieldDef, Lead, Message, RequiredRule, Tenant } from '../src/models/index.js';
+import { reprocessExceptions } from '../src/services/attention.js';
 import { seedCatalogue } from '../src/services/bootstrap.js';
 import { trustOf } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
@@ -124,23 +125,61 @@ test('a field filled by hand after the read is not overwritten by the automatic 
   assert.equal((await Client.findOne({ city: 'Udaipur' })).city, 'Udaipur');
 });
 
-test('measurements for a product that is not on the lead ride on its "Add product" suggestion and are saved with it', async () => {
+test('measurements for a product the chat links to (not on the lead yet) ride on its "Add product" suggestion', async () => {
+  const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30002' }, items: [{ product: 'Sharara' }], confirm_new_purchase: true }, o.tokens.priya), 201);
   const conv = await upload('+91 98111 30002', [
-    '[02/12/26, 11:00:00 AM] +91 98111 30002: I want a custom anarkali',
-    '[02/12/26, 11:05:00 AM] +91 98111 30002: Bust 36 Waist 30',
+    '[02/12/26, 11:00:00 AM] +91 98111 30002: also this one https://shop.com/products/blue-anarkali-set',
+    '[02/12/26, 11:05:00 AM] +91 98111 30002: for the anarkali: Bust 36 Waist 30',
   ]);
   const m = await idxOf(conv, 'Bust 36');
   setLlm(async () => JSON.stringify({ new_items: [], suggestions: [
-    { field: 'bust', item: 1, value: 36, message: m, confidence: 0.95, evidence: 'Bust 36' },
-    { field: 'waist', item: 1, value: 30, message: m, confidence: 0.95, evidence: 'Waist 30' },
+    { field: 'bust', item: 2, value: 36, message: m, confidence: 0.95, evidence: 'Bust 36' },
+    { field: 'waist', item: 2, value: 30, message: m, confidence: 0.95, evidence: 'Waist 30' },
   ] }));
-  const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
-  assert.ok(!run.exceptions.some((e) => e.code === 'bad_item'), 'no bad_item: nothing is dropped');
+  const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
+  assert.deepEqual(run.exceptions, [], 'nothing dropped, nothing left over');
   const add = run.suggestions.find((x) => x.scope === 'new_item');
-  assert.deepEqual(add.value.fields, { bust: 36, waist: 30 });
+  assert.deepEqual([add.value.product, add.value.fields], ['Blue Anarkali Set', { bust: 36, waist: 30 }]);
   ok(await t.api('POST', `/extractions/${run.id}/accept`, { suggestion_ids: [add.id] }, o.tokens.priya));
-  const lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.priya));
-  assert.deepEqual([lead.items.length, lead.items[0].fields.bust, lead.items[0].fields.waist], [1, 36, 30]);
+  const after = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
+  assert.deepEqual([after.items.length, after.items[1].fields.bust, after.items[1].fields.waist], [2, 36, 30]);
+});
+
+let lead2, conv2;
+test('no product to put it on, no field for it, or a second value: it waits in "Needs attention" to be saved or dismissed', async () => {
+  lead2 = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30011' }, items: [{ product: 'Sharara' }, { product: 'Lehenga' }], confirm_new_purchase: true }, o.tokens.priya), 201);
+  conv2 = await upload('+91 98111 30011', ['[02/12/26, 11:00:00 AM] +91 98111 30011: waist 30, lower back 14, wedding in Pune, actually Jaipur']);
+  setLlm(async () => JSON.stringify({ new_items: [], unmapped: [{ text: 'lower back 14', message: 0 }], suggestions: [
+    { field: 'waist', value: 30, message: 0, confidence: 0.95, evidence: 'waist 30' },
+    { field: 'city', value: 'Pune', message: 0, confidence: 0.6, evidence: 'wedding in Pune' },
+    { field: 'city', value: 'Jaipur', message: 0, confidence: 0.9, evidence: 'actually Jaipur' },
+  ] }));
+  ok(await t.api('POST', `/conversations/${conv2}/extract`, { lead_id: lead2.id }, o.tokens.priya), 201);
+  ok(await t.api('POST', `/conversations/${conv2}/extract`, { lead_id: lead2.id }, o.tokens.priya), 201);   // read twice: still listed once
+  let list = ok(await t.api('GET', `/leads/${lead2.id}/attention`, undefined, o.tokens.priya));
+  assert.deepEqual(list.map((e) => [e.code, e.field, e.value]).sort(), [['conflict', 'city', 'Pune'], ['unassigned', 'waist', 30], ['unmapped', null, 'lower back 14']]);
+  assert.match(list[0].message, /lower back 14/, 'with the chat message');
+
+  const waist = list.find((e) => e.code === 'unassigned');
+  assert.equal((await t.api('POST', `/leads/${lead2.id}/attention/${waist.id}`, { action: 'apply', field: 'waist', value: 30 }, o.tokens.priya)).status, 400, 'which product?');
+  const items = ok(await t.api('GET', `/leads/${lead2.id}`, undefined, o.tokens.priya)).items;
+  list = ok(await t.api('POST', `/leads/${lead2.id}/attention/${waist.id}`, { action: 'apply', field: 'waist', item_id: items[1].id, value: 30 }, o.tokens.priya));
+  assert.equal(ok(await t.api('GET', `/leads/${lead2.id}`, undefined, o.tokens.priya)).items[1].fields.waist, 30);
+  list = ok(await t.api('POST', `/leads/${lead2.id}/attention/${list.find((e) => e.code === 'unmapped').id}`, { action: 'dismiss' }, o.tokens.priya));
+  assert.deepEqual(list.map((e) => e.code), ['conflict']);
+});
+
+test('past exceptions go through the current mapping once: what fits now becomes a suggestion, the old copies are closed', async () => {
+  const msgId = (await Message.findOne({ conversation_id: conv2 }))._id;
+  const old = await Extraction.findOne({ lead_id: lead2.id }).sort({ created_at: 1 });
+  old.exceptions.push({ code: 'unknown_field', field: 'tummy', item: 1, value: 33, reason: 'no such field (before it existed)', message_id: msgId, evidence: 'waist 30' });
+  old.markModified('exceptions'); await old.save();
+  const r = await reprocessExceptions();
+  assert.ok(r.entries >= 1 && r.suggestions >= 1);
+  const latest = (await t.api('GET', `/leads/${lead2.id}/extractions`, undefined, o.tokens.priya)).body[0];
+  assert.deepEqual(latest.suggestions.filter((s) => s.field === 'tummy').map((s) => [s.value, s.status, s.derived, s.confidence]), [[33, 'pending', true, 0.5]], '33 is not in the cited message: worked out, capped');
+  assert.equal((await Extraction.findById(old._id)).exceptions.at(-1).status, 'reprocessed');
+  assert.equal((await reprocessExceptions()).entries, 0, 'once');
 });
 
 test('a read that fails does not mark the chat read, and a chat that keeps failing does not hold up the others', async () => {

@@ -109,21 +109,22 @@ describe('checking what the model says', () => {
     const why = Object.fromEntries(r.exceptions.map((e) => [`${e.field}${e.item ?? ''}`, e.code]));
     assert.deepEqual(why, {
       nekline: 'unknown_field', advance_amount: 'computed', phone: 'not_allowed', collar_style1: 'not_used', event_date: 'invalid_value',
-      waist1: 'invalid_value', email: 'invalid_value', whatsapp_consent: 'invalid_value', lead_source: 'invalid_value',
+      waist1: 'invalid_value', neckline4: 'unassigned', email: 'invalid_value', whatsapp_consent: 'invalid_value', lead_source: 'invalid_value',
     });
     assert.match(r.exceptions.find((e) => e.field === 'waist').reason, /between 18 and 70/);
-    // no item number on a one-product lead = that product; item 4 does not exist, so its value waits on a draft product
-    assert.deepEqual(r.suggestions.map((s) => s.field), ['neckline', 'country', 'item']);
-    assert.deepEqual(r.suggestions.find((s) => s.scope === 'new_item').value.fields, { neckline: 'V' });
+    assert.ok(r.exceptions.every((e) => e.status === 'open'), 'each one waits for a person');
+    // no item number on a one-product lead = that product; item 4 does not exist and the chat links no product: a person picks
+    assert.deepEqual(r.suggestions.map((s) => s.field), ['neckline', 'country']);
+    assert.deepEqual(r.exceptions.find((e) => e.code === 'unassigned').value, 'V');
   });
 
-  test('empty answers, repeats of what is stored, and weaker duplicates are dropped quietly', () => {
+  test('empty answers and repeats of what is stored are dropped quietly; a second value is kept as a conflict', () => {
     const lead = { stage: 'New', fields: { country: 'India' }, items: [{ ...item, fields: { neckline: 'V' } }] };
     const r = run([
       { field: 'country', value: 'India' }, { field: 'neckline', item: 1, value: 'v' }, { field: 'notes', value: '' }, { field: 'tags', value: null },
       { field: 'priority', value: 'Low', confidence: 0.4 }, { field: 'priority', value: 'High', confidence: 0.9 },
     ], { lead });
-    assert.deepEqual(r.exceptions, []);
+    assert.deepEqual(r.exceptions.map((e) => [e.code, e.field, e.value]), [['conflict', 'priority', 'Low']]);
     assert.deepEqual(r.suggestions.map((s) => [s.field, s.value]), [['priority', 'High']]);
   });
 

@@ -6,9 +6,12 @@
 //   POST /extractions/accept-all          admin: accept every pending suggestion now
 //   POST /extractions/:id/accept          body: { suggestion_ids? } (none = all)
 //   POST /extractions/:id/dismiss         body: { suggestion_ids? }
+//   GET  /leads/:id/attention             what the chat said that did not fit, waiting for a person
+//   POST /leads/:id/attention/:entry      body: { action: 'apply', field, item_id?, value } | { action: 'dismiss' }
 // A chat, lead or run of a brand the caller cannot see answers 404 (checked in getConversation / getLead / loadExtraction).
 import { Router } from 'express';
 import { Extraction } from '../models/index.js';
+import { attentionFor, resolveAttention } from '../services/attention.js';
 import { getConversation } from '../services/conversations.js';
 import { decide, extractFromChat, extractionDto } from '../services/extraction.js';
 import { getLead } from '../services/leads.js';
@@ -41,4 +44,6 @@ extractionRouter.post('/extractions/accept-all', async (req, res) => {
   res.json(await acceptPending({ tenantId: req.scope.tenantId }));
 });
 extractionRouter.post('/extractions/:id/accept', async (req, res) => res.json(await decide(req.scope, req.params.id, req.body, 'accept')));
+extractionRouter.get('/leads/:id/attention', async (req, res) => res.json(await attentionFor(req.scope, req.params.id)));
+extractionRouter.post('/leads/:id/attention/:entry', async (req, res) => res.json(await resolveAttention(req.scope, req.params.id, req.params.entry, req.body)));
 extractionRouter.post('/extractions/:id/dismiss', async (req, res) => res.json(await decide(req.scope, req.params.id, req.body, 'dismiss')));

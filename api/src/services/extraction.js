@@ -272,11 +272,12 @@ export function validateOutput(out, ctx) {
   if (first && !asked.some((s) => String(s?.field).trim() === 'currency')) {
     suggestions0.push({ field: 'currency', value: main, message: first.s.message, confidence: first.s.confidence, evidence: first.s.evidence });
   }
-  const raise = (s, code, reason, scope = null) => exceptions.push({ code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s) });
+  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push({ code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s), status: 'open', ...extra });
 
   // products proposed for an existing lead; item numbers past the lead's own items point at them (model numbering continues)
   const adding = (ctx.addItems ?? []).map((n) => ({ ...n, existing: items.find((i) => i.product.toLowerCase() === n.product.toLowerCase()) ?? null, fields: {}, attrs: {}, derived: false }));
-  // item fields for a product that is not on the lead and not proposed: kept on a draft product to assign, never thrown away
+  // item fields for a product that is not on the lead and not proposed: on a draft of the product the chat links to, else
+  // an "unassigned" entry where a person picks the product. Never thrown away.
   let draft = null;
   const draftItem = () => (draft ??= { product: ctx.draftName || 'Outfit from chat (rename)', product_id: null, quantity: 1, confidence: 0.5, evidence: null, source_message_id: null, existing: null, fields: {}, attrs: {}, derived: false, draft: true });
   const texts = ctx.texts ?? new Map();
@@ -304,13 +305,14 @@ export function validateOutput(out, ctx) {
     const scope = def.scope;
     // which product: a lead item, a product being added, or else the draft to assign. One product on the lead and no
     // number given means that product.
-    let item = null, target = null;
+    let item = null, target = null, unassigned = false;
     if (scope === 'item') {
       const n = s.item == null || s.item === '' ? (items.length + adding.length === 1 ? 1 : null) : Number(s.item);
       if (n >= 1 && n <= items.length) item = items[n - 1];
       else if (n > items.length && adding[n - items.length - 1]) { target = adding[n - items.length - 1]; item = target.existing; if (item) target = null; }
       else if (!items.length && adding.length === 1) target = adding[0];
-      else target = draftItem();                                                                       // no such item, or none named on a lead with several
+      else if (ctx.draftName) target = draftItem();                                                    // no such item: the product the chat links to
+      else unassigned = true;                                                                          // or a person says which
     }
 
     // select values in words ("Small", "Online") -> the option they mean, from the field's value_aliases
@@ -346,24 +348,38 @@ export function validateOutput(out, ctx) {
     let conf = clamp(s.confidence);
     if (derived && conf != null) conf = Math.min(conf, DERIVED_MAX_CONFIDENCE);
 
+    if (unassigned) {
+      raise(s, 'unassigned', items.length ? `Which product is this for? The lead has ${items.length}: pick one` : 'No product on the lead yet: add it, then assign this', 'item', { field: key, label: def.label, type: def.type, value, note });
+      continue;
+    }
     if (target) {                                                                                     // rides on the "Add product" suggestion
       (attr ? target.attrs : target.fields)[key] = value;
       target.derived ||= derived;
       if (note) target.note = [target.note, note].filter(Boolean).join('. ');
       continue;
     }
-    // one suggestion per field (per item): the more confident one wins
+    // one suggestion per field (per item): the more confident one wins; a different value that loses is kept as a conflict
     const k = `${scope}|${key}|${item?._id ?? ''}`;
-    if (kept.has(k) && (kept.get(k).confidence ?? 0) >= (conf ?? 0)) continue;
-    kept.set(k, {
+    const entry = {
       scope, field: key, label: def.label, type: def.type, item_id: item?._id ?? null, value, previous: current ?? null,
       confidence: conf, evidence, evidence_type, derived, note, source_message_id: msg.get(Number(s.message)) ?? null,
-    });
+    };
+    const prev = kept.get(k);
+    if (prev) {
+      const [win, lose] = (prev.confidence ?? 0) >= (conf ?? 0) ? [prev, entry] : [entry, prev];
+      if (!same(win.value, lose.value)) {
+        exceptions.push({ code: 'conflict', scope, field: key, label: def.label, type: def.type, item: null, item_id: lose.item_id, value: lose.value, status: 'open',
+          reason: `The chat gives two values for ${def.label}; the other one (${def.type === 'currency' ? win.value / 100 : win.value}) is suggested`, message_id: lose.source_message_id, evidence: lose.evidence });
+      }
+      kept.set(k, win);
+      continue;
+    }
+    kept.set(k, entry);
   }
   // what the customer said that has no field: kept, with their words, for a person
   for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
     if (!String(u?.text ?? '').trim()) continue;
-    exceptions.push({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120) });
+    exceptions.push({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120), status: 'open' });
   }
 
   // products the chat adds to a lead that already exists wait for a person (with the values the chat gave for them);
@@ -413,6 +429,24 @@ export const extractionDto = (e) => ({
  * Order matters: every check that can refuse runs BEFORE the LLM call (a refusal costs nothing), and a new lead is created
  * only AFTER the model answered (a failed call leaves no empty lead).
  */
+/** What reading a chat needs besides the lead: the brand's rules and fields, the numbered chat, the catalogue, the linked product. */
+export async function readContext(tenantId, conv) {
+  const rb = await loadBrandRules(tenantId, conv.brand_id);
+  const [messages, productList] = await Promise.all([
+    Message.find({ conversation_id: conv._id }).sort({ idx: 1 }).lean(),
+    Product.find({ tenant_id: tenantId, brand_id: conv.brand_id, active: true }).select('sku name base_price handle').sort({ name: 1 }).limit(3000).lean(),
+  ]);
+  const { shown, linked } = pickCatalogue(productList, messages.map((m) => m.text));
+  const link = firstLink(messages);
+  return {
+    rb, fill: fillable(rb), messages, shown, linked, link,
+    products: new Map(productList.map((p) => [p.sku, p])),
+    msg: new Map(messages.map((m) => [m.idx, m._id])),               // chat line number -> message id
+    texts: new Map(messages.map((m) => [m.idx, m.text ?? ''])),
+    draftName: link ? (linked.find((p) => String(p.handle).toLowerCase() === link.handle)?.name ?? link.name) : null,   // the product the chat links to
+  };
+}
+
 export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false } = {}) {   // onlyIfFound: internal (automatic reads), never from a request
   const conv = await getConversation(scope, conversationId);          // 404 for another brand's chat
   const createNew = body.create_lead === true;
@@ -430,15 +464,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     if (open) throw conflict(`${client.name || client.phone_e164} already has open lead ${open.lead_no}. Fill that one, or send confirm_new_purchase: true if this chat is a separate purchase.`, { code: 'open_lead_exists', lead_id: open._id, lead_no: open.lead_no });
   }
 
-  const rb = await loadBrandRules(scope.tenantId, conv.brand_id);
-  const fill = fillable(rb);
-  const [messages, productList] = await Promise.all([
-    Message.find({ conversation_id: conv._id }).sort({ idx: 1 }).lean(),
-    Product.find({ tenant_id: scope.tenantId, brand_id: conv.brand_id, active: true }).select('sku name base_price handle').sort({ name: 1 }).limit(3000).lean(),
-  ]);
-  const products = new Map(productList.map((p) => [p.sku, p]));
-  const msg = new Map(messages.map((m) => [m.idx, m._id]));           // chat line number -> message id
-  const { shown, linked } = pickCatalogue(productList, messages.map((m) => m.text));
+  const { rb, fill, messages, products, msg, texts, shown, linked, link, draftName } = await readContext(scope.tenantId, conv);
   // where the last read of this chat stopped: later lines are marked NEW in the prompt
   const prev = await Extraction.findOne({ tenant_id: scope.tenantId, conversation_id: conv._id }).sort({ created_at: -1 }).select('stats created_at').lean();
   const readUpTo = prev ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
@@ -458,7 +484,6 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
     const out = liftProducts(parseJson(text));
     // no product from the model and none on the lead: the chat's first product link names it
-    const link = firstLink(messages);
     if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
       const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
       out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
@@ -486,8 +511,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     }
 
     // validated against the lead as it is now, so a new lead's "item 1" exists
-    const texts = new Map(messages.map((m) => [m.idx, m.text ?? '']));
-    const ctx = { rb, fill, client, lead, products, msg, texts, addItems, draftName: link ? (linked.find((p) => String(p.handle).toLowerCase() === link.handle)?.name ?? link.name) : null };
+    const ctx = { rb, fill, client, lead, products, msg, texts, addItems, draftName };
     const v = validateOutput(out, ctx);
     const rows = coverage(fill, { rb, client, lead, keys: v.keys });
     // fields_offered counts the same rows as found + already_filled + not_found (item fields once per product)
@@ -521,7 +545,7 @@ async function loadExtraction(scope, extractionId) {
 }
 
 // One suggestion as a PATCH /leads/:id body, so updateLead gives version check, audit, gap recount and undo.
-function editFor(s) {
+export function editFor(s) {
   switch (s.scope) {
     case 'client': return { client: { [CLIENT_PATHS[s.field]]: s.value } };
     case 'lead': return { fields: { [s.field]: s.value } };

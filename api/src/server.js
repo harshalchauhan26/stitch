@@ -8,6 +8,7 @@ import { startMailWorker } from './services/mail.js';
 import { startWebhookWorker } from './services/webhooks.js';
 import { startAutoProductSync } from './services/productSync.js';
 import { backfillTrust, kickInbound, startAutoAccept, startAutoReadSweep } from './services/whatsappInbound.js';
+import { reprocessExceptions } from './services/attention.js';
 
 const config = loadConfig();
 const refuse = (problems) => { console.error(`Stitch API will not start:\n- ${problems.join('\n- ')}`); process.exit(1); };
@@ -25,7 +26,10 @@ if (config.webhookWorker) startWebhookWorker();
 if (config.mailWorker) startMailWorker();
 kickInbound();                                     // WhatsApp calls stored but not processed before a restart
 startAutoProductSync();                           // every 6 hours: fetch each connected brand's Shopify products
-backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r))).catch((e) => console.error('trust backfill:', e?.message ?? e));
+// once per item, in the background: trust flags on pending suggestions, then past exceptions through today's mapping
+backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
+  .then(reprocessExceptions).then((r) => console.log('exceptions reprocessed:', JSON.stringify(r)))
+  .catch((e) => console.error('backfill:', e?.message ?? e));
 startAutoAccept();                                // every 15 min: save AI suggestions nobody reviewed within 3 hours
 startAutoReadSweep();                              // every 4 hours: read the chats the AI has not read yet, place waiting phone replies
 createApp(config).listen(config.port, () => console.log(`Stitch API on http://localhost:${config.port}/api`));
