@@ -30,22 +30,31 @@ describe('what the model is offered', () => {
     const keys = schemaFor(fill).map((f) => f.key);
     assert.ok(keys.includes('wearer') && keys.includes('unit_price'));
   });
-  test('the prompt carries the schema, the known values and the numbered chat; long chats keep the newest part', () => {
-    const messages = Array.from({ length: 400 }, (_, i) => ({ idx: i, role: i % 2 ? 'staff' : 'customer', sender: 'x', text: `message number ${i} `.repeat(3) }));
+  test('the prompt carries the schema, the known values and the numbered chat; long chats keep the opening and the newest part', () => {
+    const messages = Array.from({ length: 400 }, (_, i) => ({ idx: i, role: i % 2 ? 'staff' : 'customer', sender: 'x', text: `message number ${i} `.repeat(10) }));
     const p = buildPrompt({ rb, fill, client: { name: 'Riya' }, lead: base().lead, products: [{ sku: 'NA-1', name: 'Lehenga', base_price: 5000000 }], messages, today: '2026-10-20' });
     assert.match(p.system, /^neckline \| item \| text/m);
     assert.match(p.system, /^blouse_size \| item \| select \| one of: XS \/ S/m);
     assert.match(p.system, /NA-1/);
     assert.match(p.user, /"today":"2026-10-20"/);
     assert.match(p.user, /\[399\] STAFF/);
+    assert.match(p.user, /\[0\] CUSTOMER/, 'the opening (product link, first ask) is kept');
+    assert.match(p.user, /messages in between are not shown/, 'the gap is stated, not silent');
     assert.ok(p.truncated && p.read < 400);
   });
+  test('on a re-read the lines after the last read are marked NEW', () => {
+    const messages = Array.from({ length: 5 }, (_, i) => ({ idx: i, role: 'customer', sender: 'x', text: 'm' + i }));
+    const p = buildPrompt({ rb, fill, client: { name: 'Riya' }, lead: base().lead, products: [], messages, today: '2026-10-20', readUpTo: 2 });
+    assert.match(p.user, /^\[2\] CUSTOMER/m);
+    assert.match(p.user, /^NEW \[3\] CUSTOMER/m);
+    assert.equal(p.lastIdx, 4);
+  });
   test('a newest message longer than the whole budget is still sent (cut), never an empty chat', () => {
-    const messages = [{ idx: 0, role: 'customer', sender: 'x', text: 'hi' }, { idx: 1, role: 'customer', sender: 'x', text: 'lehenga for my wedding on 14 Dec. '.repeat(400) }];
+    const messages = [{ idx: 0, role: 'customer', sender: 'x', text: 'hi' }, { idx: 1, role: 'customer', sender: 'x', text: 'lehenga for my wedding on 14 Dec. '.repeat(1500) }];
     const p = buildPrompt({ rb, fill, client: { name: 'Riya' }, lead: base().lead, products: [], messages, today: '2026-10-20' });
-    assert.equal(p.read, 1);
+    assert.equal(p.read, 2, 'the opening line and the (cut) newest one');
     assert.match(p.user, /\[1\] CUSTOMER \(x\): lehenga for my wedding/);
-    assert.ok(p.user.length < 8_000 + 2_000, 'the cut message stays within the budget');
+    assert.ok(p.user.length < 40_000 + 2_000, 'the cut message stays within the budget');
   });
 });
 
@@ -100,10 +109,12 @@ describe('checking what the model says', () => {
     const why = Object.fromEntries(r.exceptions.map((e) => [`${e.field}${e.item ?? ''}`, e.code]));
     assert.deepEqual(why, {
       nekline: 'unknown_field', advance_amount: 'computed', phone: 'not_allowed', collar_style1: 'not_used', event_date: 'invalid_value',
-      waist1: 'invalid_value', neckline4: 'bad_item', neckline: 'bad_item', email: 'invalid_value', whatsapp_consent: 'invalid_value', lead_source: 'invalid_value',
+      waist1: 'invalid_value', email: 'invalid_value', whatsapp_consent: 'invalid_value', lead_source: 'invalid_value',
     });
     assert.match(r.exceptions.find((e) => e.field === 'waist').reason, /between 18 and 70/);
-    assert.deepEqual(r.suggestions.map((s) => s.field), ['country']);
+    // no item number on a one-product lead = that product; item 4 does not exist, so its value waits on a draft product
+    assert.deepEqual(r.suggestions.map((s) => s.field), ['neckline', 'country', 'item']);
+    assert.deepEqual(r.suggestions.find((s) => s.scope === 'new_item').value.fields, { neckline: 'V' });
   });
 
   test('empty answers, repeats of what is stored, and weaker duplicates are dropped quietly', () => {

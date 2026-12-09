@@ -21,9 +21,33 @@ const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|ship globa
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
-// Groq's on-demand tier allows 8,000 tokens a minute (answer included), so only the newest part of a long chat is sent.
-// EXTRACT_MAX_CHARS overrides it.
-const maxChars = () => Number(process.env.EXTRACT_MAX_CHARS) || 8_000;
+// How much chat text one read sends (about 10k tokens). A longer chat keeps its opening lines and its newest lines.
+const maxChars = () => Number(process.env.EXTRACT_MAX_CHARS) || 40_000;
+const HEAD_LINES = 8;                       // the opening: product link, first ask
+
+// Values that are not literally in the chat (worked out from other numbers) can never be confident or auto-accepted.
+const DERIVED_MAX_CONFIDENCE = 0.5;
+// "15½", "28 1/2" -> "15.5", "28.5", so a quoted measurement matches its numeric value
+const fractions = (t) => String(t ?? '').replace(/(\d+)\s*([½¼¾])/g, (_, n, f) => String(Number(n) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[f]))
+  .replace(/(\d+)\s+(\d)\/(\d)\b/g, (_, n, a, b) => String(Number(n) + Number(a) / Number(b)));
+// every number in a text, with its multiplier applied ("2.5 lakh" -> 250000); "15 kurta" stays 15
+const MULT = { lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7, cr: 1e7, k: 1e3 };
+export const numbersIn = (t) => [...fractions(t).toLowerCase().matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr|k)?\b/g)]
+  .flatMap((m) => { const n = Number(m[1].replace(/,/g, '')); return [m[2] ? n * MULT[m[2]] : n]; }).filter(Number.isFinite);
+const near = (a, b) => Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.001);
+const quoteNorm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
+
+// Select values the model writes in words; mapped only when the target is one of the field's options.
+const SYNONYMS = {
+  'extra small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', xlarge: 'XL',
+  '2xl': 'XXL', 'xx large': 'XXL', 'double xl': 'XXL', 'free size': 'Custom', 'custom size': 'Custom', 'made to measure': 'Custom',
+  online: 'Website', web: 'Website', site: 'Website', 'web site': 'Website', google: 'Website',
+  insta: 'Instagram', ig: 'Instagram', 'instagram reel': 'Instagram', shopify: 'Shopify store', friend: 'Referral', referred: 'Referral',
+};
+// A measurement that is out of range for one field is often another one: a "blouse length" of 45 is a kurta length.
+const REROUTE = { blouse_length: ['kurta_length', 'dress_length'], garment_length: ['kurta_length', 'dress_length'] };
+// Money fields always need a person, however confident the model is.
+export const NEVER_AUTO_ACCEPT = new Set(['quote_amount', 'unit_price', 'discount', 'shipping_cost']);
 
 // Text compares ignoring case and surrounding spaces, everything else by value; used to skip suggestions that change nothing.
 const same = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.trim().toLowerCase() === b.trim().toLowerCase() : JSON.stringify(a ?? null) === JSON.stringify(b ?? null));
@@ -93,10 +117,11 @@ const rupees = (p) => (p == null ? null : p / 100);
 
 /**
  * system = guide + fillable fields + catalogue; user = what is already known + the numbered chat.
- * Chat lines look like `[12] CUSTOMER (+91 ...): text`; the number becomes source_message_id. A chat longer than maxChars()
- * keeps its newest lines. Returns { system, user, read, truncated }.
+ * Chat lines look like `[12] CUSTOMER (+91 ...): text`; the number becomes source_message_id. Lines after readUpTo (the last
+ * line an earlier read saw) are marked NEW. A chat longer than maxChars() keeps its first HEAD_LINES and as many of the newest
+ * lines as fit; the gap is stated, never silent. Returns { system, user, read, truncated, lastIdx }.
  */
-export function buildPrompt({ rb, fill, client, lead, products, linked = [], messages, today }) {
+export function buildPrompt({ rb, fill, client, lead, products, linked = [], messages, today, readUpTo = null }) {
   const items = activeItems(lead);
   // the item numbers here (1, 2 ...) are the ones the model must use when it answers about an item
   const known = {
@@ -105,16 +130,26 @@ export function buildPrompt({ rb, fill, client, lead, products, linked = [], mes
     lead_fields: lead.fields ?? {},
     items: items.map((i, n) => ({ item: n + 1, product: i.product, quantity: i.quantity, wearer: i.wearer, unit_price_rupees: rupees(i.unit_price), fields: i.fields ?? {} })),
   };
-  const lines = messages.map((m) => `[${m.idx}] ${m.role.toUpperCase()} (${m.sender ?? '?'}): ${m.text || ''}${m.media ? ` <${m.media}>` : ''}`);
-  let used = 0, from = lines.length;
-  while (from > 0 && used + lines[from - 1].length < maxChars()) used += lines[--from].length + 1;
-  // the newest message alone is over the budget (a pasted brief): send its start rather than an empty chat
-  if (from === lines.length && lines.length) lines[--from] = `${lines[from].slice(0, maxChars())} …`;
+  const fresh = (m) => readUpTo != null && m.idx > readUpTo;
+  const lines = messages.map((m) => `${fresh(m) ? 'NEW ' : ''}[${m.idx}] ${m.role.toUpperCase()} (${m.sender ?? '?'}): ${m.text || ''}${m.media ? ` <${m.media}>` : ''}`);
+  const budget = maxChars();
+  let shown;
+  if (lines.join('\n').length <= budget) shown = lines;
+  else {
+    const head = lines.slice(0, Math.min(HEAD_LINES, lines.length - 1)).map((l) => l.slice(0, 600));
+    let used = head.join('\n').length, from = lines.length;
+    while (from > head.length && used + lines[from - 1].length < budget) used += lines[--from].length + 1;
+    // the newest message alone is over the budget (a pasted brief): send its start rather than nothing new
+    const tail = from === lines.length ? [`${lines[lines.length - 1].slice(0, budget - used)} …`] : lines.slice(from);
+    const gap = (from === lines.length ? lines.length - 1 : from) - head.length;
+    shown = [...head, ...(gap > 0 ? [`(… ${gap} messages in between are not shown: what they said is in "Already known" …)`] : []), ...tail];
+  }
+  const read = shown.filter((l) => /^(NEW )?\[\d+\]/.test(l)).length;
   const sent = new Set(linked.map((p) => p.sku));                    // products whose page link the customer pasted: certainly what they mean
   const catalogue = products.slice(0, 30).map((p) => `${p.sku} | ${p.name} | ${rupees(p.base_price) ?? '-'}${sent.has(p.sku) ? ' | LINK SENT BY CUSTOMER' : ''}`).join('\n');
   const system = `${GUIDE}\n\n## Fields you may fill\n${schemaText(fill)}\n\n## Product catalogue (sku | name | price in rupees). A product marked LINK SENT BY CUSTOMER is the exact one they linked: use its sku\n${catalogue || '(none)'}`;
-  const omitted = from ? `(${from} earlier messages are not shown)\n` : '';
-  return { system, user: `## Already known\n${JSON.stringify(known)}\n\n## Chat\n${omitted}${lines.slice(from).join('\n')}`, read: lines.length - from, truncated: from > 0 };
+  const note = readUpTo != null && messages.some(fresh) ? 'Lines marked NEW arrived since the last read: look hardest at them. Earlier lines are context.\n' : '';
+  return { system, user: `## Already known\n${JSON.stringify(known)}\n\n## Chat\n${note}${shown.join('\n')}`, read, truncated: read < lines.length, lastIdx: messages.at(-1)?.idx ?? null };
 }
 
 // The model may wrap its JSON in a ```json fence. Anything that is not a JSON object fails the run with a 502.
@@ -194,12 +229,19 @@ export function validateOutput(out, ctx) {
   }
   const raise = (s, code, reason, scope = null) => exceptions.push({ code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s) });
 
+  // products proposed for an existing lead; item numbers past the lead's own items point at them (model numbering continues)
+  const adding = (ctx.addItems ?? []).map((n) => ({ ...n, existing: items.find((i) => i.product.toLowerCase() === n.product.toLowerCase()) ?? null, fields: {}, attrs: {}, derived: false }));
+  // item fields for a product that is not on the lead and not proposed: kept on a draft product to assign, never thrown away
+  let draft = null;
+  const draftItem = () => (draft ??= { product: ctx.draftName || 'Outfit from chat (rename)', product_id: null, quantity: 1, confidence: 0.5, evidence: null, source_message_id: null, existing: null, fields: {}, attrs: {}, derived: false, draft: true });
+  const texts = ctx.texts ?? new Map();
+
   for (const s of suggestions0) {
     if (s?.value === null || s?.value === undefined || String(s.value).trim() === '') continue;        // nothing found is not an error
     if (other.has(s)) { raise(s, 'mixed_currency', `This lead has one currency (${main}) but this amount is in ${detectCurrency(s.value)}. Enter it by hand, or on its own lead`, 'lead'); continue; }
-    const key = String(s.field ?? '').trim();
+    let key = String(s.field ?? '').trim();
     const attr = ATTR[key];
-    const def = rb.defs.get(key) ?? EXTRA_ITEM.find((e) => e.key === key);
+    let def = rb.defs.get(key) ?? EXTRA_ITEM.find((e) => e.key === key);
     if (def?.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? '')) && !CURRENCY_MARK.test(String(s.evidence ?? ''))) { raise(s, 'not_a_price', 'The chat line is about a tracking, order or invoice number, not a price'); continue; }
     if (!def) { raise(s, 'unknown_field', `Stitch has no field called "${key}"`); continue; }
     if (def.computed) { raise(s, 'computed', `${def.label} is filled in by Stitch from payments and cannot be set from a chat`); continue; }
@@ -208,49 +250,71 @@ export function validateOutput(out, ctx) {
     if (!attr && !fill.has(key)) { raise(s, 'not_used', `This brand does not use "${def.label}"`); continue; }
 
     const scope = def.scope;
-    let item = null;
+    // which product: a lead item, a product being added, or else the draft to assign. One product on the lead and no
+    // number given means that product.
+    let item = null, target = null;
     if (scope === 'item') {
-      item = items[Number(s.item) - 1];
-      if (!item) { raise(s, 'bad_item', `Item ${s.item ?? '(none given)'} is not on this lead${items.length ? ` (it has ${items.length})` : ''}. Add the product first, then read the chat again`, 'item'); continue; }
+      const n = s.item == null || s.item === '' ? (items.length + adding.length === 1 ? 1 : null) : Number(s.item);
+      if (n >= 1 && n <= items.length) item = items[n - 1];
+      else if (n > items.length && adding[n - items.length - 1]) { target = adding[n - items.length - 1]; item = target.existing; if (item) target = null; }
+      else if (!items.length && adding.length === 1) target = adding[0];
+      else target = draftItem();                                                                       // no such item, or none named on a lead with several
     }
 
-    // the same checks a manual edit goes through
+    // select values in words ("Small", "Online") -> the option they mean
+    let raw = s.value;
+    if (def.type === 'select' && typeof raw === 'string' && def.options?.includes(SYNONYMS[raw.trim().toLowerCase()])) raw = SYNONYMS[raw.trim().toLowerCase()];
+
+    // the same checks a manual edit goes through; an out-of-range measurement is tried on the field it probably is
     let value, current;
-    try {
-      if (scope === 'client') {
-        value = parseFieldValue(def, s.value);
-        clientInput({ [CLIENT_PATHS[key]]: value });                                                  // email format, consent and customer type lists
-        current = client?.[CLIENT_PATHS[key]];
-      } else if (attr) {
-        value = attr(s.value);
-        current = item[key];
-      } else {
-        writableDef(rb, key, scope);                                                                  // exists, visible for the brand, not computed
-        value = parseFieldValue(def, def.type === 'currency' ? money(s.value) : s.value);            // dates, select casing, cm -> inches, rupees -> paise
-        current = scope === 'item' ? item.fields?.[key] : lead.fields?.[key];
-      }
-    } catch (e) { raise(s, 'invalid_value', e.message, scope); continue; }
+    const parse = (d) => {
+      if (scope === 'client') { const v = parseFieldValue(d, raw); clientInput({ [CLIENT_PATHS[d.key]]: v }); return v; }   // email format, consent and customer type lists
+      if (attr) return attr(raw);
+      writableDef(rb, d.key, scope);                                                                // exists, visible for the brand, not computed
+      return parseFieldValue(d, d.type === 'currency' ? money(raw) : raw);                         // dates, select casing, cm -> inches, rupees -> paise
+    };
+    try { value = parse(def); }
+    catch (e) {
+      const alt = (REROUTE[key] ?? []).map((k2) => rb.defs.get(k2)).find((d) => d && fill.has(d.key) && (() => { try { parse(d); return true; } catch { return false; } })());
+      if (!alt) { raise(s, 'invalid_value', e.message, scope); continue; }
+      key = alt.key; def = alt; value = parse(def);
+    }
+    current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
     if (value === null || same(value, current)) continue;
 
+    // worked out rather than written in the chat: a number the cited message does not contain, or the model says so
+    const source = texts.get(Number(s.message)) ?? '';
+    const isNumber = def.type === 'currency' || def.type === 'number' || key === 'quantity';
+    const wanted = def.type === 'currency' ? [value / 100, ...numbersIn(String(s.value))] : [Number(value), ...numbersIn(String(s.value))];
+    const derived = s.derived === true || (isNumber && !numbersIn(source).some((n) => wanted.some((w) => near(n, w))));
+    let conf = clamp(s.confidence);
+    if (derived && conf != null) conf = Math.min(conf, DERIVED_MAX_CONFIDENCE);
+    const evidence = evidenceOf(s);
+    const evidence_type = evidence && quoteNorm(source).includes(quoteNorm(evidence.replace(/\s*…$/, ''))) ? 'quote' : 'paraphrase';
+
+    if (target) {                                                                                     // rides on the "Add product" suggestion
+      (attr ? target.attrs : target.fields)[key] = value;
+      target.derived ||= derived;
+      continue;
+    }
     // one suggestion per field (per item): the more confident one wins
     const k = `${scope}|${key}|${item?._id ?? ''}`;
-    const conf = clamp(s.confidence);
     if (kept.has(k) && (kept.get(k).confidence ?? 0) >= (conf ?? 0)) continue;
     kept.set(k, {
       scope, field: key, label: def.label, type: def.type, item_id: item?._id ?? null, value, previous: current ?? null,
-      confidence: conf, evidence: evidenceOf(s), source_message_id: msg.get(Number(s.message)) ?? null,
+      confidence: conf, evidence, evidence_type, derived, source_message_id: msg.get(Number(s.message)) ?? null,
     });
   }
 
-  // products the chat adds to a lead that already exists wait for a person; a new lead gets them at creation
+  // products the chat adds to a lead that already exists wait for a person (with the values the chat gave for them);
+  // a new lead gets them at creation
   const suggestions = [...kept.values()];
-  if (ctx.addItems) {
-    const have = new Set(items.map((i) => i.product.toLowerCase()));
-    for (const n of ctx.addItems) {
-      if (have.has(n.product.toLowerCase())) continue;
-      suggestions.push({ scope: 'new_item', field: 'item', label: 'Add product', type: null, item_id: null, previous: null,
-        value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.quantity }, confidence: n.confidence, evidence: n.evidence, source_message_id: n.source_message_id });
-    }
+  for (const n of [...adding, ...(draft ? [draft] : [])]) {
+    if (n.existing) continue;
+    if (!ctx.addItems && !n.draft) continue;
+    suggestions.push({ scope: 'new_item', field: 'item', label: n.draft ? 'Add product (name it: the chat gave measurements for it)' : 'Add product', type: null, item_id: null, previous: null,
+      value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
+      confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: n.evidence ? 'quote' : null, derived: n.derived, source_message_id: n.source_message_id });
   }
   return { suggestions, exceptions, keys: new Set([...kept.keys()]) };
 }
@@ -280,7 +344,7 @@ export const extractionDto = (e) => ({
   id: e._id, lead_id: e.lead_id, conversation_id: e.conversation_id, model: e.model, created_at: e.created_at, stats: e.stats, exceptions: e.exceptions,
   suggestions: e.suggestions.map((s) => ({
     id: s._id, scope: s.scope, field: s.field, label: s.label, type: s.type, item_id: s.item_id, value: s.value, previous: s.previous,
-    confidence: s.confidence, evidence: s.evidence, source_message_id: s.source_message_id, status: s.status, error: s.error,
+    confidence: s.confidence, evidence: s.evidence, evidence_type: s.evidence_type ?? null, derived: s.derived ?? false, source_message_id: s.source_message_id, status: s.status, error: s.error,
   })),
 });
 
@@ -315,60 +379,78 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   const products = new Map(productList.map((p) => [p.sku, p]));
   const msg = new Map(messages.map((m) => [m.idx, m._id]));           // chat line number -> message id
   const { shown, linked } = pickCatalogue(productList, messages.map((m) => m.text));
-  const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: shown, linked, messages, today: todayIso() });
-  const { text, model, cutOff } = await complete(prompt);
-  // the sweep (whatsappInbound.js) skips the chat until something newer arrives; set only after the model answered,
-  // so a failed call is retried at the next sweep
-  await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date() } });
-  if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
-  const out = liftProducts(parseJson(text));
-  // no product from the model and none on the lead: the chat's first product link names it
-  const link = firstLink(messages);
-  if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
-    const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
-    out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
+  // where the last read of this chat stopped: later lines are marked NEW in the prompt
+  const prev = await Extraction.findOne({ tenant_id: scope.tenantId, conversation_id: conv._id }).sort({ created_at: -1 }).select('stats created_at').lean();
+  const readUpTo = prev ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
+  const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: shown, linked, messages, today: todayIso(), readUpTo });
+  // ai_read_at (what the sweep compares against) is set only when the read succeeds; a failure is recorded and retried later
+  await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_tried_at: new Date() } });
+  try {
+    return await finishRead();
+  } catch (e) {
+    await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_error: String(e?.message ?? e).slice(0, 300) } });
+    throw e;
   }
 
-  // a new lead gets its products now (via createLead, so its checks apply); an existing lead gets "Add product" suggestions
-  const extra = [];
-  // an automatic read only starts a lead when the chat gave something ("hi" does not)
-  if (createNew && onlyIfFound && !out.new_items?.length && !out.suggestions?.length) return null;
-  let addItems = null, warnings = [], created = false;
-  if (createNew) {
-    const ni = readNewItems(out, { products, msg, linked });
-    extra.push(...ni.exceptions);
-    const r = await createLead(scope, {
-      brand_id: String(conv.brand_id), owner_id: body.owner_id, intake_method: 'Chat export', confirm_new_purchase: body.confirm_new_purchase,
-      client: { phone: client.phone_e164, ...(client.name ? { name: client.name } : {}) },
-      items: ni.items.map((i) => (i.product_id ? { product_id: String(i.product_id), quantity: i.quantity } : { product: i.product, quantity: i.quantity })),
+  async function finishRead() {
+    const done = () => Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date(), ai_read_error: null } });
+    const { text, model, cutOff } = await complete(prompt);
+    if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
+    const out = liftProducts(parseJson(text));
+    // no product from the model and none on the lead: the chat's first product link names it
+    const link = firstLink(messages);
+    if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
+      const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
+      out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
+    }
+
+    // a new lead gets its products now (via createLead, so its checks apply); an existing lead gets "Add product" suggestions
+    const extra = [];
+    // an automatic read only starts a lead when the chat gave something ("hi" does not)
+    if (createNew && onlyIfFound && !out.new_items?.length && !out.suggestions?.length) { await done(); return null; }
+    let addItems = null, warnings = [], created = false;
+    if (createNew) {
+      const ni = readNewItems(out, { products, msg, linked });
+      extra.push(...ni.exceptions);
+      const r = await createLead(scope, {
+        brand_id: String(conv.brand_id), owner_id: body.owner_id, intake_method: 'Chat export', confirm_new_purchase: body.confirm_new_purchase,
+        client: { phone: client.phone_e164, ...(client.name ? { name: client.name } : {}) },
+        items: ni.items.map((i) => (i.product_id ? { product_id: String(i.product_id), quantity: i.quantity } : { product: i.product, quantity: i.quantity })),
+      });
+      lead = await getLead(scope, r.id);
+      warnings = r.warnings; created = true;
+    } else {
+      const ni = readNewItems(out, { products, msg, linked });
+      extra.push(...ni.exceptions);
+      addItems = ni.items;
+    }
+
+    // validated against the lead as it is now, so a new lead's "item 1" exists
+    const texts = new Map(messages.map((m) => [m.idx, m.text ?? '']));
+    const ctx = { rb, fill, client, lead, products, msg, texts, addItems, draftName: link ? (linked.find((p) => String(p.handle).toLowerCase() === link.handle)?.name ?? link.name) : null };
+    const v = validateOutput(out, ctx);
+    const rows = coverage(fill, { rb, client, lead, keys: v.keys });
+    // fields_offered counts the same rows as found + already_filled + not_found (item fields once per product)
+    const stats = {
+      messages_total: messages.length, messages_read: prompt.read, truncated: prompt.truncated, last_idx: prompt.lastIdx, fields_offered: rows.length,
+      suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
+      found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
+      not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
+    };
+    // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)
+    await Extraction.updateMany({ tenant_id: scope.tenantId, lead_id: lead._id }, { $set: { 'suggestions.$[s].status': 'dismissed' } }, { arrayFilters: [{ 's.status': 'pending' }] });
+    // a long chat with nothing found: keep what the model said, to tell "nothing to find" from a broken answer
+    const empty = !v.suggestions.length && messages.length >= 20;
+    if (empty) console.log(`extraction: nothing found in a ${messages.length}-message chat (${conv._id}); model said: ${String(text).slice(0, 300)}`);
+    const ex = await Extraction.create({
+      tenant_id: scope.tenantId, brand_id: conv.brand_id, lead_id: lead._id, conversation_id: conv._id, model, requested_by: scope.user._id,
+      stats, suggestions: v.suggestions, exceptions: [...extra, ...v.exceptions], raw_output: empty ? String(text).slice(0, 4000) : null,
     });
-    lead = await getLead(scope, r.id);
-    warnings = r.warnings; created = true;
-  } else {
-    const ni = readNewItems(out, { products, msg, linked });
-    extra.push(...ni.exceptions);
-    addItems = ni.items;
+    await done();
+    try { await linkLead(scope, conv._id, { lead_id: String(lead._id), note: 'Read by the model' }); }
+    catch (e) { if (e.status !== 409) throw e; }                                                          // already linked
+    return { ...extractionDto(ex), lead: { id: lead._id, lead_no: lead.lead_no, created }, warnings };
   }
-
-  // validated against the lead as it is now, so a new lead's "item 1" exists
-  const ctx = { rb, fill, client, lead, products, msg, addItems };
-  const v = validateOutput(out, ctx);
-  const rows = coverage(fill, { rb, client, lead, keys: v.keys });
-  const stats = {
-    messages_total: messages.length, messages_read: prompt.read, truncated: prompt.truncated, fields_offered: fill.size + EXTRA_ITEM.length,
-    suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
-    found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
-    not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
-  };
-  // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)
-  await Extraction.updateMany({ tenant_id: scope.tenantId, lead_id: lead._id }, { $set: { 'suggestions.$[s].status': 'dismissed' } }, { arrayFilters: [{ 's.status': 'pending' }] });
-  const ex = await Extraction.create({
-    tenant_id: scope.tenantId, brand_id: conv.brand_id, lead_id: lead._id, conversation_id: conv._id, model, requested_by: scope.user._id,
-    stats, suggestions: v.suggestions, exceptions: [...extra, ...v.exceptions],
-  });
-  try { await linkLead(scope, conv._id, { lead_id: String(lead._id), note: 'Read by the model' }); }
-  catch (e) { if (e.status !== 409) throw e; }                                                          // already linked
-  return { ...extractionDto(ex), lead: { id: lead._id, lead_no: lead.lead_no, created }, warnings };
 }
 
 // another brand's run answers 404
@@ -383,7 +465,9 @@ function editFor(s) {
   switch (s.scope) {
     case 'client': return { client: { [CLIENT_PATHS[s.field]]: s.value } };
     case 'lead': return { fields: { [s.field]: s.value } };
-    case 'new_item': return { items: [{ ...(s.value.product_id ? { product_id: s.value.product_id } : { product: s.value.product }), quantity: s.value.quantity }] };
+    // the product with the values the chat gave for it (measurements etc.), all checked by updateLead
+    case 'new_item': return { items: [{ ...(s.value.product_id ? { product_id: s.value.product_id } : { product: s.value.product }), quantity: s.value.quantity,
+      ...(s.value.wearer ? { wearer: s.value.wearer } : {}), ...(s.value.unit_price != null ? { unit_price: s.value.unit_price } : {}), ...(s.value.fields ? { fields: s.value.fields } : {}) }] };
     // item: quantity / wearer / unit_price sit on the item itself, everything else in item.fields
     default: return ATTR[s.field]
       ? { items: [{ id: String(s.item_id), [s.field]: s.value }] }

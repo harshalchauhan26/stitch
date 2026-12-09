@@ -24,8 +24,8 @@ function targets() {
   if (env.OPENAI_API_KEY) out.push({ name: 'OpenAI', model: env.OPENAI_MODEL || 'gpt-5-mini', key: env.OPENAI_API_KEY, url: 'https://api.openai.com/v1/chat/completions' });
   if (env.GEMINI_API_KEY) out.push({ name: 'Gemini', model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite', key: env.GEMINI_API_KEY, url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' });
   if (env.GROQ_API_KEY) {
-    const primary = env.GROQ_MODEL || 'llama-3.3-70b-versatile';
-    const rest = (env.GROQ_FALLBACK_MODELS ?? 'openai/gpt-oss-20b,llama-3.3-70b-versatile,llama-3.1-8b-instant').split(',').map((m) => m.trim()).filter((m) => m && m !== primary);
+    const primary = env.GROQ_MODEL || 'llama-3.3-70b-versatile';   // backups only: the small gpt-oss-20b / llama-8b misread chats (Dec 2026 audit)
+    const rest = (env.GROQ_FALLBACK_MODELS ?? 'openai/gpt-oss-120b').split(',').map((m) => m.trim()).filter((m) => m && m !== primary);
     for (const model of [primary, ...rest]) out.push({ name: 'Groq', model, key: env.GROQ_API_KEY, url: 'https://api.groq.com/openai/v1/chat/completions' });
   }
   return out;
@@ -34,7 +34,7 @@ function targets() {
 // OpenAI's reasoning models (gpt-5*, o-series) refuse temperature and max_tokens; gpt-oss on Groq also "thinks" first.
 // Low effort keeps the thinking from eating the answer's token budget.
 function body(t, system, user) {
-  const maxTokens = Number(process.env.EXTRACT_MAX_TOKENS) || 2500;
+  const maxTokens = Number(process.env.EXTRACT_MAX_TOKENS) || 4000;
   const reasoning = t.name === 'OpenAI' ? /^(gpt-5|o\d)/.test(t.model) : /gpt-oss/.test(t.model);
   return JSON.stringify({
     model: t.model, response_format: { type: 'json_object' },

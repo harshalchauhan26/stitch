@@ -110,5 +110,6 @@ export const conversationDto = (c) => ({
   id: c._id, whatsapp_account_id: c.whatsapp_account_id, brand_id: c.brand_id, client_id: c.client_id, source: c.source ?? 'chat_export', file_name: c.file_name,
   first_msg_at: c.first_msg_at, last_msg_at: c.last_msg_at, message_count: c.message_count, customer_message_count: c.customer_message_count,
   status: c.status, lead_ids: c.lead_links.map((l) => l.lead_id), created_at: c.created_at,
+  ai_read_at: c.ai_read_at ?? null, ai_read_error: c.ai_read_error ?? null,
 });
 export const messageDto = (m) => ({ id: m._id, idx: m.idx, ts: m.ts, sender: m.sender, role: m.role, text: m.text, media: m.media });

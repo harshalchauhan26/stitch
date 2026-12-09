@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { inr } from '../lib/format.js';
 
-// A "new product" suggestion carries an object, shown as "Product × quantity".
-const show = (s) => (s.scope === 'new_item' ? `${s.value.product} × ${s.value.quantity}` : s.type === 'currency' ? inr(s.value) : String(s.value));
+// A "new product" suggestion carries an object: "Product × quantity", plus any measurements the chat gave for it.
+const extras = (v) => Object.entries(v.fields ?? {}).map(([k, x]) => `${k.replace(/_/g, ' ')} ${x}`).join(', ');
+const show = (s) => (s.scope === 'new_item' ? `${s.value.product} × ${s.value.quantity}${s.value.fields ? ` · ${extras(s.value)}` : ''}` : s.type === 'currency' ? inr(s.value) : String(s.value));
 const shown = (v) => (v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 // confidence chip colour: green = stated outright, amber = indirect, red = weak guess (same bands as the model's instructions)
 const tone = (c) => (c == null ? '' : c >= 0.8 ? 'grn' : c >= 0.6 ? 'amb' : 'red');
@@ -42,11 +43,14 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
             <b style={{ fontWeight: 600 }}>{show(s)}</b>
             {s.previous != null && <span className="mut">was <s>{s.type === 'currency' ? inr(s.previous) : shown(s.previous)}</s></span>}
             {s.confidence != null && <span className={`chip ${tone(s.confidence)}`} style={{ fontSize: 10, height: 18 }}>{Math.round(s.confidence * 100)}%</span>}
+            {s.derived && <span className="chip red" style={{ fontSize: 10, height: 18 }} title="Not written in the chat: the AI worked it out. Check it before accepting">worked out · check</span>}
             <span style={{ flexGrow: 1 }} />
             <button type="button" className="btn sm" disabled={busy} onClick={() => onDecide('accept', [s.id])}>Accept</button>
             <button type="button" className="btn gh sm" disabled={busy} onClick={() => onDecide('dismiss', [s.id])}>Dismiss</button>
           </div>
-          {s.evidence && <span className="mut" style={{ fontSize: 11, fontStyle: 'italic' }}>“{s.evidence}”</span>}
+          {s.evidence && (s.evidence_type === 'paraphrase'
+            ? <span className="mut" style={{ fontSize: 11, opacity: 0.7 }} title="Not the exact words of the message">AI summary: {s.evidence}</span>
+            : <span className="mut" style={{ fontSize: 11, fontStyle: 'italic' }}>“{s.evidence}”</span>)}
         </div>
       ))}
       {pending.length === 0 && decided.length === 0 && <span className="mut" style={{ fontSize: 12 }}>The model found nothing it could fill from this chat.</span>}

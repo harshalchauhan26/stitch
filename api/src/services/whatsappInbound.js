@@ -3,7 +3,7 @@
 // first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { decide, extractFromChat } from './extraction.js';
+import { decide, extractFromChat, NEVER_AUTO_ACCEPT } from './extraction.js';
 import { NO_KEY, llmReady } from './llm.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
@@ -293,8 +293,8 @@ export function kickInbound() { drainInbound().catch((e) => console.error('whats
 
 // ---------------------------------------------------------------- reading new chats automatically
 
-// Customers write in bursts, so a chat is read once quiet for AUTO_READ_DELAY_MS (default 2 min). Reads run one at a time
-// (Groq: 8,000 tokens a minute). Off with AUTO_READ=off or without an LLM key. History chats are not auto-read.
+// Customers write in bursts, so a chat is read once quiet for AUTO_READ_DELAY_MS (default 15 min). Reads run one at a time.
+// Off with AUTO_READ=off or without an LLM key. History chats are not auto-read.
 // Limitation: timers live in memory, so a restart drops pending reads; the sweep below catches them.
 const timers = new Map();
 let reads = Promise.resolve();
@@ -306,7 +306,7 @@ function readSoon(conversationId) {
   timers.set(key, setTimeout(() => {
     timers.delete(key);
     reads = reads.then(() => autoRead(conversationId)).catch((e) => console.error('auto read:', e?.message ?? e));
-  }, Number(process.env.AUTO_READ_DELAY_MS ?? 120_000)).unref());
+  }, Number(process.env.AUTO_READ_DELAY_MS ?? 15 * 60_000)).unref());
 }
 
 /** Waits until every scheduled read has run (tests) */
@@ -335,9 +335,9 @@ export async function autoRead(conversationId) {
 
 // ---------------------------------------------------------------- the catch-up sweep (every 4 hours)
 
-// Safety net for the in-memory reads: retries waiting/failed calls, then reads every chat with a message newer than
-// ai_read_at, oldest first, with a pause between (Groq's per-minute limit).
-// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (default 60000), AUTO_READ_MAX (default 50 chats per sweep).
+// Safety net for the in-memory reads: retries waiting/failed calls, then reads every chat (linked or not) with a message newer
+// than its last successful read. Never-tried and least-recently-tried chats go first, so a chat that keeps failing does not
+// block the others. AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (default 5000), AUTO_READ_MAX (default 200 per sweep).
 // Limitation: a late OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
 const unreadFilter = (tenantId) => ({
   ...(tenantId ? { tenant_id: tenantId } : {}),
@@ -347,7 +347,7 @@ const unreadFilter = (tenantId) => ({
 
 let sweeping = false;
 // manual: the "Read all unread chats" button; still needs a key, but ignores AUTO_READ=off
-export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 60_000), max = Number(process.env.AUTO_READ_MAX ?? 50), tenantId = null, manual = false } = {}) {
+export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 5_000), max = Number(process.env.AUTO_READ_MAX ?? 200), tenantId = null, manual = false } = {}) {
   const out = { replayed: 0, read: 0, failed: 0, left: 0 };
   if (sweeping) return { ...out, skipped: 'a sweep is already running' };
   sweeping = true;
@@ -357,7 +357,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
     if ((!manual && process.env.AUTO_READ === 'off') || !llmReady()) return { ...out, skipped: 'the AI is off or has no key' };
 
     const unread = unreadFilter(tenantId);
-    const chats = await Conversation.find(unread).sort({ last_msg_at: 1 }).limit(max).select('_id').lean();
+    const chats = await Conversation.find(unread).sort({ ai_read_tried_at: 1, last_msg_at: 1 }).limit(max).select('_id').lean();
     out.left = Math.max(0, (await Conversation.countDocuments(unread)) - chats.length);
     for (const [i, c] of chats.entries()) {
       try { await autoRead(c._id); out.read++; }
@@ -411,6 +411,10 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
 
 // ---------------------------------------------------------------- accepting the AI's suggestions
 
+/** May the automatic pass save this suggestion? Confident, written in the chat (not worked out), and not money. */
+export const autoAcceptable = (s, minConfidence) => (s.confidence ?? 0) >= minConfidence && !s.derived
+  && s.type !== 'currency' && !NEVER_AUTO_ACCEPT.has(s.field) && !(s.scope === 'new_item' && s.value?.unit_price != null);
+
 /**
  * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
  * (the automatic pass). One tenant when tenantId is given.
@@ -428,12 +432,12 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
       const key = String(r.tenant_id);
       if (!scopes.has(key)) { const a = await User.findOne({ tenant_id: r.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 }); scopes.set(key, a ? await loadScope(a) : null); }
       if (!scopes.get(key)) continue;
-      // with a confidence bar, only confident values whose quote really is in the chat are saved; the rest stay pending.
-      // Limitation: such runs are re-checked every pass; cheap while there are few.
+      // the automatic pass saves only confident values whose quote really is in the chat, never a value worked out from other
+      // numbers and never money; the rest wait for a person. Limitation: such runs are re-checked every pass; cheap while few.
       let want = {};
       if (minConfidence > 0) {
         const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
-        const ok = r.suggestions.filter((s) => s.status === 'pending' && (s.confidence ?? 0) >= minConfidence && verify(s, msgs).ok).map((s) => String(s._id));
+        const ok = r.suggestions.filter((s) => s.status === 'pending' && autoAcceptable(s, minConfidence) && verify(s, msgs).ok).map((s) => String(s._id));
         if (!ok.length) continue;
         want = { suggestion_ids: ok };
       }

@@ -14,6 +14,17 @@ value before it is saved, so be thorough, but never invent anything.
 - A later message beats an earlier one when the customer changes their mind.
 - If the chat does not say it, leave it out. Do not guess, do not fill a field just to fill it, and never copy a value
   from this guide into the answer. Fill EVERY field the chat gives real evidence for: go through the whole list.
+- Lines marked `NEW` arrived since the chat was last read: look hardest at them. Earlier lines are context; what they
+  said is already in "Already known" unless it is missing there.
+
+## Always check for these (they are missed most often)
+
+- `delivery_deadline`: "need it by 15th", "before the wedding on ...". `city` (and `country`) from the address or "I'm in Guntur".
+- Size: `blouse_size` / `garment_size` / `size_category` ("XXL", "medium", "custom").
+- `order_number`: staff post it after payment ("Order 50210", "#50163"). It is never an amount.
+- Neckline and other dislikes: "no deep V neck" goes in `neckline` (or `customisation_notes`) as the customer said it.
+- Every measurement the customer lists (see below), one field each.
+- `reference_images`: when the customer sends images (`<image>`), write "Customer sent images: messages [12], [13]".
 
 ## What you are given
 
@@ -38,6 +49,9 @@ value before it is saved, so be thorough, but never invent anything.
   (one product). Never put a budget in the quote, or a quote in the budget. Shipping, discount and surcharge are their own
   fields. If two staff prices conflict, the latest one wins. If the chat says the price includes or excludes tax or
   shipping, say so in the evidence.
+- **Only amounts that are written.** Never work out a total from an advance ("30% advance Rs 7000" does NOT give a quote of
+  23,333) or multiply a price. "Rs 1200 each outfit" is `unit_price` 1200 per item (or the shipping per piece in the
+  evidence), not a total. If you still give a value that is not written in the chat, set `"derived": true`.
 - **Never take a price from a reference number.** Order numbers, invoice numbers, tracking / AWB / consignment numbers, phone
   numbers, dates and pin codes are not amounts, even when they sit at the start of a staff message ("49968 ship global tracking
   number SG3261..." is a courier update, not a quote of 49,968). An amount needs a currency (symbol or word), or clear price
@@ -49,8 +63,20 @@ value before it is saved, so be thorough, but never invent anything.
   probably centimetres: answer `"71 cm"` and lower the confidence. Never split "34-28-38" into guesses: if the chat says
   "bust 34, waist 28, hip 38" give each one; if it is only "34-28-38" with no labels, give them as bust, waist, hip in that
   usual order with confidence below 0.6.
-- **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist.
+- **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist. Sizes in words map to
+  the options: small = S, medium = M, large = L, extra large = XL, 2XL = XXL.
+- **Which measurement field** (never put a measurement in the wrong field to fill it, and never in `customisation_notes`
+  when a field exists):
+  - "around arm", "arm round", "bicep" = `arm_round`. NEVER `armhole` (armhole is the armhole round, said as "armhole").
+  - "kurta length", "dress length", "kameez length", or any top length over 30 in = `kurta_length` (or `dress_length` for a
+    gown). NEVER `blouse_length` (a blouse is 8 to 30 in).
+  - "under", "under bust" = `under_bust`. "chest" for a woman = `bust`. "upper bust" is not bust: leave it out.
+  - "bottom length", "salwar/pant/palazzo length" = `bottom_length`. "bottom waist", "pant waist" = `bottom_waist`.
+  - "front neck", "neck depth" = `front_neck_depth`. "sleeve opening", "sleeve round at the end" = `sleeve_opening`.
+  - "sleeve length", including "10 elbow / 16 3/4 / 22 full": the length of the sleeve style chosen.
+  - Measurements written in one line ("Bust 38 Waist 32.5 Hip 40") are still one field each.
 - **select**: exactly one of the listed options, spelled as listed. If nothing fits, leave the field out.
+  Lead source: "online", "website", "google" = Website; "insta", "IG" = Instagram.
 - **bool**: `"Yes"` or `"No"`. **paid** is never yours.
 - **phone**: never answer a phone field. The customer's number is already known.
 - **text / longtext / url**: the customer's own words, shortened. Reference image links: one per line.
@@ -90,7 +116,8 @@ Reply with ONE JSON object and nothing else:
 {
   "suggestions": [
     { "field": "<key from the list>", "item": <item number or null>, "value": <the value>,
-      "message": <number of the chat line that shows it>, "confidence": <0 to 1>, "evidence": "<short quote, max 120 chars>" }
+      "message": <number of the chat line that shows it>, "confidence": <0 to 1>, "evidence": "<exact words from that line>",
+      "derived": <true only if the value is worked out, not written> }
   ],
   "new_items": [
     { "product": "<name>", "sku": "<catalogue sku or null>", "quantity": <number>, "message": <number>, "confidence": <0 to 1>, "evidence": "<short quote>" }
@@ -98,6 +125,11 @@ Reply with ONE JSON object and nothing else:
 }
 ```
 
-- `confidence`: 0.9+ stated outright, 0.6 to 0.9 stated indirectly or by staff, below 0.6 a weak inference.
+- `confidence`: 0.9+ stated outright, 0.6 to 0.9 stated indirectly or by staff, below 0.6 a weak inference. A derived
+  value is never above 0.5.
+- `evidence`: copy the exact words from the line `message` points at (max 120 characters). No summaries, no joining two
+  messages, no "chat started on WhatsApp". If no single line shows it, leave the field out.
+- Item fields: always give `item`. Measurements for a product that is not on the lead go with that product's number in
+  `new_items`.
 - One entry per field (per item for item fields). Use the strongest, latest evidence.
 - If nothing can be filled, answer `{"suggestions": [], "new_items": []}`.

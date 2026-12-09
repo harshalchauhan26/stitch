@@ -1,16 +1,38 @@
 // First run: one tenant, one admin, and the field catalogue + brand templates from the spec.
 // Safe to run on every start: it only adds what is missing and never overwrites edits made in Settings.
-import { FIELD_DEFS, TEMPLATES } from '../catalogue.js';
+import { FIELD_DEFS, NEW_MEASUREMENTS, TEMPLATES } from '../catalogue.js';
 import { hashPassword, initialsOf } from '../lib/auth.js';
-import { BrandTemplate, FieldDef, Tenant, User } from '../models/index.js';
+import { Brand, BrandTemplate, FieldDef, RequiredRule, Tenant, User } from '../models/index.js';
 
 export async function seedCatalogue(tenantId) {
-  await FieldDef.bulkWrite(FIELD_DEFS.map((d) => ({
+  const res = await FieldDef.bulkWrite(FIELD_DEFS.map((d) => ({
     updateOne: { filter: { tenant_id: tenantId, key: d.key }, update: { $setOnInsert: { ...d, tenant_id: tenantId } }, upsert: true },
   })));
+  const added = Object.keys(res.upsertedIds ?? {}).map((i) => FIELD_DEFS[i].key);
+  if (added.length) await addFieldsToBrands(tenantId, added);
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));
+}
+
+/**
+ * A field added to the catalogue after brands exist is offered to them as optional, once (when its definition is first
+ * inserted), so an admin who later removes it is not overruled. Measurements go to the stage that holds the brand's bust /
+ * waist / chest rule (brands without measurements are skipped); order_number to the stage of the quote.
+ */
+async function addFieldsToBrands(tenantId, keys) {
+  const brands = await Brand.find({ tenant_id: tenantId }).select('_id').lean();
+  for (const b of brands) {
+    const rules = await RequiredRule.find({ tenant_id: tenantId, brand_id: b._id, record_type: 'lead' }).select('field stage').lean();
+    const stageOf = (...fields) => rules.find((r) => fields.includes(r.field))?.stage;
+    const ops = keys.map((key) => {
+      const stage = NEW_MEASUREMENTS.includes(key) ? stageOf('bust', 'waist', 'chest') : key === 'order_number' ? stageOf('quote_amount') : null;
+      return stage && !rules.some((r) => r.field === key)
+        ? { updateOne: { filter: { tenant_id: tenantId, brand_id: b._id, record_type: 'lead', stage, field: key }, update: { $setOnInsert: { level: 'optional' } }, upsert: true } }
+        : null;
+    }).filter(Boolean);
+    if (ops.length) await RequiredRule.bulkWrite(ops);
+  }
 }
 
 /** Returns { tenant, admin, created } */

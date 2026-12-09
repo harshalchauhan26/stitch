@@ -37,8 +37,8 @@ test('a model that is out for the day hands over to the fallback model', async (
   globalThis.fetch = async (_u, o) => { const m = JSON.parse(o.body).model; tried.push(m); return m === 'big' ? reply(429, { error: { message: 'tokens per day (TPD): Limit 200000. Please try again in 2h3m1s' } }) : reply(200, OK); };
   const r = await complete({ system: 's', user: 'u' });
   delete process.env.GROQ_MODEL;
-  assert.deepEqual(tried, ['big', 'openai/gpt-oss-20b']);
-  assert.equal(r.model, 'openai/gpt-oss-20b');
+  assert.deepEqual(tried, ['big', 'openai/gpt-oss-120b']);
+  assert.equal(r.model, 'openai/gpt-oss-120b');
 });
 
 test('with a Gemini key, Gemini goes first and the Groq models are the backups', async () => {
@@ -59,13 +59,13 @@ test('a 404 from Gemini (model no longer offered) moves on to Groq', async () =>
   assert.equal(r.model, 'big');
 });
 
-test('three fallbacks are tried in order, then it gives up as llm_rate_limited', async () => {
+test('the fallbacks are tried in order, then it gives up as llm_rate_limited', async () => {
   process.env.GROQ_API_KEY = 'x'; process.env.GROQ_MODEL = 'big';
   const tried = [];
   globalThis.fetch = async (_u, o) => { tried.push(JSON.parse(o.body).model); return reply(429, 'try again in 5h'); };
   await assert.rejects(complete({ system: 's', user: 'u' }), (e) => e.extra.code === 'llm_rate_limited');
   delete process.env.GROQ_MODEL;
-  assert.deepEqual(tried, ['big', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+  assert.deepEqual(tried, ['big', 'openai/gpt-oss-120b']);
 });
 
 test('order is OpenAI, then Gemini, then Groq; any failure (bad key, no credit) moves on', async () => {

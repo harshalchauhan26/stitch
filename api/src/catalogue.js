@@ -49,6 +49,7 @@ export const FIELD_DEFS = [
   f('payment_received_date', 'Payment received date', 'lead', 'date', { ...LEAD, computed: true, applies_when: linkSent }),
   f('link_expiry', 'Link expiry', 'lead', 'date', { ...LEAD, computed: true }),
   f('karigar_slot_until', 'Karigar slot held until', 'lead', 'date', LEAD),
+  f('order_number', 'Order number', 'lead', 'text', { ...LEAD, hint: 'The shop order number staff post in the chat, e.g. 50210' }),
 
   // ---- item (one value per product on the lead) ----
   f('product', 'Product', 'item', 'text', LEAD),
@@ -90,6 +91,14 @@ export const FIELD_DEFS = [
   f('trouser_length', 'Trouser length', 'item', 'number', { ...LEAD, ...IN(20, 50) }),
   f('thigh', 'Thigh', 'item', 'number', { ...LEAD, ...IN(12, 40) }),
   f('height', 'Height', 'item', 'text', { ...LEAD, hint: 'e.g. 5 ft 6 in' }),
+  f('kurta_length', 'Kurta/dress length', 'item', 'number', { ...LEAD, ...IN(20, 65), hint: 'Kurta, kameez, anarkali or dress length' }),
+  f('dress_length', 'Dress/gown length', 'item', 'number', { ...LEAD, ...IN(25, 70) }),
+  f('bottom_length', 'Bottom length', 'item', 'number', { ...LEAD, ...IN(20, 50), hint: 'Salwar, pant, palazzo or skirt length' }),
+  f('bottom_waist', 'Bottom waist', 'item', 'number', { ...LEAD, ...IN(18, 70) }),
+  f('front_neck_depth', 'Front neck depth', 'item', 'number', { ...LEAD, ...IN(2, 15) }),
+  f('arm_round', 'Arm round (bicep)', 'item', 'number', { ...LEAD, ...IN(6, 25), hint: '"Around arm", bicep. Not the armhole' }),
+  f('under_bust', 'Under bust', 'item', 'number', { ...LEAD, ...IN(20, 60) }),
+  f('sleeve_opening', 'Sleeve opening', 'item', 'number', { ...LEAD, ...IN(4, 20), hint: 'Round of the sleeve at its end' }),
 
   // ---- order ----
   f('final_spec_sheet', 'Final spec sheet/version', 'order', 'text', ORDER),
@@ -120,6 +129,9 @@ export const CORE_FIELDS = ['client_name', 'phone', 'product'];
 // The six Blocking fields. Only an admin can lower them.
 export const GATE_FIELDS = ['advance_amount', 'payment_link_sent', 'customer_sign_off', 'customer_approval', 'balance_payment', 'address_confirmed'];
 
+// Measurements added after launch (Dec 2026 audit): existing brands get them as optional on first start (services/bootstrap.js)
+export const NEW_MEASUREMENTS = ['kurta_length', 'dress_length', 'bottom_length', 'bottom_waist', 'front_neck_depth', 'arm_round', 'under_bust', 'sleeve_opening'];
+
 // ---- templates ----
 const r = (stage, level, fields, extra = {}) => fields.map((field) => ({ record_type: 'lead', stage, field, level, ...extra }));
 const o = (stage, level, fields) => fields.map((field) => ({ record_type: 'order', stage, field, level }));
@@ -131,7 +143,7 @@ const commonLeadRules = [
   ...r('Qualifying', 'needed', ['delivery_deadline', 'customer_type']),
   ...r('Qualifying', 'optional', ['fabric', 'colour', 'size_category']),
   ...r('Quoted', 'needed', ['delivery_address', 'promised_ship_date', 'quote_amount', 'currency', 'quote_validity', 'quote_status', 'shipping_cost', 'duty_estimate']),
-  ...r('Quoted', 'optional', ['discount', 'height']),
+  ...r('Quoted', 'optional', ['discount', 'height', 'order_number']),
   ...r('Awaiting payment', 'blocking', ['advance_amount', 'payment_link_sent']),
   ...r('Awaiting payment', 'needed', ['payment_mode', 'transaction_id', 'payment_received_date']),
   ...r('Awaiting payment', 'optional', ['link_expiry', 'karigar_slot_until']),
@@ -158,6 +170,7 @@ export const TEMPLATES = [
       ...r('Customising', 'optional', ['back_design', 'blouse_length', 'skirt_flare', 'add_ons', 'customisation_notes']),
       ...r('Quoted', 'needed', ['bust', 'waist', 'hip']),
       ...r('Quoted', 'needed', ['shoulder', 'armhole'], when('blouse_size', 'Custom')),   // custom size -> full measurements
+      ...r('Quoted', 'optional', NEW_MEASUREMENTS),
       ...orderRules,
     ],
   },
@@ -168,7 +181,7 @@ export const TEMPLATES = [
       ...r('Customising', 'needed', ['collar_style', 'garment_size', 'closure_type', 'fit_type', 'lining_colour', 'embroidery_colour', 'surcharge', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['add_ons', 'customisation_notes']),
       ...r('Quoted', 'needed', ['waist', 'chest']),
-      ...r('Quoted', 'optional', ['hip']),
+      ...r('Quoted', 'optional', ['hip', 'kurta_length', 'bottom_length', 'bottom_waist', 'arm_round', 'sleeve_opening']),
       ...r('Quoted', 'needed', ['neck', 'shoulder', 'garment_length', 'trouser_length', 'thigh'], when('garment_size', 'Custom')),
       ...orderRules,
     ],
@@ -176,6 +189,6 @@ export const TEMPLATES = [
 ].map((t) => ({ ...t, field_keys: [...new Set(t.rules.map((x) => x.field))] }));
 
 // At Won each item's values are split into two customisation records: measurements, and the design spec.
-export const MEASUREMENT_KEYS = ['bust', 'waist', 'hip', 'shoulder', 'armhole', 'sleeve_length', 'blouse_length', 'chest', 'neck', 'garment_length', 'trouser_length', 'thigh', 'height'];
+export const MEASUREMENT_KEYS = ['bust', 'waist', 'hip', 'shoulder', 'armhole', 'sleeve_length', 'blouse_length', 'chest', 'neck', 'garment_length', 'trouser_length', 'thigh', 'height', ...NEW_MEASUREMENTS];
 // Lead fields that stay on the lead for reporting and are not copied to the order
 export const LEAD_ONLY_FIELDS = ['lead_source', 'priority', 'next_followup_date', 'budget_min', 'budget_max', 'quote_validity', 'quote_status', 'link_expiry', 'karigar_slot_until', 'advance_amount', 'payment_link_sent'];

@@ -128,8 +128,12 @@ const ConversationSchema = new Schema({
   lead_links: { type: [LeadLinkSchema], default: [] },
   status: { type: String, enum: ['unlinked', 'linked', 'archived'], default: 'unlinked' },
   uploaded_by: { type: ObjectId, ref: 'User' },
-  // when the AI last read this chat (by hand or automatically). The 4-hourly sweep reads chats with messages newer than this
+  // when the AI last read this chat successfully. The sweep reads chats with messages newer than this
   ai_read_at: { type: Date, default: null },
+  // the last attempt (successful or not) and why it failed; the sweep tries least-recently-tried chats first,
+  // so a chat that keeps failing cannot hold up the rest
+  ai_read_tried_at: { type: Date, default: null },
+  ai_read_error: { type: String, default: null },
 }, baseOptions('conversations'));
 ConversationSchema.index({ tenant_id: 1, client_id: 1 });
 ConversationSchema.index({ tenant_id: 1, brand_id: 1, status: 1 });
@@ -166,6 +170,8 @@ const SuggestionSchema = new Schema({
   previous: Mixed,                                        // what the field holds now, when the chat CHANGES an existing value
   confidence: { type: Number, default: null },            // 0 to 1, the model's own estimate
   evidence: { type: String, default: null },              // short quote from the chat that shows the value
+  evidence_type: { type: String, enum: ['quote', 'paraphrase', null], default: null },   // quote = really in the cited message
+  derived: { type: Boolean, default: false },             // worked out from other numbers, not written in the chat: never auto-accepted
   source_message_id: { type: ObjectId, ref: 'Message', default: null },   // the chat message it came from; carried onto the lead's history when accepted
   status: { type: String, enum: ['pending', 'accepted', 'dismissed', 'failed'], default: 'pending' },   // failed = accepted but could not be applied
   error: { type: String, default: null },                 // why a failed one failed
@@ -186,6 +192,7 @@ const ExtractionSchema = new Schema({
   // everything the model said that did not fit: { code, scope, field, item, value, reason, message_id, evidence }
   // codes: unknown_field, computed, not_allowed, not_used, bad_item, invalid_value, not_a_price
   exceptions: { type: [Mixed], default: [] },
+  raw_output: { type: String, default: null },            // the model's answer, kept only when a long chat gave nothing
 }, baseOptions('extractions'));
 ExtractionSchema.index({ tenant_id: 1, lead_id: 1, created_at: -1 });          // the lead drawer: runs for this lead
 ExtractionSchema.index({ tenant_id: 1, conversation_id: 1, created_at: -1 });  // the Chats page: runs on this chat
