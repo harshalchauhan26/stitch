@@ -1,4 +1,4 @@
-// Clients (PLAN §5.6, §14)
+// Clients
 import { Router } from 'express';
 import { withTransaction } from '../db.js';
 import { conflict, notFound } from '../lib/errors.js';

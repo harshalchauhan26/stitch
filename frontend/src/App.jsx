@@ -28,14 +28,12 @@ export default function App() {
         <Route path="/leads/:id" element={<Leads />} />
         <Route path="/orders" element={<Orders />} />
         <Route path="/orders/:id" element={<Orders />} />
-        {/* chat -> lead: upload a WhatsApp export and review what the model filled; /chats/:id opens one chat */}
         <Route path="/chats" element={<Chats />} />
         <Route path="/chats/:id" element={<Chats />} />
-        {/* admins only: the live WhatsApp webhook feed */}
+        {/* /live and /mail are admin-only: the pages redirect others home and the API refuses them */}
         <Route path="/live" element={<Live />} />
         <Route path="/products" element={<Products />} />
         <Route path="/dispatches" element={<Dispatches />} />
-        {/* admins only: the page sends anyone else back to Home, and the API refuses them too */}
         <Route path="/mail" element={<Mail />} />
         <Route path="/settings" element={<Navigate to="/settings/brands" replace />} />
         <Route path="/settings/:tab" element={<Settings />} />

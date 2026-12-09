@@ -1,4 +1,4 @@
-// The audit trail (PLAN §8): every write to a lead or order writes exactly one event, in the same transaction,
+// The audit trail: every write to a lead or order writes exactly one event, in the same transaction,
 // and the write only succeeds if nobody changed the record since it was read (optimistic lock on `version`).
 import { conflict } from '../lib/errors.js';
 import { Lead, LeadEvent, Order, OrderEvent } from '../models/index.js';

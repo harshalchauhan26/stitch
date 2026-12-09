@@ -24,7 +24,7 @@ describe('create a lead by hand', () => {
     assert.equal(lead.lead_no, 'LD-1001');
     assert.equal(lead.stage, 'New');
     assert.equal(lead.client.phone, '+919820011111');
-    // only New-stage gaps: later stages never show (spec A2)
+    // only New-stage gaps: later stages never show
     assert.deepEqual(gapKeys(lead), ['lead_source', 'next_followup_date']);
     const ev = await t.api('GET', `/leads/${lead.id}/events`, undefined, o.tokens.priya);
     assert.equal(ev.body[0].type, 'lead.created');

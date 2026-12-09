@@ -4,16 +4,11 @@ import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, label as human, plural } from '../lib/format.js';
 
-// E-mails: what Stitch has e-mailed (or is about to e-mail) to the brand teams, and Retry for the ones that failed.
-// See docs/MAILER.md for when a mail is sent.
-//
-// ADMINS ONLY. The list shows every team member's address and the text of every order mail across all brands, so:
-//   - the sidebar link is only drawn for admins (components/Sidebar.jsx)
-//   - anyone else who opens /mail by hand is sent back to Home (the check at the top of this page)
-//   - the API itself answers 403 to anyone who is not an admin, so hiding the page is not the only protection
+// E-mails sent to the brand teams (docs/MAILER.md), with Retry for failed ones.
+// Admins only: it shows every team address and order mail across brands. The API also refuses non-admins.
 
 const STATUS = { pending: ['amb', 'Waiting to send'], processing: ['blu', 'Sending'], sent: ['grn', 'Sent'], failed: ['red', 'Failed'] };
-// the mail types the workflows produce (services/mailFlows.js); any other type found in the list is added to the filter too
+// the types the API's mail flows produce; any other type found in the list is added to the filter too
 const TYPES = ['order.opened', 'payment.due', 'customisation.changed', 'customisation.proposed', 'customisation.approved', 'customisation.signed_off', 'dispatch.created', 'order.closed'];
 const typeLabel = (t) => human(String(t).replace(/[._]/g, ' '));
 const GRID = '90px minmax(0,1fr) minmax(0,1.8fr) 110px 130px 80px';
@@ -35,13 +30,12 @@ export default function Mail() {
   }, [admin, status, type, say]);
   useEffect(() => { setRows(null); load(); }, [load]);
 
-  // Retry puts a failed mail back in the queue and sends it straight away; the list is reloaded to show the new status
   const retry = async (m) => {
     setBusy(m.id);
     try { await api.retryMail(m.id); say(`Sending again to ${m.to}`); load(); } catch (e) { say(e.message); } finally { setBusy(null); }
   };
 
-  if (user && !admin) return <Navigate to="/" replace />;  // not an admin: this page does not exist for them
+  if (user && !admin) return <Navigate to="/" replace />;
   const types = [...new Set([...TYPES, ...(rows ?? []).map((m) => m.type), ...(type ? [type] : [])])];
   const failed = (rows ?? []).filter((m) => m.status === 'failed').length;
 
@@ -70,7 +64,6 @@ export default function Mail() {
           <div className="r h" style={{ gridTemplateColumns: GRID }}><span>When</span><span>To</span><span>Subject</span><span>About</span><span>Status</span><span /></div>
           {(rows ?? []).map((m) => (
             <div key={m.id} style={{ borderTop: '1px solid var(--ln2)' }}>
-              {/* click a row to read the mail's text */}
               <div className="r" style={{ gridTemplateColumns: GRID, cursor: 'pointer', borderTop: 0 }} onClick={() => setOpen(open === m.id ? null : m.id)}>
                 <span className="mut" style={{ fontSize: 12 }}>{ago(m.created_at)}</span>
                 <span className="m" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.to}</span>
@@ -81,7 +74,7 @@ export default function Mail() {
                   {m.status === 'failed' && <button type="button" className="btn sm" disabled={busy === m.id} onClick={(e) => { e.stopPropagation(); retry(m); }}>{busy === m.id ? 'Sending…' : 'Retry'}</button>}
                 </span>
               </div>
-              {/* why it failed (or is waiting), shown without opening the row so a problem is visible at a glance */}
+              {/* the error shows without opening the row, so a problem is visible at a glance */}
               {m.last_error && <div className="err-t" style={{ padding: '0 16px 8px' }}>{m.status === 'failed' ? `Failed after ${plural(m.attempts, 'attempt')}` : `Attempt ${m.attempts} failed, will try again`}: {m.last_error}</div>}
               {open === m.id && (
                 <div style={{ padding: '4px 16px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>

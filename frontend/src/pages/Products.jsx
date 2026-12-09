@@ -4,13 +4,8 @@ import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { inr, plural, toPaise, toRupees } from '../lib/format.js';
 
-// Products: each brand's catalogue (the products that leads and orders pick from).
-// Two ways products get here:
-//   - from Shopify: "Sync from Shopify" pulls the brand's active products. They are read-only here, because Shopify owns them
-//     and the next sync would overwrite any change.
-//   - typed in by hand (Add product): for a brand with no Shopify store, or a product that is not in Shopify. Fully editable.
-// Everyone sees the list (only the brands of their teams). Adding, editing and syncing are for admins and pod leads; the API
-// refuses anyone else, the buttons are just hidden for them.
+// Each brand's catalogue. Shopify-synced products are read-only here (the next sync would overwrite edits);
+// hand-added ones are editable. Adding, editing and syncing are for admins and pod leads (the API enforces it).
 export default function Products() {
   const { brand, brands, brandById, user, say } = useApp();
   const canEdit = ['admin', 'pod_lead'].includes(user?.role);
@@ -21,7 +16,6 @@ export default function Products() {
   const [syncing, setSyncing] = useState(false);
   const [result, setResult] = useState(null);             // what the last sync did: counts and the things it could not use
 
-  // the top-bar brand switcher decides which brand's products show; "All brands" lists every brand the person can see
   const load = useCallback(() => api.productList({ brand: brand === 'ALL' ? undefined : brand, q: q.trim() || undefined, active: inactive ? 'all' : undefined })
     .then(setRows).catch((e) => say(e.message)), [brand, q, inactive, say]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);   // short pause while typing in the search box
@@ -30,7 +24,6 @@ export default function Products() {
   const openAdd = () => setForm({ brand_id: brand === 'ALL' ? '' : brand, sku: '', name: '', category: '', price: '', lead: '' });
   const openEdit = (p) => setForm({ id: p.id, brand_id: p.brand_id, sku: p.sku, name: p.name, category: p.category ?? '', price: toRupees(p.base_price), lead: p.lead_time_days ?? '' });
 
-  // Save the add / edit box. Prices are typed in rupees and stored in paise, like everywhere else in the app.
   const save = async () => {
     const price = toPaise(form.price);
     if (Number.isNaN(price)) { say('Enter the price in rupees, e.g. 95000'); return; }
@@ -41,10 +34,10 @@ export default function Products() {
       setForm(null); load();
     } catch (e) { say(e.message); }
   };
-  // Switching a product off hides it from the pickers; it is never deleted, so old leads and orders keep pointing at it.
+  // Products are switched off, never deleted, so old leads and orders keep pointing at them.
   const setActive = async (p, active) => { try { await api.updateProduct(p.id, { active }); say(active ? `${p.name} is back` : `${p.name} switched off`); load(); } catch (e) { say(e.message); } };
 
-  // Pull the brand's active products from Shopify. Needs one brand picked (each brand has its own store).
+  // Needs one brand picked: each brand has its own Shopify store.
   const sync = async () => {
     setSyncing(true); setResult(null);
     try { setResult(await api.syncProducts(brand)); load(); } catch (e) { say(e.message); } finally { setSyncing(false); }
@@ -67,7 +60,7 @@ export default function Products() {
         <label className="mut" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={inactive} onChange={(e) => setInactive(e.target.checked)} />Show switched-off products</label>
       </div>
 
-      {/* what the last sync did. "Could not use" lists the Shopify products that did not fit, each with the reason */}
+      {/* last sync result */}
       {result && (
         <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="lbl">Shopify sync</div>
@@ -121,7 +114,6 @@ export default function Products() {
             <span className="m" style={{ fontSize: 12 }}>{p.base_price != null ? inr(p.base_price) : '—'}</span>
             <span className="m mut" style={{ fontSize: 12 }}>{p.lead_time_days != null ? `${p.lead_time_days} d` : '—'}</span>
             <span style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-              {/* Shopify products have no buttons: their details are owned by Shopify */}
               {canEdit && !p.shopify && <button type="button" className="btn gh sm" onClick={() => openEdit(p)}>Edit</button>}
               {canEdit && !p.shopify && (p.active
                 ? <button type="button" className="btn gh sm" onClick={() => window.confirm(`Switch off ${p.name}? It disappears from the pickers; existing leads and orders keep it.`) && setActive(p, false)}>Switch off</button>

@@ -1,7 +1,7 @@
 {
   "name": "stitch-api",
   "version": "0.1.0",
-  "description": "Stitch v1 backend on MongoDB (see docs/PLAN_v1.md)",
+  "description": "Stitch CRM API (Express + MongoDB)",
   "type": "module",
   "private": true,
   "engines": { "node": ">=20" },

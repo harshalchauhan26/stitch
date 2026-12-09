@@ -1,4 +1,4 @@
-// Orders after Won (spec §4, PLAN §5.12): edits, gaps and stage moves with the order gates.
+// Orders after Won (spec §4): edits, gaps and stage moves with the order gates.
 import { ORDER_PATHS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { ORDER_STAGES } from '../lib/constants.js';

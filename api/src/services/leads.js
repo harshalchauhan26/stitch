@@ -1,4 +1,4 @@
-// Leads: manual entry, field edits, items, stage moves with gates, Lost / reopen, undo (PLAN §7, §8)
+// Leads: manual entry, field edits, items, stage moves with gates, Lost / reopen, undo
 import mongoose from 'mongoose';
 import { CLIENT_PATHS, ITEM_PATHS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
@@ -38,9 +38,8 @@ function requireVersion(body) {
 }
 
 /**
- * A field the caller may set on this brand's leads: known, visible for the brand, not computed by Stitch.
- * Exported so chat extraction (services/extraction.js) applies exactly the same gate to what the model proposes as a manual edit
- * gets: the model can never set a field a person could not.
+ * A field the caller may set: known, visible for the brand, not computed. Also used by extraction.js, so the model can
+ * never set a field a person could not.
  */
 export function writableDef(rb, key, scope) {
   const def = rb.defs.get(key);
@@ -124,7 +123,7 @@ export async function createLead(scope, body = {}) {
 
   return withTransaction(async (session) => {
     const { client, created, warnings } = await findOrCreateClient(scope, body.client, session);
-    // one purchase = one lead: warn when this client already has an open lead with this brand (PLAN §13)
+    // one purchase = one lead: warn when this client already has an open lead with this brand
     if (!created && body.confirm_new_purchase !== true) {
       const open = await Lead.findOne({ tenant_id: scope.tenantId, client_id: client._id, brand_id: brandId, stage_type: 'open' }).select('lead_no stage').session(session).lean();
       if (open) {
@@ -319,7 +318,7 @@ export async function reopenLead(scope, leadId, body = {}) {
   });
 }
 
-/** Undo a field.set / item event: only if those values have not changed since (PLAN §8.2 rule 3) */
+/** Undo a field.set / item event: only if those values have not changed since */
 export async function undoEvent(scope, leadId, eventId, body = {}) {
   const version = requireVersion(body);
   const ev = await LeadEvent.findOne({ _id: id(eventId, 'event id'), tenant_id: scope.tenantId, lead_id: id(leadId, 'lead id') }).lean();

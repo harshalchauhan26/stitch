@@ -1,4 +1,4 @@
-// Orders and payments (PLAN §5.12, §5.18, §14)
+// Orders and payments
 import { Router } from 'express';
 import { ORDER_PATHS } from '../catalogue.js';
 import { ORDER_STAGES, PAYMENT_STATUSES } from '../lib/constants.js';

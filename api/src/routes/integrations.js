@@ -1,4 +1,4 @@
-// Products, brand webhooks, the outbox and in-app notifications (PLAN §5.16, §11, §14)
+// Products, brand webhooks, the outbox, team e-mails and in-app notifications
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
@@ -60,8 +60,7 @@ integrationsRouter.patch('/products/:id', async (req, res) => {
   const p = await Product.findOne({ _id: id(req.params.id), tenant_id: req.scope.tenantId });
   if (!p || !req.scope.canSeeBrand(p.brand_id)) throw notFound('Product');
   const input = await productInput(req.scope.tenantId, req.body, true);
-  // A product that comes from Shopify is owned by Shopify: the next sync would overwrite these fields (and switch it back on),
-  // so they cannot be edited here. Stitch's own details (lead time, customisable fields) can still be changed.
+  // Shopify owns synced products: the next sync would overwrite these fields. Stitch-only details stay editable.
   if (p.shopify_product_id && (['sku', 'name', 'category', 'base_price', 'images'].some((k) => k in input) || req.body.active !== undefined)) {
     throw conflict('This product comes from Shopify, so its name, SKU, price and status are changed in Shopify and picked up by the next sync', { code: 'shopify_managed' });
   }
@@ -72,9 +71,8 @@ integrationsRouter.patch('/products/:id', async (req, res) => {
   res.json(productDto(p));
 });
 
-// Pull the brand's active products from its Shopify store into the catalogue (services/productSync.js).
-// Admins and pod leads. Answers { created, updated, unchanged, deactivated, exceptions }; 503 shopify_not_connected until the brand's
-// SHOPIFY_<CODE>_DOMAIN and SHOPIFY_<CODE>_TOKEN are set in api/.env.
+// Pull the brand's Shopify products into the catalogue. 503 shopify_not_connected until
+// SHOPIFY_<CODE>_DOMAIN and SHOPIFY_<CODE>_TOKEN are set.
 integrationsRouter.post('/brands/:id/products/sync', async (req, res) => {
   requireRole(req.scope, 'admin', 'pod_lead');
   res.json(await syncProducts(req.scope, id(req.params.id)));
@@ -154,14 +152,13 @@ integrationsRouter.post('/outbox/:id/redeliver', async (req, res) => {
   res.json({ id: o._id, status: o.status });
 });
 
-// ---------- e-mails to the team (admin): what was queued, and Retry for the ones that failed (docs/MAILER.md) ----------
+// ---------- e-mails to the team (admin, docs/MAILER.md) ----------
 integrationsRouter.get('/mail', async (req, res) => {
   requireRole(req.scope, 'admin');
   const filter = { tenant_id: req.scope.tenantId };
   if (req.query.status) filter.status = String(req.query.status);
   if (req.query.type) filter.type = String(req.query.type);
   const list = await MailOutbox.find(filter).sort({ created_at: -1 }).limit(100).lean();
-  // body is included so the E-mails screen can show exactly what was sent
   res.json(list.map((m) => ({ id: m._id, type: m.type, to: m.to, subject: m.subject, body: m.body, status: m.status, attempts: m.attempts, next_attempt_at: m.next_attempt_at, sent_at: m.sent_at, last_error: m.last_error, label: m.ref?.label ?? null, created_at: m.created_at })));
 });
 

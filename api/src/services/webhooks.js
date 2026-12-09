@@ -1,4 +1,4 @@
-// Outbox delivery (PLAN §11.3): claims due events, POSTs them to each of the brand's endpoints, signs every request,
+// Outbox delivery: claims due events, POSTs them to each of the brand's endpoints, signs every request,
 // retries with backoff, and marks the event failed (and tells the admins) when it keeps failing.
 import crypto from 'node:crypto';
 import { Notification, Outbox, User, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
@@ -10,7 +10,7 @@ const LOCK_MS = 2 * 60_000;
 
 export const sign = (secret, timestamp, body) => `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
 
-/** Client phone, email and addresses go out only if the endpoint has include_pii (PLAN §11.4) */
+/** Client phone, email and addresses go out only if the endpoint has include_pii */
 export function forEndpoint(payload, endpoint) {
   if (endpoint.include_pii || !payload.client) return payload;
   const { phone, email, delivery_address, ...client } = payload.client;
@@ -87,13 +87,12 @@ async function tick() {
   running = true;
   try { await drainOutbox(); } catch (e) { console.error('webhook worker:', e.message); } finally { running = false; }
 }
-/** Runs inside the web process (Render's free plan has no background workers, PLAN §18) */
+/** Runs inside the web process (Render's free plan has no background workers) */
 export function startWebhookWorker(intervalMs = 5000) {
   if (timer) return;
   timer = setInterval(tick, intervalMs);
   timer.unref();
 }
-export function stopWebhookWorker() { clearInterval(timer); timer = null; }
 /** Deliver right away after a Won instead of waiting for the next tick */
 export function kickWebhooks() { if (timer) setImmediate(tick); }
 

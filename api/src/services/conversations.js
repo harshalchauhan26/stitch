@@ -1,4 +1,4 @@
-// Chat uploads (PLAN §10): parse with code only, store as messages, link to leads by hand. No AI in v1.
+// Chat uploads: parse with code only, store as messages, link to leads by hand.
 import crypto from 'node:crypto';
 import { withTransaction } from '../db.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
@@ -81,7 +81,7 @@ export async function uploadConversation(scope, body = {}) {
   });
 }
 
-/** A person decides which lead(s) a chat is about; the system never guesses (PLAN §10.2) */
+/** A person decides which lead(s) a chat is about; the system never guesses */
 export async function linkLead(scope, conversationId, body = {}) {
   return withTransaction(async (session) => {
     const conv = await getConversation(scope, conversationId, session);

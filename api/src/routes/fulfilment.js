@@ -1,4 +1,4 @@
-// Customisations and dispatches (PLAN §5.17, §5.19, §14)
+// Customisations and dispatches
 import { Router } from 'express';
 import { DISPATCH_STATUSES } from '../lib/constants.js';
 import { id, int, isoDate, oneOf } from '../lib/validate.js';

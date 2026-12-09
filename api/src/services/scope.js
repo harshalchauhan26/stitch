@@ -1,4 +1,4 @@
-// Who can see what (PLAN §4.1): a member sees every brand handled by any of their teams; an admin sees the whole tenant.
+// Who can see what: a member sees every brand handled by any of their teams; an admin sees the whole tenant.
 // Loaded fresh on every request, so team and brand changes apply immediately.
 import { forbidden, notFound } from '../lib/errors.js';
 import { Team, User } from '../models/index.js';
@@ -28,13 +28,13 @@ export const requireRole = (scope, ...roles) => {
   if (!roles.includes(scope.user.role)) throw forbidden(`Only ${roles.join(' or ').replace(/_/g, ' ')}s can do this`);
 };
 
-/** The actor block for events: the caller's team that handles this brand (first by name), copied at write time (PLAN §8.2) */
+/** The actor block for events: the caller's team that handles this brand (first by name), copied at write time */
 export function actorFor(scope, brandId) {
   const team = brandId ? scope.teams.find((t) => t.brand_ids.some((b) => String(b) === String(brandId))) : scope.teams[0];
   return { user_id: scope.user._id, name: scope.user.name, team_id: team?._id ?? null, team_name: team?.name ?? null, role: scope.user.role };
 }
 
-/** Can this user own a record of this brand? (PLAN §4.1 rule 5) */
+/** Can this user own a record of this brand? */
 export async function canOwnBrand(tenantId, userId, brandId) {
   const user = await User.findOne({ _id: userId, tenant_id: tenantId, active: true }).lean();
   if (!user) return false;

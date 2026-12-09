@@ -37,8 +37,7 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
   const [pay, setPay] = useState(null);
   const [issue, setIssue] = useState(null);
   const [resolving, setResolving] = useState({});
-  // chat -> lead (docs/wp-groq.md): the latest read of a chat for this lead that still has values waiting for a person, and
-  // whether an accept / dismiss request is running. Loaded with the other side data (payments, issues) in loadSide below.
+  // the latest chat extraction for this lead that still has pending suggestions
   const [chatRun, setChatRun] = useState(null);
   const [deciding, setDeciding] = useState(false);
 
@@ -110,9 +109,7 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
     const ref = window.prompt('Transaction reference (optional)') ?? undefined;
     try { await api.updatePayment(p.id, { status: 'received', transaction_ref: ref || undefined }); await loadSide(); await after(null, 'Marked received'); } catch (e) { say(e.message); }
   };
-  // Accept / dismiss values the model proposed from a chat. Accepting goes through the normal lead edit on the server, so the
-  // lead is reloaded afterwards (after() also refreshes the history and the boards behind the drawer). A suggestion that can no
-  // longer be applied is reported in the toast and shown as failed in the list.
+  // accepting edits the lead on the server, so the lead is reloaded afterwards
   const decideChat = async (action, ids) => {
     setDeciding(true);
     try {
@@ -193,7 +190,7 @@ export default function LeadDrawer({ id, onClose, onChanged }) {
             </section>
           )}
 
-          {/* values the model proposed from a WhatsApp chat, waiting for a person (only on open leads: a Won or Lost lead is read-only) */}
+          {/* chat suggestions, only on open leads (won and lost leads are read-only) */}
           {open && chatRun && (
             <section className="dsec">
               <div className="lbl">Suggested from the chat · waiting for you</div>

@@ -1,4 +1,4 @@
-// Brand onboarding with duplicate checks (PLAN §4.2)
+// Brand onboarding with duplicate checks
 import { GATE_FIELDS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';

@@ -1,5 +1,5 @@
 // Starts a local single-node MongoDB replica set for development and tests.
-// Transactions (docs/PLAN_v1.md §8.4) need a replica set; a plain `mongod` refuses them.
+// Transactions need a replica set; a plain `mongod` refuses them.
 // Uses its own port and data folder, so an existing MongoDB on 27017 is left alone.
 //   npm run mongo:dev            -> mongodb://127.0.0.1:27018/?directConnection=true
 import { spawn } from 'node:child_process';

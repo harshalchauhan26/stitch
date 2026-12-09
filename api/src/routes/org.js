@@ -1,4 +1,4 @@
-// Brands, WhatsApp accounts, teams and users (PLAN §4, §14)
+// Brands, WhatsApp accounts, teams and users
 import { Router } from 'express';
 import { hashPassword, initialsOf } from '../lib/auth.js';
 import { ROLES } from '../lib/constants.js';
@@ -28,7 +28,7 @@ orgRouter.get('/brands', async (req, res) => {
   })));
 });
 
-// live duplicate check while the admin types (PLAN §4.2)
+// live duplicate check while the admin types
 orgRouter.get('/brands/check', async (req, res) => {
   admin(req);
   const q = req.query;

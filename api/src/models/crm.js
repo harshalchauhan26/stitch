@@ -1,4 +1,4 @@
-// Clients, leads (with items), the audit trail, issues, conversations and messages (PLAN §5.6-5.11)
+// Clients, leads (with items), the audit trail, issues, conversations and messages
 import mongoose from 'mongoose';
 import { EVENT_SOURCES, INTAKE_METHODS, ISSUE_TYPES, LOST_REASONS, STAGE_TYPES } from '../lib/constants.js';
 import { ActorSchema, ChangeSchema, Mixed, ObjectId, Schema, baseOptions, tenantRef } from './common.js';
@@ -63,7 +63,7 @@ LeadSchema.index({ tenant_id: 1, owner_id: 1, stage: 1 });
 LeadSchema.index({ tenant_id: 1, client_id: 1 });
 LeadSchema.index({ tenant_id: 1, 'fields.event_date': 1 });
 
-// Append-only. Never updated or deleted; undo writes a new event (PLAN §8)
+// Append-only. Never updated or deleted; undo writes a new event
 export const eventSchema = (recordKey, collection) => {
   const s = new Schema({
     tenant_id: tenantRef,
@@ -152,13 +152,9 @@ const MessageSchema = new Schema({
 MessageSchema.index({ conversation_id: 1, idx: 1 }, { unique: true });
 MessageSchema.index({ conversation_id: 1, msg_hash: 1 }, { unique: true });
 
-// ---- chat -> lead (docs/wp-groq.md, services/extraction.js) ----
-// One LLM run over one chat for one lead. It stores what the model PROPOSED (suggestions, which a person accepts or dismisses one
-// by one) and what it said that did NOT fit the schema (exceptions), so nothing is silently dropped and a run can be reviewed
-// later. Nothing here is the lead's data: the lead only changes when a suggestion is accepted, through the normal edit.
-//
-// A suggestion is embedded (not its own collection): a run has a few dozen of them, they are always read together with the run,
-// and they never outlive it.
+// ---- chat -> lead (services/extraction.js) ----
+// One LLM run over one chat for one lead: what the model proposed (suggestions, accepted or dismissed one by one) and what
+// did not fit (exceptions). The lead only changes when a suggestion is accepted. Suggestions are embedded: few, never outlive the run.
 const SuggestionSchema = new Schema({
   // client = customer detail, lead = lead-level field, item = field/attribute of one product, new_item = "add this product"
   scope: { type: String, enum: ['client', 'lead', 'item', 'new_item'], required: true },

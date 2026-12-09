@@ -1,19 +1,12 @@
-// The one place that talks to Shopify, same idea as services/llm.js: the rest of the app asks this file for a brand's
-// active products and never calls Shopify itself. Tests replace it with setShopify(), so they need no store and no token.
-//
-// Each brand has its OWN Shopify store, so the connection is per brand. For now the details are read from api/.env,
-// using the brand's code (for brand NA):
-//   SHOPIFY_NA_DOMAIN   the store's address, e.g. noor-atelier.myshopify.com
-//   SHOPIFY_NA_TOKEN    an Admin API access token that can only READ products (the read_products scope)
-//   SHOPIFY_API_VERSION optional, defaults to 2025-01
-// Later these can move to a per-brand settings screen; only this file would need to change.
+// The only place that calls Shopify. Tests swap it with setShopify(). Each brand has its own store, read from env by code:
+//   SHOPIFY_<CODE>_DOMAIN (your-store.myshopify.com), SHOPIFY_<CODE>_TOKEN (Admin API token, read_products scope only),
+//   SHOPIFY_API_VERSION (default 2025-01)
 import { HttpError } from '../lib/errors.js';
 
 let override = null;
 export const setShopify = (fn) => { override = fn; };
 
-// Active products with the little we need: title, handle, page address, type, picture and each variant's SKU and price.
-// "currencyCode" is the store's currency: prices come back in it.
+// prices come back in the store's currencyCode
 const QUERY = `query ($cursor: String) {
   shop { currencyCode }
   products(first: 100, after: $cursor, query: "status:active") {
@@ -25,7 +18,7 @@ const MAX_PAGES = 50;                    // 100 products a page, so up to 5,000 
 
 /**
  * brand -> [{ id, title, handle, url, category, image, currency, variants: [{ sku, price }] }]
- * Throws 503 shopify_not_connected when the brand has no domain / token yet, and 502 when Shopify refuses or cannot be reached.
+ * Throws 503 shopify_not_connected without domain/token, 502 when Shopify fails.
  */
 export async function listActiveProducts(brand) {
   if (override) return override(brand);

@@ -1,16 +1,12 @@
-// Reading chats into leads (PLAN §10.4, docs/EXTRACTION_FLOW.md). The routes stay thin on purpose: the rules live in
-// services/extraction.js, this file only maps URLs to it, like the other route files.
-//
-//   POST /conversations/read-unread         admin: read every unread chat now (the button; the 4-hourly sweep does the same by itself)
-//   POST /conversations/:id/extract         run the model over a chat      body: { lead_id } | { create_lead: true, owner_id?, confirm_new_purchase? }
-//   GET  /conversations/:id/extractions     the runs made on a chat (latest first), to resume a review
-//   GET  /leads/:id/extractions             the runs made for a lead, shown in the lead drawer
-//   POST /extractions/accept-all           admin: accept every pending suggestion of every run now (unreviewed ones are also accepted after 3 hours)
-//   POST /extractions/:id/accept            save pending suggestions through the normal lead edit   body: { suggestion_ids? } (none = all)
-//   POST /extractions/:id/dismiss           throw pending suggestions away                          body: { suggestion_ids? }
-//
-// Access follows the rest of the API: requireAuth has already put the caller's scope on req.scope, and a chat, lead or run of a
-// brand the caller cannot see answers 404 (checked inside getConversation / getLead / loadExtraction).
+// Reading chats into leads (docs/EXTRACTION_FLOW.md). Thin: the rules live in services/extraction.js.
+//   POST /conversations/read-unread       admin: read every unread chat now
+//   POST /conversations/:id/extract       body: { lead_id } | { create_lead: true, owner_id?, confirm_new_purchase? }
+//   GET  /conversations/:id/extractions   runs on a chat, latest first
+//   GET  /leads/:id/extractions           runs for a lead
+//   POST /extractions/accept-all          admin: accept every pending suggestion now
+//   POST /extractions/:id/accept          body: { suggestion_ids? } (none = all)
+//   POST /extractions/:id/dismiss         body: { suggestion_ids? }
+// A chat, lead or run of a brand the caller cannot see answers 404 (checked in getConversation / getLead / loadExtraction).
 import { Router } from 'express';
 import { Extraction } from '../models/index.js';
 import { getConversation } from '../services/conversations.js';
@@ -21,7 +17,7 @@ import { acceptPending, readUnreadNow } from '../services/whatsappInbound.js';
 
 export const extractionRouter = Router();
 
-// Admin: read every chat the AI has not read yet, now instead of waiting for the 4-hourly sweep. Answers at once, reads in the background.
+// Answers at once; the reading happens in the background.
 extractionRouter.post('/conversations/read-unread', async (req, res) => {
   requireRole(req.scope, 'admin');
   res.status(202).json(await readUnreadNow(req.scope.tenantId));

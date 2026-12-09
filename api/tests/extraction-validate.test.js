@@ -1,8 +1,5 @@
-// Chat extraction, the checking half (services/extraction.js). It needs no database and no LLM, so it runs anywhere:
-//   node --test tests/extraction-validate.test.js
-// A brand's rules are built straight from the womenswear template in catalogue.js, which gives the same field list a real
-// brand gets at onboarding. Each test feeds validateOutput() the kind of JSON a model returns (good values, bad values,
-// repeats, empty answers) and checks what becomes a suggestion and what becomes an exception with a reason.
+// validateOutput() in services/extraction.js: which model answers become suggestions and which become exceptions.
+// No database or LLM; rules come from the womenswear template in catalogue.js.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { FIELD_DEFS, TEMPLATES } from '../src/catalogue.js';

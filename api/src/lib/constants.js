@@ -1,8 +1,8 @@
-// Fixed vocabulary from the Field & Flow doc. Everything brand-specific lives in the database (field_defs, required_rules).
+// Fixed vocabulary. Everything brand-specific lives in the database (field_defs, required_rules).
 
 export const ROLES = ['admin', 'pod_lead', 'sales', 'ops', 'qc'];
 
-// The lead pipeline is per brand (brand.lead_pipeline). This is the default from the spec; every stage has a type:
+// The lead pipeline is per brand (brand.lead_pipeline). This is the default; every stage has a type:
 // open stages are worked through in order, the won stage creates the order, the lost stage closes the lead.
 export const DEFAULT_LEAD_PIPELINE = [
   { name: 'New', type: 'open' }, { name: 'Qualifying', type: 'open' }, { name: 'Customising', type: 'open' },
@@ -26,4 +26,4 @@ export const PAYMENT_STATUSES = ['pending', 'link_sent', 'received', 'failed', '
 export const PAYMENT_MODES = ['UPI', 'Card', 'Bank transfer', 'Shopify checkout', 'Cash'];
 export const DISPATCH_STATUSES = ['scheduled', 'picked_up', 'in_transit', 'delivered', 'returned', 'failed'];
 
-export const REOPEN_WINDOW_DAYS = 90;                           // spec Q12
+export const REOPEN_WINDOW_DAYS = 90;

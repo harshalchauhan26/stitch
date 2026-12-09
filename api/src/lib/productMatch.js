@@ -1,8 +1,5 @@
-// Matching a chat to the brand's catalogue (used by services/extraction.js).
-//   1. A product link the customer pasted ("https://shop.com/products/khizaan-foils-sphire?_pos=8") names the product by its handle:
-//      that is an exact match, no AI involved.
-//   2. Otherwise the AI is shown the catalogue products that look most like what the customer wrote (words in common with the name),
-//      instead of just the first few, so a big catalogue still works.
+// Matching a chat to the brand's catalogue. A pasted /products/<handle> link is an exact match; otherwise the AI
+// is shown the products whose names share the most words with the chat, so a big catalogue still works.
 
 /** every product handle in links found in the texts: /products/<handle> (lowercased, without ?query or #) */
 export function handlesIn(texts) {

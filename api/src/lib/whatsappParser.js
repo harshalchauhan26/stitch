@@ -1,8 +1,6 @@
-// Copied from the prototype (backend/src/ingest/whatsappParser.js).
 // Turns a WhatsApp "Export chat" .txt into clean messages. Handles the iPhone style
 //   [10/7/26, 7:00:51 PM] Name: text          and the Android style
 //   12/05/2024, 14:32 - Name: text
-// Multi-line messages, system notices, media placeholders and deleted messages are handled.
 
 const IOS = /^\[(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s?([AaPp]\.?[Mm]\.?)?\]\s?(.*)$/;
 const AND = /^(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s?([AaPp]\.?[Mm]\.?)?\s+[-–]\s+(.*)$/;
@@ -35,8 +33,8 @@ export function parseWhatsApp(rawText, { staffNames = [], defaultDateOrder = 'DM
   }
   if (!entries.length) return { messages: [], system: 0, dateOrder: null, firstTs: null, lastTs: null };
 
-  // Day/month order: decided by the data. If it is ambiguous (every day <= 12) use defaultDateOrder.
-  // Changed from the prototype, which assumed US M/D for am/pm exports: Indian iPhones export D/M with am/pm.
+  // Day/month order is decided by the data; if ambiguous (every day <= 12) use defaultDateOrder.
+  // am/pm does not imply M/D: Indian iPhones export D/M with am/pm.
   let dateOrder = null;
   for (const { g } of entries) { if (Number(g[1]) > 12) { dateOrder = 'DMY'; break; } if (Number(g[2]) > 12) { dateOrder = 'MDY'; break; } }
   if (!dateOrder) dateOrder = defaultDateOrder;

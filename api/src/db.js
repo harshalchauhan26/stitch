@@ -8,10 +8,7 @@ export async function connect(uri) {
 
 export const disconnect = () => mongoose.disconnect();
 
-/**
- * Runs fn(session) in one transaction: every write inside commits together or not at all (PLAN §8.2, §11.1).
- * The driver may re-run fn on a transient error, so fn must only write through the session.
- */
+// Runs fn(session) in one transaction. The driver may re-run fn on a transient error, so fn must only write through the session.
 export async function withTransaction(fn) {
   const session = await mongoose.startSession();
   try {

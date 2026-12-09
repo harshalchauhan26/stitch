@@ -61,8 +61,7 @@ function BrandSetup({ brand, onSaved }) {
   const [data, setData] = useState(null);
   const [stages, setStages] = useState(null);
   const [nf, setNf] = useState(null);
-  // Set when the API says a removed stage still has leads: { busy: [{ stage, leads }], to: the stage chosen to take them }.
-  // While it is set, a small box asks where to move those leads before the save is tried again.
+  // set when a removed stage still has leads: { busy: [{ stage, leads }], to: the stage that takes them }
   const [moving, setMoving] = useState(null);
   const [add, setAdd] = useState({ key: '', stage: '', level: 'optional' });
   const admin = user?.role === 'admin';
@@ -72,8 +71,7 @@ function BrandSetup({ brand, onSaved }) {
   const open = data.pipeline.filter((s) => s.type === 'open').map((s) => s.name);
   const dirty = JSON.stringify(stages.map(({ name, type }) => ({ name, type }))) !== JSON.stringify(data.pipeline);
 
-  // moveTo (optional) = the stage that takes the leads of a removed stage. Without it, a removed stage that still has leads is refused
-  // by the API (code 'stage_not_empty'); that refusal is what opens the "move the leads" box below instead of just showing an error.
+  // without moveTo the API refuses removing a stage that has leads ('stage_not_empty'), which opens the "move the leads" box
   const savePipeline = async (moveTo) => {
     try {
       await api.savePipeline(brand.id, stages.map((s) => ({ name: s.name.trim(), type: s.type, ...(s.type === 'open' && s.orig && s.orig !== s.name.trim() ? { from: s.orig } : {}) })), moveTo);
@@ -98,7 +96,7 @@ function BrandSetup({ brand, onSaved }) {
         <span className="mut" style={{ fontSize: 12 }}>The steps this brand's leads go through, in order. Rename, add, move up or down, or remove a stage, then <b>Save stages</b>. Renaming keeps the leads in it; a stage that still has leads cannot be removed. The won stage creates the order. Orders use the same stages for every brand.</span>
         <PipelineEditor stages={stages} onChange={setStages} />
         {dirty && <div style={{ display: 'flex', gap: 8 }}><button type="button" className="btn pri" onClick={() => savePipeline()}>Save stages</button><button type="button" className="btn gh" onClick={() => { setMoving(null); load(); }}>Undo changes</button></div>}
-        {/* a removed stage still has leads: pick an open stage of the new list to take them (won and lost stages are not offered) */}
+        {/* a removed stage still has leads: pick an open stage to take them */}
         {moving && (
           <div className="chip amb" style={{ height: 'auto', padding: 12, whiteSpace: 'normal', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
             <span>{moving.busy.map((b) => `${plural(b.leads, 'lead')} in "${b.stage}"`).join(', ')} would be left without a stage. Move them to:</span>
@@ -186,7 +184,7 @@ function BrandsTab() {
   const load = useCallback(() => Promise.all([api.brands().then(setBrands), api.teams().then(setTeams), api.templates().then(setTemplates)]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
 
-  // live duplicate check while typing (name, code, Instagram, website, WhatsApp numbers)
+  // live duplicate check while typing
   useEffect(() => {
     clearTimeout(timer.current);
     if (!form || (!form.name && !form.code && !form.instagram && !form.website && !form.phones)) { setCheck(null); return undefined; }
@@ -260,8 +258,8 @@ function BrandsTab() {
   );
 }
 
-// ------------------------------------------------------------------ a brand's WhatsApp numbers and their PayPerWA channels (admins)
-// Live messages reach Stitch only for a number whose PayPerWA channel id is set here (docs/WHATSAPP_AGENT.md, PayPerWA).
+// ------------------------------------------------------------------ a brand's WhatsApp numbers (admins)
+// Live messages reach Stitch only for a number whose PayPerWA channel id is set here.
 function WhatsappNumbers({ brand, onSaved }) {
   const { say } = useApp();
   const [list, setList] = useState(null);
@@ -373,8 +371,7 @@ function PeopleTab() {
 }
 
 // ------------------------------------------------------------------ PayPerWA webhooks (admins)
-// Each PayPerWA webhook has its own signing secret. Add one per PayPerWA account (or per test link): Stitch accepts calls signed with any
-// active one, so there can be several at once. The URL to paste into PayPerWA is the same for all of them.
+// One signing secret per PayPerWA account; Stitch accepts calls signed with any active one. The URL is the same for all.
 function PayperwaTab() {
   const { say } = useApp();
   const [data, setData] = useState(null);

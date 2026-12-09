@@ -24,7 +24,6 @@ body{margin:0}
 .card{background:#fff;border:1px solid #DDEBE3;border-radius:28px;box-shadow:0 24px 60px -34px rgba(14,31,23,.35);transition:transform 240ms cubic-bezier(.23,1,.32,1)}
 .pill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:10px 18px;background:#fff;border:1px solid #DDEBE3;box-shadow:0 8px 24px -14px rgba(14,31,23,.3);font-size:15px;font-weight:600}
 .ph{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 10px;border-radius:999px;border:1px dashed #0B7A45;color:#0B7A45;background:#F1FAF5}
-.ic{width:56px;height:56px;border-radius:16px;background:#E3F6EC;color:#0B7A45;display:flex;align-items:center;justify-content:center;flex:none}
 .g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:24px}
 .tag{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;padding:2px 10px;border-radius:8px;border:1px solid}
 .tb{background:#FDECEA;border-color:#F4B9B2;color:#9B1C1C}.tb::before{content:"■"}
@@ -36,7 +35,7 @@ body{margin:0}
 .row small{color:#4A5E54;font-size:12px;font-weight:500}
 .av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#BFE7D1,#7FD0A4);color:#0B4D2C;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;flex:none}
 .bub{border-radius:14px;padding:9px 13px;font-size:13px;max-width:82%;line-height:1.4}
-.bin{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}.bout{background:#D9FDD3;align-self:flex-end}
+.bin{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .cap{font-size:12.5px;color:#4A5E54}
 /* nav */
 .top{background:#0B4D2C;color:#fff;font-size:14px;text-align:center;padding:10px 16px;font-weight:500}

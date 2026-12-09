@@ -1,4 +1,4 @@
-// Conversations (chat uploads) and issues on leads (PLAN §5.9-5.11, §10, §14)
+// Conversations (chat uploads) and issues on leads
 import { Router } from 'express';
 import { withTransaction } from '../db.js';
 import { ISSUE_TYPES } from '../lib/constants.js';

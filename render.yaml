@@ -1,13 +1,10 @@
-# Render Blueprint for Stitch: ONE service that is both the app and the API (docs/DEPLOY.md). Database: MongoDB Atlas.
-# In Render: New > Blueprint > pick this repo. It asks for the values marked sync: false.
-# The build makes the app (frontend/dist) and installs the API; the API then serves the app and /api from one address,
-# so the webhook, the app and the API share one URL and there is no CORS to set up.
+# Render Blueprint: one service serves both the app (frontend/dist) and the API (/api). Database: MongoDB Atlas. See docs/DEPLOY.md.
 services:
   - type: web
     name: stitch
     runtime: node
-    plan: starter                   # not free: free sleeps, and PayPerWA never retries a call it could not deliver
-    # no rootDir: the build needs both frontend/ and api/. --include=dev because vite is a dev dependency and NODE_ENV is production
+    plan: starter                   # not free: free sleeps, and PayPerWA never retries a missed call
+    # --include=dev because vite is a dev dependency and NODE_ENV is production
     buildCommand: npm --prefix frontend ci --include=dev && npm --prefix frontend run build && npm --prefix api ci
     startCommand: npm --prefix api start
     healthCheckPath: /api/health
@@ -16,23 +13,23 @@ services:
         value: production
       - key: NODE_VERSION
         value: "22"
-      - key: MONGODB_URI            # mongodb+srv://... from Atlas (Atlas is a replica set, so transactions work)
+      - key: MONGODB_URI            # from Atlas
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: ADMIN_EMAIL            # first admin login, used only when the database is empty
+      - key: ADMIN_EMAIL            # first admin, used only when the database is empty
         sync: false
       - key: ADMIN_PASSWORD         # at least 10 characters
         sync: false
       - key: BUSINESS_TZ
         value: Asia/Kolkata
-      - key: WA_WEBHOOK_KEY         # live WhatsApp (docs/WHATSAPP_AGENT.md): the provider calls /api/whatsapp/webhook?key=<this>
+      - key: WA_WEBHOOK_KEY         # only for a provider calling /api/whatsapp/webhook?key=<this>
         generateValue: true
-      - key: WA_APP_SECRET          # only when Meta calls us directly: the Meta app secret (checks each call's signature)
+      - key: WA_APP_SECRET          # only when Meta calls us directly
         sync: false
-      - key: WA_VERIFY_TOKEN        # only when Meta calls us directly: the verify token typed in Meta's webhook settings
+      - key: WA_VERIFY_TOKEN        # only when Meta calls us directly
         sync: false
-      - key: PAYPERWA_WEBHOOK_SECRET  # the whsec_... secret of PayPerWA's webhook endpoint (comma separated for several accounts)
+      - key: PAYPERWA_WEBHOOK_SECRET  # PayPerWA endpoint's whsec_... secret (more can be added in Settings → PayPerWA)
         sync: false
-      - key: GROQ_API_KEY           # reads chats into lead suggestions; without it live chats are stored but not read
+      - key: GROQ_API_KEY           # AI that reads chats (GEMINI_API_KEY can be added too, tried first)
         sync: false

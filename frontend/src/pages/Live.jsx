@@ -5,11 +5,9 @@ import { useApp } from '../context/AppContext.jsx';
 import Icon from '../lib/Icon.jsx';
 import { ago, phone, plural } from '../lib/format.js';
 
-// Live feed (admins): every call PayPerWA / Meta makes to the webhook, as it happens, and what Stitch did with it.
-//   webhook called -> signature checked -> matched to a brand's number -> stored in the customer's chat -> AI reads the chat
-// It polls GET /whatsapp/inbound every 3 seconds (the API keeps the raw calls, so nothing here is invented).
-// A call for a channel no brand owns stays "unmatched": this page links the channel to a brand's number and replays those calls.
-// Filters (search, brand, direction, status) and grouping (by brand or customer) work on what the API returned, in the browser.
+// Live feed (admins): every webhook call and what Stitch did with it. Polls the API, which keeps the raw calls.
+// Calls for a channel no brand owns stay "unmatched" until the channel is linked here; then they are replayed.
+// Filters and grouping run in the browser on what the API returned.
 
 const POLL_MS = 3000;
 
@@ -52,7 +50,6 @@ function Step({ n, title, sub, count, on }) {
   );
 }
 
-// a row of buttons where one is on
 function Seg({ value, onChange, options, label }) {
   return (
     <div className="seg" role="group" aria-label={label}>
@@ -61,15 +58,15 @@ function Seg({ value, onChange, options, label }) {
   );
 }
 
-// One webhook call as a WhatsApp bubble: the customer's messages on the left, the brand's own (typed on the phone) on the right.
-// brand: the brand this call ended up with (or null); acct: that brand's WhatsApp number it came in on.
 const day = (d) => {
   const t = new Date(), y = new Date(Date.now() - 864e5);
   return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 };
+
+// One webhook call as a WhatsApp bubble. brand: the brand the call ended up with (or null); acct: its number.
 function Bubble({ r, x, fresh, onRetry, onPick, onPlace, onRemove, accounts, brand, acct }) {
   const st = STATUS[r.status] ?? STATUS.pending;
-  const [to, setTo] = useState('');                                 // the brand number an admin picks for a waiting phone reply
+  const [to, setTo] = useState('');                                 // brand number picked for a waiting phone reply
   const waiting = (r.status === 'unmatched' || r.status === 'failed') && !r.summary?.unmatched_channels?.length;
   const chat = r.summary?.conversations?.[0];
   const out = x.kind === 'out';
@@ -78,7 +75,7 @@ function Bubble({ r, x, fresh, onRetry, onPick, onPlace, onRemove, accounts, bra
   const me = brand ? brand.name + (acct ? ' · ' + named + phone(acct.phone) : '') : x.channel ? 'brand number not linked yet (' + x.channel.slice(0, 8) + '…)' : 'brand number';
   if (x.kind === 'other') return <div className="wa-note">{x.label}{x.customer ? ' · ' + phone(x.customer) : ''} · {time}</div>;
   const customer = x.customer ? phone(x.customer) : 'customer';
-  // the number is a link: it opens this customer's conversation; with no chat yet it narrows the feed to that number
+  // the number opens the customer's chat; with no chat yet it filters the feed to that number
   const num = chat ? <Link className="wa-num" to={'/chats/' + chat} title="Open the conversation">{customer}</Link>
     : x.customer ? <button type="button" className="wa-num" onClick={() => onPick(x.customer)} title="Show only this number">{customer}</button> : customer;
   return (
@@ -108,10 +105,10 @@ function Bubble({ r, x, fresh, onRetry, onPick, onPlace, onRemove, accounts, bra
   );
 }
 
-// One customer number, WhatsApp-list style. Click it: that customer's gaps, a button to open the chat, and the messages.
+// One customer number; expands to that customer's gaps, a link to the chat, and the messages.
 function Customer({ g, brand, open, onToggle, children }) {
   const chat = g.items.find((e) => e.r.summary?.conversations?.[0])?.r.summary.conversations[0];
-  const [leads, setLeads] = useState(null);                       // the customer's open leads with their gaps; fetched on first open
+  const [leads, setLeads] = useState(null);                       // fetched on first open
   const [msgs, setMsgs] = useState(false);
   useEffect(() => {
     if (!open || leads || !chat) return;
@@ -161,14 +158,14 @@ export default function Live() {
   const { user, brands, brandById, say } = useApp();
   const [rows, setRows] = useState(null);
   const [convBrand, setConvBrand] = useState(new Map());   // chat id -> brand id: the calls themselves do not say which brand
-  const [stats, setStats] = useState(null);                // real totals over every stored call (the list below is only the latest 100)
+  const [stats, setStats] = useState(null);                // totals over every stored call (the list is only the latest 100)
   const [tick, setTick] = useState(null);                  // when the list last refreshed
   const [err, setErr] = useState(null);
   const [pick, setPick] = useState({});                    // unmatched channel id -> chosen account id
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({ q: '', brand: 'all', dir: 'all', stat: 'all' });
-  const [openKey, setOpenKey] = useState(null);           // the customer number that is expanded
-  const first = useRef(null);                              // ids present at the first load: only rows after that flash as new
+  const [openKey, setOpenKey] = useState(null);
+  const first = useRef(null);                              // ids at first load: only later rows flash as new
   const admin = user?.role === 'admin';
   const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
 
@@ -202,7 +199,7 @@ export default function Live() {
     return list.find((a) => e.x.channel && a.payperwa_channel_id === e.x.channel) ?? (linked.length === 1 ? linked[0] : list.length === 1 ? list[0] : null);
   };
 
-  // filters: the pipeline strip follows the brand filter only, the list follows all of them
+  // the pipeline strip follows the brand filter only; the list follows all filters
   const byBrand = all.filter((e) => f.brand === 'all' || (f.brand === 'none' ? !e.brand : e.brand === f.brand));
   const q = f.q.trim().toLowerCase();
   const list = byBrand.filter((e) => (f.dir === 'all' || e.x.kind === f.dir)
@@ -210,7 +207,7 @@ export default function Live() {
     && (!q || `${e.x.customer ?? ''} ${e.x.text}`.toLowerCase().includes(q) || String(e.x.customer ?? '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000')));
   const filtering = f.q || f.brand !== 'all' || f.dir !== 'all' || f.stat !== 'all';
 
-  // the strip shows the real totals; with one brand picked it can only count the latest calls that were loaded
+  // real totals for all brands; with one brand picked it can only count the loaded calls
   const real = stats && f.brand === 'all';
   const calls = real ? stats.total : byBrand.length;
   const matched = real ? stats.processed : byBrand.filter((e) => e.r.status === 'processed').length;
@@ -218,7 +215,7 @@ export default function Live() {
   const unmatchedChannels = [...new Set(all.filter((e) => e.r.status === 'unmatched').flatMap((e) => e.r.summary?.unmatched_channels ?? []))];
   const secs = tick ? Math.max(0, Math.round((Date.now() - tick) / 1000)) : null;
 
-  // one entry per customer number, the newest message first (the API already gives newest first)
+  // one entry per customer number, newest first (the API's order)
   const groups = (() => {
     const m = new Map();
     for (const e of list) { const key = e.x.customer ?? 'unknown'; if (!m.has(key)) m.set(key, []); m.get(key).push(e); }
@@ -253,7 +250,7 @@ export default function Live() {
         <span className="lv-live"><i className={err ? 'bad' : ''} />{err ? `Cannot reach the API · ${err}` : secs == null ? 'Connecting…' : `Listening · updated ${secs}s ago`}</span>
       </div>
 
-      {/* the pipeline: how many calls reached each step (for the brand picked below) */}
+      {/* how many calls reached each step */}
       <section className="tbl lv-pipe">
         <Step n={1} title="Webhook called" sub="PayPerWA → Stitch" count={calls} on={calls > 0} />
         <span className="lv-arrow">→</span>
@@ -299,7 +296,7 @@ export default function Live() {
         <span className="mut" style={{ fontSize: 12 }}>{filtering ? `${list.length} of the latest ${all.length}` : stats && stats.total > all.length ? `latest ${all.length} of ${stats.total}` : plural(all.length, 'message')}</span>
       </section>
 
-      {/* one row per customer number; click one for its gaps, the chat and the messages */}
+      {/* one row per customer number */}
       <div className="tbl gp">
         {groups.map((g) => {
           const items = g.items.slice().reverse();

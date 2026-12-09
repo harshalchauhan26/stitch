@@ -1,4 +1,4 @@
-// Field catalogue, templates and "Set Required" (spec §5.5, PLAN §14 Settings)
+// Field catalogue, templates, "Set Required" rules, and per-brand pipeline and fields
 import { Router } from 'express';
 import { CORE_FIELDS, GATE_FIELDS } from '../catalogue.js';
 import { LEVELS } from '../lib/constants.js';
@@ -38,7 +38,7 @@ settingsRouter.get('/brands/:id/rules', async (req, res) => {
 
 /**
  * body: { rules: [{ record_type, stage, field, level }] }   level null = hide the field for this brand.
- * Admins and pod leads; the six gate fields can only be lowered or hidden by an admin (spec §5.5). Every change is logged.
+ * Admins and pod leads; the six gate fields can only be lowered or hidden by an admin. Every change is logged.
  */
 settingsRouter.put('/brands/:id/rules', async (req, res) => {
   const brandId = id(req.params.id);

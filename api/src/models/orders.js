@@ -1,4 +1,4 @@
-// Products, orders, customisations, payments and dispatches (PLAN §5.12, §5.16-5.19)
+// Products, orders, customisations, payments and dispatches
 import mongoose from 'mongoose';
 import { DISPATCH_STATUSES, ORDER_STAGES, PAYMENT_KINDS, PAYMENT_MODES, PAYMENT_STATUSES } from '../lib/constants.js';
 import { eventSchema } from './crm.js';
@@ -111,7 +111,7 @@ const CustomisationSchema = new Schema({
     at: { type: Date, default: null },
     evidence_message_id: { type: ObjectId, ref: 'Message', default: null },
   },
-  approved_by: { type: ObjectId, ref: 'User', default: null },   // needed for changes after Spec locked (spec Q7)
+  approved_by: { type: ObjectId, ref: 'User', default: null },   // needed for changes after Spec locked
   created_by: { type: ObjectId, ref: 'User' },
 }, baseOptions('customisations'));
 CustomisationSchema.index({ order_item_id: 1, kind: 1, version: 1 }, { unique: true });

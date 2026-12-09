@@ -38,20 +38,14 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .kpi{display:flex;flex-direction:column;gap:6px;padding:18px 20px;text-decoration:none;color:var(--ink);border-left:1px solid var(--ln)}
 .kpi:first-child{border-left:0;padding-left:0}
 .kpi:hover .kn{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
-.row{display:grid;grid-template-columns:16px 1.4fr 110px 1.6fr 92px 96px 20px;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--ln2);text-decoration:none;color:var(--ink)}
-.row:hover{background:linear-gradient(var(--sf2),var(--sf2)) no-repeat;background-size:calc(100% + 24px) 100%;background-position:-12px 0}
 .qa{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--ln);border-radius:8px;text-decoration:none;color:var(--ink);background:var(--sf)}
 .qa:hover{border-color:var(--gold)}
 .seg{display:inline-flex;border:1px solid var(--ln);border-radius:7px;padding:2px;gap:2px;background:var(--sf)}
 .seg button{height:26px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--ink2);font:500 12px/1 'Hanken Grotesk',sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .seg .on{background:var(--goldS);color:var(--goldT)}
-.gr .inp{height:28px;font:12px 'Hanken Grotesk',sans-serif}
 .tst{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 12px 10px 16px;border-radius:8px;display:flex;align-items:center;gap:16px;font-size:13px;box-shadow:var(--shadow);z-index:50}
-.tst button{background:transparent;border:0;color:var(--bg);font:600 12px 'Hanken Grotesk',sans-serif;text-decoration:underline;cursor:pointer}
-.gr{display:grid;grid-template-columns:14px minmax(0,1.3fr) 118px minmax(0,1.7fr) 84px 30px 330px;gap:14px;align-items:center;padding:0 16px}
 .tw{width:20px;height:20px;border:0;background:transparent;color:var(--ink3);display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;padding:0}
 .tw:hover{background:var(--sf2);color:var(--ink)}
-/* ---- added for the real app (not in the design file) ---- */
 .app{width:100%;height:100vh;display:flex;overflow:hidden;position:relative}
 .menu{position:absolute;top:calc(100% + 6px);left:0;min-width:180px;background:var(--sf);border:1px solid var(--ln);border-radius:8px;box-shadow:var(--shadow);padding:4px;z-index:40}
 .menu button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;height:30px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--ink);font:13px 'Hanken Grotesk',sans-serif;cursor:pointer;text-align:left}
@@ -63,7 +57,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .sres{position:absolute;top:38px;left:0;right:0;background:var(--sf);border:1px solid var(--ln);border-radius:8px;box-shadow:var(--shadow);z-index:40;padding:4px}
 .sres a{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:5px;color:var(--ink);text-decoration:none}
 .sres a:hover{background:var(--sf2)}
-/* ---- boards, drawer, settings (added for the real app) ---- */
+/* boards, drawer, settings */
 .board{flex:1;display:flex;gap:12px;overflow-x:auto;padding:4px 28px 24px;align-items:flex-start}
 .col{width:268px;flex-shrink:0;background:var(--sf2);border-radius:14px;display:flex;flex-direction:column;max-height:100%;border:1px solid var(--ln2)}
 .col.over{outline:2px dashed var(--gold);outline-offset:-2px}
@@ -93,7 +87,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .btn:disabled,.btn[disabled]{opacity:.45;cursor:not-allowed}
 .btn:disabled:hover{border-color:var(--ln)}
 
-/* Live feed page (pages/Live.jsx) */
+/* Live feed */
 .lv-live{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);background:var(--sf);border:1px solid var(--ln);border-radius:999px;padding:6px 12px}
 .lv-live i,.lv-pulse{width:8px;height:8px;border-radius:50%;background:var(--grn);display:inline-block;animation:lvPulse 1.6s ease-out infinite}
 .lv-live i.bad{background:var(--red);animation:none}
@@ -107,16 +101,11 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .lv-arrow{align-self:center;color:var(--ink3);font-size:18px}
 .lv-fresh{animation:lvFresh 2.4s ease-out}
 @keyframes lvFresh{0%{background:var(--goldS);transform:translateX(-8px);opacity:.3}12%{transform:none;opacity:1}100%{background:transparent}}
-.lv-group{background:var(--sf2);font-size:13px;border-top:1px solid var(--ln)}
-
-/* Live feed layout. The page is a column in a fixed-height area, so its sections must NOT shrink to fit (they would be squashed and
-   clipped); the page scrolls instead. The feed itself is a WhatsApp-style stream (pages/Live.jsx Bubble). */
+/* the page is a column in a fixed-height area: sections must not shrink (they would be clipped); the page scrolls instead */
 .lv-page>*{flex-shrink:0}
 .lv-pipe{min-width:0}
 @media (max-width:1250px){.lv-arrow{display:none}.lv-step{flex:1 1 140px}}
 .wa-stream{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--ln);border-radius:14px;background:var(--sf2);background-image:radial-gradient(var(--ln) 1px,transparent 1px);background-size:18px 18px}
-.wa-group{display:flex;flex-direction:column;gap:8px}
-.wa-head{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--sf);border:1px solid var(--ln);border-radius:12px;margin-top:6px}
 .wa-avatar{width:34px;height:34px;border-radius:50%;background:var(--goldS);color:var(--goldT);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .wa-day{align-self:center;font-size:11px;color:var(--ink2);background:var(--sf);border:1px solid var(--ln);border-radius:999px;padding:2px 12px;margin:8px 0 2px}
 .wa-row{display:flex;flex-direction:column;gap:3px;max-width:min(580px,88%)}
@@ -134,7 +123,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .wa-out .wa-foot{justify-content:flex-end}
 .wa-note{align-self:center;font-size:11px;color:var(--ink3);background:var(--sf);border:1px solid var(--ln);border-radius:999px;padding:3px 12px;text-align:center}
 
-/* Gaps page: one row per lead with a count, and a dropdown of what is left (pages/Gaps.jsx) */
+/* Gaps page (rows reused by the Live feed's customer list) */
 .gp-r{grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) 130px 100px 28px}
 .gp-lead{border-top:1px solid var(--ln2)}
 .gp-lead:first-of-type{border-top:0}
@@ -144,9 +133,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .gp-item{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px}
 @media (max-width:1000px){.gp-r{grid-template-columns:minmax(0,1fr) 28px;row-gap:4px}.gp-r>:nth-child(2){grid-column:1/-1;grid-row:2}.gp-stage,.gp-event{display:none}.gp-r.h>:nth-child(n+3){display:none}}
 
-.lv-lab{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:500}
-
-/* the conversation thread on the Chats page (pages/Chats.jsx Thread) */
+/* conversation thread on the Chats page */
 .th-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .th-arrow{color:var(--ink3);font-size:16px}
 .th{display:flex;flex-direction:column;gap:6px;max-height:440px;overflow:auto;padding:12px;background:var(--sf2);border-radius:12px}

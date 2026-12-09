@@ -1,16 +1,15 @@
-// The WhatsApp webhook (services/whatsappInbound.js). Mounted BEFORE the login check: Meta and providers cannot sign in, so
-// they are checked by signature or URL key instead. The two admin routes check the login themselves.
-//
-//   GET  /whatsapp/webhook              Meta's one-time check when the URL is saved (hub.verify_token must be WA_VERIFY_TOKEN)
-//   POST /whatsapp/webhook              every message; stored, answered 200 at once, processed right after
-//   POST /whatsapp/payperwa             the same for PayPerWA's webhook (its own format and signature)
-//   GET/POST /whatsapp/payperwa-endpoints, PATCH/DELETE .../:id   admin: the PayPerWA webhooks (signing secrets) added in Settings
-//   PUT  /whatsapp-accounts/:id/payperwa-channel   admin: which PayPerWA channel a number is
-//   GET  /whatsapp/inbound              admin: the latest calls with what happened to each (for the pilot)
-//   GET  /whatsapp/inbound-stats        admin: real totals over every stored call (the list is capped at the latest 100)
-//   POST /whatsapp/inbound/:id/retry    admin: process an unmatched or failed call again (after adding the number to a brand)
-//   POST /whatsapp/inbound/:id/place    admin: put a waiting call (a phone reply) on a brand number by hand { account_id }
-//   DELETE /whatsapp/inbound/:id        admin: remove an unmatched or failed call that should not be kept
+// WhatsApp webhooks (services/whatsappInbound.js). Mounted before the login check: Meta and PayPerWA cannot sign in, so they
+// are checked by signature or URL key. The admin routes below add requireAuth themselves.
+//   GET  /whatsapp/webhook                 Meta's verify handshake (hub.verify_token must be WA_VERIFY_TOKEN)
+//   POST /whatsapp/webhook                 Meta: stored, answered 200, processed right after
+//   POST /whatsapp/payperwa                PayPerWA: same, own format and signature
+//   GET/POST /whatsapp/payperwa-endpoints, PATCH/DELETE .../:id   admin: PayPerWA signing secrets
+//   PUT  /whatsapp-accounts/:id/payperwa-channel                  admin: map a number to a PayPerWA channel
+//   GET  /whatsapp/inbound                 admin: latest 100 calls
+//   GET  /whatsapp/inbound-stats           admin: totals over every stored call
+//   POST /whatsapp/inbound/:id/retry       admin: reprocess an unmatched or failed call
+//   POST /whatsapp/inbound/:id/place       admin: put a waiting call on a brand number { account_id }
+//   DELETE /whatsapp/inbound/:id           admin: remove an unmatched or failed call
 import { Router } from 'express';
 import { HttpError, conflict, notFound } from '../lib/errors.js';
 import { id, str } from '../lib/validate.js';
@@ -39,10 +38,9 @@ whatsappRouter.post('/whatsapp/webhook', async (req, res) => {
   kickInbound();
 });
 
-// PayPerWA calls the same way, in its own format and with its own check (X-PayPerWA-Signature). It sends each event once and never
-// retries, so the call is stored first and answered 200 at once; kickInbound() does the rest, with the same queue and retry as Meta's.
+// PayPerWA (X-PayPerWA-Signature) sends each event once and never retries, so the call is stored before answering 200.
 whatsappRouter.post('/whatsapp/payperwa', async (req, res) => {
-  // the secrets in the environment (PAYPERWA_WEBHOOK_SECRET) plus every active webhook added in Settings
+  // secrets from PAYPERWA_WEBHOOK_SECRET plus every active endpoint added in Settings
   const added = await PayperwaEndpoint.find({ active: true }).select('secret').lean();
   const env = { PAYPERWA_WEBHOOK_SECRET: [process.env.PAYPERWA_WEBHOOK_SECRET, ...added.map((e) => e.secret)].filter(Boolean).join(',') };
   const problem = checkPayPerWA({ rawBody: req.rawBody, signature: req.get('x-payperwa-signature') }, env);
@@ -53,7 +51,7 @@ whatsappRouter.post('/whatsapp/payperwa', async (req, res) => {
   await WaInbound.create({ payload: req.body, provider: 'payperwa' });
   res.status(200).json({ ok: true });
   kickInbound();
-  // note which added webhook this was, so Settings can show "last call" (a call made with an environment secret matches none)
+  // record which Settings endpoint this was, for its "last call" (an env secret matches none)
   const hit = added.find((e) => signatureOk(req.rawBody, req.get('x-payperwa-signature'), e.secret));
   if (hit) PayperwaEndpoint.updateOne({ _id: hit._id }, { $set: { last_call_at: new Date() }, $inc: { calls: 1 } }).catch(() => {});
 });
@@ -94,7 +92,7 @@ whatsappRouter.delete('/whatsapp/payperwa-endpoints/:id', requireAuth, async (re
   res.status(204).end();
 });
 
-// Admin: which PayPerWA channel is this WhatsApp number (the webhook names the number by its channelId). Empty clears it.
+// The PayPerWA webhook names the number by its channelId. Empty clears it.
 whatsappRouter.put('/whatsapp-accounts/:id/payperwa-channel', requireAuth, async (req, res) => {
   requireRole(req.scope, 'admin');
   const channel = str(req.body?.channel_id, 'channel_id', { max: 100 });
@@ -119,7 +117,7 @@ whatsappRouter.get('/whatsapp/inbound', requireAuth, async (req, res) => {
   res.json(rows.map(inboundDto));
 });
 
-// Admin: real totals over EVERY stored call (the list above shows only the latest 100), for the Live feed's pipeline strip
+// totals over every stored call (the list above is capped at 100)
 whatsappRouter.get('/whatsapp/inbound-stats', requireAuth, async (req, res) => {
   requireRole(req.scope, 'admin');
   const rows = await WaInbound.aggregate([

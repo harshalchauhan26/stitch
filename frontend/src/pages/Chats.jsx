@@ -6,14 +6,10 @@ import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, phone, plural } from '../lib/format.js';
 
-// Chats (docs/wp-groq.md): upload a WhatsApp export, let the model read it into a lead, review what it proposed.
-//   <Chats>      the page: the upload card, the list of stored chats, and the panel of the selected chat (/chats/:id)
-//   <Upload>     the upload card (POST /conversations: code only, no model)
-//   <ChatPanel>  one chat: "Fill from this chat" (POST /conversations/:id/extract) and the review of the result
-// The model's values are only ever suggestions here: nothing reaches a lead until Accept is clicked.
+// Chats: upload a WhatsApp export, let the model read it into a lead, review what it proposed.
+// The model's values are only suggestions: nothing reaches a lead until Accept is clicked.
 
-// "Export chat" gives a .txt, or a .zip with the .txt inside when media is included. fflate (already a dependency) opens the zip
-// in the browser so the person never has to unzip anything.
+// "Export chat" gives a .txt, or a .zip with the .txt inside when media is included; unzip it in the browser.
 async function readExport(file) {
   if (!/\.zip$/i.test(file.name)) return file.text();
   const inner = unzipSync(new Uint8Array(await file.arrayBuffer()));
@@ -22,9 +18,8 @@ async function readExport(file) {
   return strFromU8(inner[name]);
 }
 
-// The upload card. The brand is not chosen directly: it comes from the WhatsApp number the chat was on (each number belongs to
-// exactly one brand, PLAN §4.1), so picking the number is what ties the chat to a brand. The customer is found by the API from
-// the number in the file name ("WhatsApp Chat with +91 ..."); the phone / name boxes are only for exports without one.
+// The brand comes from the WhatsApp number picked (each number belongs to one brand). The API reads the customer's
+// number from the file name ("WhatsApp Chat with +91 ..."); the phone / name boxes are for exports without one.
 function Upload({ onUploaded }) {
   const { brands, say } = useApp();
   const accounts = brands.flatMap((b) => (b.whatsapp_accounts ?? []).filter((a) => a.active).map((a) => ({ id: a.id, label: `${b.name} · ${phone(a.phone)}` })));
@@ -39,7 +34,7 @@ function Upload({ onUploaded }) {
     try {
       const text = await readExport(file);
       const r = await api.uploadChat({ whatsapp_account_id: account, file_name: file.name, text, client_phone: cust.phone || undefined, client_name: cust.name || undefined });
-      // a longer export of a chat that is already stored only adds the new messages (the API de-duplicates by message hash)
+      // re-uploading a longer export only adds the new messages (the API de-duplicates by message hash)
       say(r.created ? `Chat stored: ${plural(r.messages, 'message')}` : `Chat updated: ${plural(r.appended, 'new message')} added`);
       setFile(null); setCust({ phone: '', name: '' });
       onUploaded(r.id);
@@ -70,9 +65,7 @@ function Upload({ onUploaded }) {
   );
 }
 
-// ---------------------------------------------------------------- the conversation, as WhatsApp shows it
-// The customer's messages on the left, the brand's team on the right (replies typed on the phone included), a date line between days,
-// newest at the bottom. Both sides are named in the header: which brand number the chat is on, and which customer.
+// The conversation as WhatsApp shows it: customer on the left, brand team on the right, newest at the bottom.
 function Thread({ conv, brand, acct, client }) {
   const ref = useRef(null);
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [conv.id, conv.messages.length]);
@@ -110,22 +103,22 @@ function Thread({ conv, brand, acct, client }) {
   );
 }
 
-// ---------------------------------------------------------------- one chat: read it into a lead, review what came back
+// One chat: read it into a lead and review what came back.
 function ChatPanel({ id, clients }) {
   const { say, refreshSummary, brandById } = useApp();
-  const [conv, setConv] = useState(null);          // the stored chat with its first messages
-  const [leads, setLeads] = useState([]);          // the customer's open leads with this brand: what the chat could fill instead of a new lead
-  const [users, setUsers] = useState([]);          // for "Owner" when a new lead is created
+  const [conv, setConv] = useState(null);
+  const [leads, setLeads] = useState([]);          // the customer's open leads with this brand
+  const [users, setUsers] = useState([]);
   const [target, setTarget] = useState('new');     // 'new' = start a new lead, otherwise the id of the lead to fill
   const [owner, setOwner] = useState('');
-  const [run, setRun] = useState(null);            // the extraction being reviewed (the result of Read chat, or the latest earlier one)
-  const [items, setItems] = useState([]);          // the lead's products, so suggestions can name the product they belong to
-  const [running, setRunning] = useState(false);   // the model is reading (a few seconds)
-  const [busy, setBusy] = useState(false);         // an accept / dismiss request is running
+  const [run, setRun] = useState(null);            // the extraction being reviewed
+  const [items, setItems] = useState([]);          // the lead's products, so suggestions can name their product
+  const [running, setRunning] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [showChat, setShowChat] = useState(true);              // the conversation is open by default: it is the point of the page
+  const [showChat, setShowChat] = useState(true);
 
-  // load everything this chat needs. The latest earlier run is shown straight away, so a review can be resumed after a refresh.
+  // the latest earlier run is shown straight away, so a review can be resumed after a refresh
   useEffect(() => {
     setConv(null); setRun(null); setErr(null); setShowChat(true);
     api.conversation(id, { limit: 500 }).then(setConv).catch((e) => say(e.message));
@@ -136,8 +129,7 @@ function ChatPanel({ id, clients }) {
   }, [id, say]);
   useEffect(() => { if (run?.lead_id) api.lead(run.lead_id).then((l) => setItems(l.items)).catch(() => setItems([])); }, [run?.lead_id, run?.id]);
 
-  // "Read chat": the API calls the model, checks every value, and returns suggestions + exceptions. confirm = the person said
-  // "this is a separate purchase" after the API warned that the customer already has an open lead.
+  // confirm = the person said "this is a separate purchase" after the API warned of an existing open lead
   const go = async (confirm = false) => {
     setRunning(true); setErr(null);
     try {
@@ -146,7 +138,6 @@ function ChatPanel({ id, clients }) {
       say(r.lead.created ? `${r.lead.lead_no} created from the chat` : 'Chat read');
     } catch (e) { setErr(e); } finally { setRunning(false); }
   };
-  // accept / dismiss: the API returns the updated run (statuses changed) plus how many values were applied or failed
   const decide = async (action, ids) => {
     setBusy(true);
     try {
@@ -159,7 +150,6 @@ function ChatPanel({ id, clients }) {
   if (!conv) return <div className="mut">Loading…</div>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* the stored chat, collapsed: customer lines in dark, brand (staff) lines greyed */}
       <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <b style={{ fontWeight: 600 }}>{conv.file_name || 'Live WhatsApp chat'}</b>
@@ -170,7 +160,6 @@ function ChatPanel({ id, clients }) {
         {showChat && <Thread conv={conv} brand={brandById(conv.brand_id)} acct={brandById(conv.brand_id)?.whatsapp_accounts?.find((a) => a.id === conv.whatsapp_account_id)} client={clients?.get(conv.client_id)} />}
       </section>
 
-      {/* choose what to fill and start the read */}
       <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="lbl">Fill from this chat</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -186,8 +175,7 @@ function ChatPanel({ id, clients }) {
           <button type="button" className="btn pri" disabled={running} onClick={() => go(false)}>{running ? 'Reading the chat…' : 'Read chat'}</button>
         </div>
         <span className="mut" style={{ fontSize: 12 }}>The model proposes values for every field the brand asks for. Nothing is saved to a lead until you accept it.</span>
-        {/* errors from the API are shown as written (no key set, Groq limit, bad output ...). The one with buttons is the
-            "customer already has an open lead" warning: fill that lead instead, or confirm it is a separate purchase */}
+        {/* API errors shown as written; "open_lead_exists" offers to fill that lead or confirm a separate purchase */}
         {err && (
           <div className="chip red" style={{ height: 'auto', padding: '8px 10px', whiteSpace: 'normal', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
             <span>{err.message}</span>
@@ -199,7 +187,6 @@ function ChatPanel({ id, clients }) {
         )}
       </section>
 
-      {/* the review: suggestions, exceptions and the coverage report (components/Suggestions.jsx) */}
       {run && (
         <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -223,13 +210,13 @@ export default function Chats() {
   const [reading, setReading] = useState(false);
   const [convs, setConvs] = useState(null);
   const [clients, setClients] = useState(new Map());
-  // the chat list has only client ids, so the customers are loaded once and looked up by id (no change to the chats API needed)
+  // the chat list has only client ids, so customers are loaded once and looked up by id
   const load = useCallback(() => Promise.all([
     api.conversations({ limit: 100 }).then(setConvs),
     api.clients({ limit: 200 }).then((cs) => setClients(new Map(cs.map((c) => [c.id, c])))),
   ]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
-  // "Read all unread chats now": the API answers at once with how many are waiting and reads them in the background (about 15 s each)
+  // the API reads unread chats in the background (about 15 s each), so the list is reloaded twice afterwards
   const readAll = async () => {
     setReading(true);
     try {
@@ -255,7 +242,6 @@ export default function Chats() {
           <span style={{ color: 'var(--ink2)' }}>Upload a WhatsApp export and let the model fill a lead from it. You review every value.</span>
         </div>
         <span style={{ flexGrow: 1 }} />
-        {/* the AI also reads unread chats by itself every 4 hours; this does it now, in the background (admins) */}
         {user?.role === 'admin' && (
           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
             <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : 'Read all unread chats now'}</button>
@@ -270,7 +256,6 @@ export default function Chats() {
         )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.2fr)', gap: 24, alignItems: 'start' }}>
-        {/* left: upload + the stored chats. Right: the selected chat (route /chats/:id) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Upload onUploaded={(cid) => { load(); nav(`/chats/${cid}`); }} />
           <div className="tbl">

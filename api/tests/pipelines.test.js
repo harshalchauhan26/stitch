@@ -1,4 +1,4 @@
-// One numbered check per pipeline, so a failing line tells you which pipeline broke (see docs/TESTS.md).
+// One numbered check per pipeline, so a failing line tells you which pipeline broke.
 //   ENDPOINTS  every route is up, protected, and answers the right people
 //   AUTH       sign in
 //   LEADS      a lead goes from New to Won and becomes an order

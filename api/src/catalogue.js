@@ -1,5 +1,5 @@
-// Seed data from the Field & Flow doc (spec §3, §4, §6) and PLAN §6: every field, and the two brand templates.
-// This is copied into each tenant's field_defs / brand_templates on first run. After that the database is the source of truth.
+// Seed data: every field and the two brand templates. Copied into each tenant's field_defs / brand_templates
+// on first run; after that the database is the source of truth.
 
 const f = (key, label, scope, type, extra = {}) => ({ key, label, scope, type, ...extra });
 const LEAD = { record_types: ['lead'] };
@@ -41,7 +41,7 @@ export const FIELD_DEFS = [
   f('shipping_cost', 'Shipping cost', 'lead', 'currency', LEAD),
   f('discount', 'Discount', 'lead', 'currency', LEAD),
   f('duty_estimate', 'Duty estimate', 'lead', 'currency', { ...LEAD, applies_when: { field: 'country', scope: 'lead', op: 'ne', value: 'India' }, hint: 'Only for orders shipped outside India' }),
-  // ---- lead: Awaiting payment (computed from the payments ledger, PLAN §5.18) ----
+  // ---- lead: Awaiting payment (computed from the payments ledger) ----
   f('advance_amount', 'Advance amount', 'lead', 'currency', { ...LEAD, computed: true, hint: 'Record the advance in Payments' }),
   f('payment_link_sent', 'Payment link sent', 'lead', 'bool', { ...LEAD, computed: true, hint: 'Set when the advance payment link is sent' }),
   f('payment_mode', 'Payment mode', 'lead', 'select', { ...LEAD, computed: true, options: ['UPI', 'Card', 'Bank transfer', 'Shopify checkout', 'Cash'], applies_when: linkSent }),
@@ -76,7 +76,7 @@ export const FIELD_DEFS = [
   f('add_ons', 'Add-ons', 'item', 'text', LEAD),
   f('design_approval_status', 'Design approval status', 'item', 'select', { ...LEAD, options: ['Not sent', 'Sent', 'Changes requested', 'Approved'], done_values: ['Approved'] }),
   f('customisation_notes', 'Customisation notes', 'item', 'longtext', LEAD),
-  // measurements (inches, indicative on the lead; verified on the order, spec A10)
+  // measurements (inches, indicative on the lead; verified on the order)
   f('bust', 'Bust', 'item', 'number', { ...LEAD, ...IN(20, 70) }),
   f('waist', 'Waist', 'item', 'number', { ...LEAD, ...IN(18, 70) }),
   f('hip', 'Hip', 'item', 'number', { ...LEAD, ...IN(20, 80) }),
@@ -91,7 +91,7 @@ export const FIELD_DEFS = [
   f('thigh', 'Thigh', 'item', 'number', { ...LEAD, ...IN(12, 40) }),
   f('height', 'Height', 'item', 'text', { ...LEAD, hint: 'e.g. 5 ft 6 in' }),
 
-  // ---- order (spec §4) ----
+  // ---- order ----
   f('final_spec_sheet', 'Final spec sheet/version', 'order', 'text', ORDER),
   f('customer_sign_off', 'Customer sign off', 'order', 'bool', { ...ORDER, computed: true, hint: 'Every item\'s measurements signed off by the customer' }),
   f('karigar', 'Karigar/workshop', 'order', 'text', ORDER),
@@ -117,7 +117,7 @@ export const ORDER_PATHS = {
 // Every lead needs these, for every brand: they are always Needed and cannot be removed from a brand.
 export const CORE_FIELDS = ['client_name', 'phone', 'product'];
 
-// The six Blocking fields from spec §1.3. Only an admin can lower them (spec §5.5).
+// The six Blocking fields. Only an admin can lower them.
 export const GATE_FIELDS = ['advance_amount', 'payment_link_sent', 'customer_sign_off', 'customer_approval', 'balance_payment', 'address_confirmed'];
 
 // ---- templates ----
@@ -157,7 +157,7 @@ export const TEMPLATES = [
       ...r('Customising', 'needed', ['neckline', 'lining_colour', 'blouse_size', 'dupatta_border', 'embroidery_colour', 'surcharge', 'sleeve_style', 'sleeve_length', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['back_design', 'blouse_length', 'skirt_flare', 'add_ons', 'customisation_notes']),
       ...r('Quoted', 'needed', ['bust', 'waist', 'hip']),
-      ...r('Quoted', 'needed', ['shoulder', 'armhole'], when('blouse_size', 'Custom')),   // spec §8: custom size -> full measurements
+      ...r('Quoted', 'needed', ['shoulder', 'armhole'], when('blouse_size', 'Custom')),   // custom size -> full measurements
       ...orderRules,
     ],
   },
@@ -168,14 +168,14 @@ export const TEMPLATES = [
       ...r('Customising', 'needed', ['collar_style', 'garment_size', 'closure_type', 'fit_type', 'lining_colour', 'embroidery_colour', 'surcharge', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['add_ons', 'customisation_notes']),
       ...r('Quoted', 'needed', ['waist', 'chest']),
-      ...r('Quoted', 'optional', ['hip']),                                                  // spec Q8
+      ...r('Quoted', 'optional', ['hip']),
       ...r('Quoted', 'needed', ['neck', 'shoulder', 'garment_length', 'trouser_length', 'thigh'], when('garment_size', 'Custom')),
       ...orderRules,
     ],
   },
 ].map((t) => ({ ...t, field_keys: [...new Set(t.rules.map((x) => x.field))] }));
 
-// At Won each item's values are split into two customisation records (PLAN §5.17): measurements, and the design spec.
+// At Won each item's values are split into two customisation records: measurements, and the design spec.
 export const MEASUREMENT_KEYS = ['bust', 'waist', 'hip', 'shoulder', 'armhole', 'sleeve_length', 'blouse_length', 'chest', 'neck', 'garment_length', 'trouser_length', 'thigh', 'height'];
-// Lead fields that stay on the lead for reporting and are not copied to the order (spec §2.3)
+// Lead fields that stay on the lead for reporting and are not copied to the order
 export const LEAD_ONLY_FIELDS = ['lead_source', 'priority', 'next_followup_date', 'budget_min', 'budget_max', 'quote_validity', 'quote_status', 'link_expiry', 'karigar_slot_until', 'advance_amount', 'payment_link_sent'];

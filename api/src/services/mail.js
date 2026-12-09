@@ -1,12 +1,6 @@
-// Mail outbox delivery: the same idea as services/webhooks.js, for e-mail. Workflows (services/mailFlows.js) only WRITE a row,
-// in the same transaction as the change they announce; this worker sends it afterwards, retries with backoff, and marks the
-// mail failed (and tells the admins) when it keeps failing. So a slow or broken mail server never slows or breaks a save.
-//
-// Which mail server is used is decided only here, from api/.env:
-//   no SMTP_HOST            dry run: the mail is printed to the console and counted as sent (development default)
-//   SMTP_HOST (+ SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM)   sent through that server; works with any provider that
-//                           offers SMTP (Brevo, Resend, SES, Gmail...). Needs the "nodemailer" package: npm install nodemailer
-// Tests replace the sender with setMailTransport(), so they need no mail server and no package.
+// Mail outbox worker (docs/MAILER.md). mailFlows.js queues rows inside the change's transaction; this sends them later
+// with retry/backoff, so a broken mail server never breaks a save.
+// No SMTP_HOST = dry run (printed to the console). SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM = real send via nodemailer.
 import { MailOutbox, Notification, User } from '../models/index.js';
 
 export const RETRY_MINUTES = [1, 5, 30, 120];              // waits after failed attempts 1..4
@@ -63,7 +57,7 @@ async function deliver(m) {
     if (admins.length) {
       await Notification.insertMany(admins.map((a) => ({
         tenant_id: m.tenant_id, user_id: a._id, type: 'mail.failed', title: `Could not e-mail ${m.to} about "${m.subject}" after ${attempt} attempts: ${error}`,
-        link: '/mail?status=failed',                         // opens the E-mails screen on the failed mails, where Retry is
+        link: '/mail?status=failed',
       })));
     }
   }
@@ -92,13 +86,12 @@ async function tick() {
   running = true;
   try { await drainMail(); } catch (e) { console.error('mail worker:', e.message); } finally { running = false; }
 }
-/** Runs inside the web process, like the webhook worker (Render's free plan has no background workers) */
+/** Runs inside the web process (Render's free plan has no background workers) */
 export function startMailWorker(intervalMs = 15_000) {
   if (timer) return;
   console.log(`Mail worker on (${mailMode()})`);
   timer = setInterval(tick, intervalMs);
   timer.unref();
 }
-export function stopMailWorker() { clearInterval(timer); timer = null; }
 /** Send right away instead of waiting for the next tick (used by Retry) */
 export function kickMail() { if (timer) setImmediate(tick); }

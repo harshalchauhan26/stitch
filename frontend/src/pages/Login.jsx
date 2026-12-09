@@ -8,7 +8,7 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState(false);              // show / hide the password while typing
+  const [show, setShow] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setError(null);

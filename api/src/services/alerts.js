@@ -1,7 +1,6 @@
-// Tells the admins when something automatic breaks (PayPerWA messages failing, the AI erroring or hitting its limit):
-// a bell notification in the app plus an e-mail, through the existing Notification and mail outbox.
-// One alert per kind per hour, so a Groq outage during a 50-chat sweep is one message, not fifty.
-// ponytail: the throttle is in memory, so a restart can repeat an alert once. Store it if that ever annoys.
+// Alerts admins (in-app notification + e-mail) when something automatic breaks. At most one alert per kind per hour,
+// so a Groq outage during a sweep is one message, not fifty.
+// Limitation: the throttle is in memory, so a restart can repeat an alert once.
 import { MailOutbox, Notification, User } from '../models/index.js';
 
 const THROTTLE_MS = 3_600_000;

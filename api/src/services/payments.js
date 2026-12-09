@@ -1,4 +1,4 @@
-// Payments ledger (PLAN §5.18). The spec's payment fields are calculated from it, so money is never typed twice:
+// Payments ledger. The payment fields are calculated from it, so money is never typed twice:
 //   lead:  advance_amount, payment_link_sent, payment_mode, transaction_id, payment_received_date, link_expiry
 //   order: amounts.paid, amounts.balance_due, fields.balance_payment
 import { withTransaction } from '../db.js';

@@ -4,7 +4,7 @@ import Sidebar from './Sidebar.jsx';
 import Topbar from './Topbar.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
-// Keyboard shortcuts shown in the design: "/" search, "N" add lead, "G" then H / L / O / G to jump.
+// Keyboard shortcuts: "/" search, "N" add lead, "G" then a letter to jump to a page.
 function useShortcuts(searchRef) {
   const nav = useNavigate();
   useEffect(() => {

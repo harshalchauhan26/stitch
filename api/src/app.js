@@ -40,16 +40,15 @@ export function createApp(config) {
   api.use(leadsRouter);
   api.use(ordersRouter);
   api.use(conversationsRouter);
-  api.use(extractionRouter);                         // chat -> suggestions, behind the same login as everything else
+  api.use(extractionRouter);
   api.use(fulfilmentRouter);
   api.use(integrationsRouter);
   api.use((_req, _res, next) => next(notFound('Endpoint')));
 
   app.use('/api', api);
 
-  // The built app, when there is one (production: one service is the app AND the API, so no second host and no CORS).
-  // Hashed files under /assets never change, so they cache for a year; a page address that is not a file (/leads, /chats/123)
-  // gets index.html and the app's router takes over. Anything under /api that did not match was already answered above.
+  // Serve the built frontend when present (one service for app + API, no CORS). Hashed /assets cache for a year;
+  // any other GET that is not a file gets index.html so the client router takes over.
   const web = config.frontendDir;
   if (web && fs.existsSync(path.join(web, 'index.html'))) {
     app.use('/assets', express.static(path.join(web, 'assets'), { immutable: true, maxAge: '1y' }));

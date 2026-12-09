@@ -1,4 +1,4 @@
-// Regression tests for the code review of feat/mongo-api-v1
+// Regression tests for code-review findings
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { productionProblems, loadConfig } from '../src/config.js';

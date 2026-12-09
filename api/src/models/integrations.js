@@ -1,4 +1,4 @@
-// Webhooks to brands and in-app notifications (PLAN §11)
+// Webhooks to brands and in-app notifications
 import mongoose from 'mongoose';
 import { Mixed, ObjectId, Schema, baseOptions, tenantRef } from './common.js';
 
@@ -75,9 +75,8 @@ const MailOutboxSchema = new Schema({
 MailOutboxSchema.index({ status: 1, next_attempt_at: 1 });
 MailOutboxSchema.index({ tenant_id: 1, created_at: -1 });
 
-// Every WhatsApp webhook call, stored as it arrived before anything is done with it (services/whatsappInbound.js).
-// That way Meta gets its 200 straight away, nothing is lost if processing fails, and the raw payloads of the pilot can be
-// read to check them against what the code expects. No tenant: the tenant is only known once the number is matched.
+// Every WhatsApp webhook call, stored raw before processing (services/whatsappInbound.js): the provider gets its 200 at once
+// and nothing is lost if processing fails. No tenant: it is only known once the number is matched.
 const WaInboundSchema = new Schema({
   payload: { type: Mixed, required: true },
   provider: { type: String, enum: ['meta', 'payperwa'], default: 'meta' },   // whose format the payload is in
@@ -93,9 +92,8 @@ WaInboundSchema.index({ created_at: -1 });
 
 export const WaInbound = mongoose.model('WaInbound', WaInboundSchema);
 
-// A PayPerWA webhook the admins added in Settings: each PayPerWA endpoint has its own signing secret (whsec_...), so one Stitch can
-// listen to several PayPerWA accounts at once. The secret must be stored as written (the signature is computed from it); only admins
-// can read this list and the API only ever sends back its last 4 characters.
+// A PayPerWA webhook added in Settings, each with its own signing secret (whsec_...). Stored as written because the signature
+// is computed from it; only admins can list them and the API only returns the last 4 characters.
 const PayperwaEndpointSchema = new Schema({
   tenant_id: tenantRef,
   name: { type: String, required: true, trim: true },

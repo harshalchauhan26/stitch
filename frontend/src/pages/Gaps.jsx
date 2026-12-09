@@ -6,9 +6,8 @@ import { useApp } from '../context/AppContext.jsx';
 import { dayLabel, plural } from '../lib/format.js';
 
 /**
- * The to-do list: every required field still empty on an open lead. One row per lead with the NUMBER of missing details (and how many
- * of them block the lead), and a dropdown that lists exactly what is left. Leads with a blocking gap come first, then the nearest
- * event (the API already sorts the gaps that way, so leads keep the order of their first gap).
+ * Every required field still empty on an open lead, one expandable row per lead.
+ * The API sorts gaps blocking-first then by nearest event, so leads keep the order of their first gap.
  */
 export default function Gaps() {
   const nav = useNavigate();

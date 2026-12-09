@@ -22,7 +22,6 @@ export default function Sidebar() {
       </nav>
       <div style={{ flexGrow: 1 }} />
       <nav className="nav" aria-label="Admin">
-        {/* E-mails is for admins only, so the link is not drawn for anyone else */}
         {user?.role === 'admin' && <NavLink to="/live" className={link}><Icon name="chat" />Live feed<span className="lv-pulse" style={{ marginLeft: 'auto' }} /></NavLink>}
         {user?.role === 'admin' && <NavLink to="/mail" className={link}><Icon name="mail" />E-mails</NavLink>}
         <NavLink to="/settings" className={link}><Icon name="settings" />Settings</NavLink>

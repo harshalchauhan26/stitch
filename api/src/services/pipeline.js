@@ -1,4 +1,4 @@
-// A brand's lead pipeline: the stages its leads move through (the CEO's "custom pipeline", a single-select status per brand).
+// A brand's lead pipeline: the stages its leads move through.
 // Each stage has a type: open stages are worked in order, the won stage creates the order, the lost stage closes the lead.
 import { DEFAULT_LEAD_PIPELINE, STAGE_TYPES } from '../lib/constants.js';
 import { badRequest } from '../lib/errors.js';
@@ -12,8 +12,6 @@ export function pipelineOf(brand) {
   const lost = stages.find((s) => s.type === 'lost').name;
   return { stages: [...open.map((name) => ({ name, type: 'open' })), { name: won, type: 'won' }, { name: lost, type: 'lost' }], open, won, lost, flow: [...open, won] };
 }
-
-export const typeOfStage = (p, name) => (name === p.won ? 'won' : name === p.lost ? 'lost' : p.open.includes(name) ? 'open' : null);
 
 /** [{ name, type, from? }] -> validated. Open stages keep their order; exactly one won and one lost stage. */
 export function validatePipeline(input) {

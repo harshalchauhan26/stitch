@@ -1,4 +1,4 @@
-// The gap engine (spec §5.1, PLAN §9). One calculation feeds every screen.
+// The gap engine (spec §5.1). One calculation feeds every screen.
 //   gap = a rule (brand + record + stage + field -> needed | blocking) whose field is empty
 // A record shows gaps for its current stage and every earlier stage, never later ones (spec A2).
 import { conditionHolds, isFilled, valueOf } from '../lib/fields.js';

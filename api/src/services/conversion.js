@@ -1,6 +1,5 @@
-// Lead -> Order at Won (spec §2, PLAN §11.1). Everything below runs in ONE transaction:
-// the lead is Won, the order exists, its customisations and payments are attached, and the brand notification is queued,
-// or none of it happened. The webhook itself is sent afterwards by the outbox worker (services/webhooks.js).
+// Lead -> Order at Won, all in ONE transaction: lead Won, order, customisations, payments and the brand webhook queued,
+// or none of it. The webhook is sent afterwards by the outbox worker (webhooks.js).
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { LEAD_ONLY_FIELDS, MEASUREMENT_KEYS } from '../catalogue.js';
@@ -42,7 +41,7 @@ export async function winLead(session, scope, lead, client, rb, { reason, overri
   const orderNo = `ORD-${brand.code}-${await nextNumber(`${lead.tenant_id}:order:${brand.code}`, session, 2000)}`;
   const f = lead.fields;
 
-  // items + version 1 of each item's spec and measurements (PLAN §5.17)
+  // items + version 1 of each item's spec and measurements
   const customisations = [];
   const orderItems = items.map((i) => {
     const itemId = new ObjectId();
@@ -59,7 +58,7 @@ export async function winLead(session, scope, lead, client, rb, { reason, overri
     };
   });
 
-  // money: the accepted quote becomes the order value (spec §2.1); paid comes from the ledger
+  // the accepted quote becomes the order value; paid comes from the ledger
   const subtotal = orderItems.reduce((n, i) => n + i.line_total, 0);
   const discount = f.discount ?? 0, shipping = f.shipping_cost ?? 0, duty = f.duty_estimate ?? 0;
   const total = f.quote_amount ?? Math.max(0, subtotal - discount + shipping + duty);
@@ -90,7 +89,7 @@ export async function winLead(session, scope, lead, client, rb, { reason, overri
   });
   await writeEvent(session, scope, 'order', order, { type: 'order.created', source: 'system', data: { lead_id: lead._id, lead_no: lead.lead_no } }, 1);
 
-  // queue the brand notification in the same transaction (outbox pattern, PLAN §11.1)
+  // outbox pattern: the brand webhook is queued in the same transaction
   const teams = await Team.find({ tenant_id: lead.tenant_id, brand_ids: lead.brand_id, active: true }).session(session).lean();
   const owner = await User.findById(lead.owner_id).session(session).lean();
   const ownerTeam = teams.find((t) => owner?.memberships.some((m) => String(m.team_id) === String(t._id)))?.name;
@@ -100,14 +99,12 @@ export async function winLead(session, scope, lead, client, rb, { reason, overri
     payload: { event_id: eventId, ...orderCreatedPayload({ order: { ...order, items: orderItems }, brand, client, owner, team: ownerTeam, leadNo: lead.lead_no }) },
   }], { session });
 
-  // in-app notification for everyone on the teams that handle this brand
   const members = await User.find({ tenant_id: lead.tenant_id, active: true, 'memberships.team_id': { $in: teams.map((t) => t._id) } }).select('_id').session(session).lean();
   if (members.length) {
     await Notification.insertMany(members.map((m) => ({
       tenant_id: lead.tenant_id, user_id: m._id, type: 'order.created', title: `${orderNo} created for ${client.name || client.phone_e164} (${brand.name})`, link: `/orders/${orderId}`,
     })), { session });
   }
-  // and an e-mail to the same teams (docs/MAILER.md)
   await mailOrderOpened(session, { order: { ...order, items: orderItems }, brand, client, leadNo: lead.lead_no });
   return { id: lead._id, stage: rb.pipeline.won, order_id: orderId, order_no: orderNo };
 }

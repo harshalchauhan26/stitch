@@ -1,14 +1,7 @@
-// Audit of the AI layer, READ-ONLY (it never writes to the database).
-//
-//   AUDIT_MONGODB_URI="<read-only uri>" node scripts/audit-ai.js [--per-brand 10] [--brand CODE] [--out report.json]
-//       checks what the AI layer already saved: for N customers (chats) per brand, every suggestion that was accepted is compared
-//       with the message it quotes. No AI key needed, nothing is spent.
-//   ... --rerun   also reads each of those chats again with the model (needs GEMINI_API_KEY or GROQ_API_KEY in the environment)
-//       and checks the fresh answer the same way, without saving anything.
-//
-// A suggestion is VERIFIED when (1) the quote it gives really appears in the chat, and (2) for an amount, a number in that quote
-// equals the amount. Everything else is listed as SUSPECT with the reason. Scores: verified rate = verified / checked;
-// model confidence = the average confidence the model itself reported; products from links = chats whose first product link named the product.
+// Read-only audit of the AI layer: checks accepted suggestions against the chat message they quote.
+//   AUDIT_MONGODB_URI="<read-only uri>" node scripts/audit-ai.js [--per-brand 10] [--brand CODE] [--out report.json] [--rerun]
+// --rerun also asks the model again (needs GEMINI_API_KEY or GROQ_API_KEY) and checks the fresh answer, saving nothing.
+// VERIFIED = the quote is in the chat and, for an amount, a number in it matches; anything else is SUSPECT.
 import { writeFileSync } from 'node:fs';
 import mongoose from 'mongoose';
 import { verify } from '../src/lib/auditVerify.js';

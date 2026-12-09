@@ -1,4 +1,4 @@
-// Field definitions + a brand's pipeline and required rules, loaded once per request (PLAN §5.13).
+// Field definitions + a brand's pipeline and required rules, loaded once per request.
 import { ORDER_STAGES } from '../lib/constants.js';
 import { Brand, FieldDef, RequiredRule } from '../models/index.js';
 import { pipelineOf } from './pipeline.js';

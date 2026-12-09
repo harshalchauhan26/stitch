@@ -1,24 +1,6 @@
-// WhatsApp messages arriving live (docs/WHATSAPP_AGENT.md, "Runbook"). A brand's number is connected to the WhatsApp Business
-// Platform through Coexistence: the team keeps using the WhatsApp Business app, and Meta (directly, or through a provider such
-// as 360dialog that forwards Meta's format) calls our webhook for every message. This file turns those calls into the same
-// conversations and messages a chat upload creates, so the Chats page and the AI chat reading work on them unchanged.
-//
-// What is read (Meta's webhook "fields"):
-//   messages             a customer wrote to the brand                        -> role customer
-//   smb_message_echoes   the team replied from the phone or a linked device   -> role staff
-//   history              the past 1:1 chats (up to ~6 months), sent once after onboarding when the business agreed to share them
-//   (statuses, smb_app_state_sync contacts and anything else are acknowledged and ignored)
-//
-// How it runs:
-//   1. the route stores the raw call in wa_inbound (status pending) and answers 200 at once, so Meta never times out or retries
-//      because we were slow, and nothing is lost if step 2 fails
-//   2. drainInbound() processes the pending calls ONE AT A TIME, oldest first (so message numbers in a chat never clash)
-//   3. a number that is not a WhatsApp account in Stitch is marked unmatched (kept, not dropped): add the number to the brand,
-//      then reprocess (POST /whatsapp/inbound/:id/retry)
-//
-// Repeats are harmless: a message is stored once per WhatsApp message id (wamid), however often Meta sends it.
-// The payload shapes follow Meta's Cloud API webhook reference; the raw payloads are kept so the first real ones from the pilot
-// can be checked against this code.
+// Live WhatsApp webhooks (Meta Cloud API or PayPerWA) -> the same conversations and messages a chat upload creates.
+// The route stores each raw call in wa_inbound and answers 200 at once; drainInbound() processes them one at a time, oldest
+// first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
 import { decide, extractFromChat } from './extraction.js';
@@ -33,10 +15,7 @@ const e164 = (v) => (digits(v) ? `+${digits(v)}` : null);
 
 // ---------------------------------------------------------------- reading one WhatsApp message
 
-/**
- * A WhatsApp message object -> { text, media } or null when there is nothing worth keeping (reactions, system notices,
- * unsupported types). Media itself is not downloaded: the message says which kind it was, plus its caption.
- */
+// A WhatsApp message -> { text, media }, or null for reactions, system notices and unsupported types. Media is not downloaded.
 export function readContent(m) {
   switch (m?.type) {
     case 'text': return { text: m.text?.body ?? '', media: null };
@@ -47,14 +26,13 @@ export function readContent(m) {
     case 'contacts': return { text: `Shared contact: ${(m.contacts ?? []).map((c) => c.name?.formatted_name).filter(Boolean).join(', ')}`, media: null };
     case 'button': return { text: m.button?.text ?? '', media: null };
     case 'interactive': return { text: m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '', media: null };
-    default: return null;                                    // reaction, system, unsupported, edit, revoke ...
+    default: return null;
   }
 }
 
 /**
- * One webhook call -> a flat list of messages to store:
- *   { business: '+91...', phoneNumberId, customer: '+91...', customerName, wamid, ts, role, text, media, history }
- * plus `ignored` (how many entries were skipped and why). Pure, so it is unit tested without a database.
+ * One Meta webhook call -> { messages, ignored }. Reads the fields messages (customer), smb_message_echoes (staff replies
+ * from the phone) and history (past chats, sent once after onboarding); everything else is counted in `ignored`.
  */
 export function flatten(payload) {
   const out = [], ignored = {};
@@ -95,7 +73,7 @@ export function flatten(payload) {
 
 // ---------------------------------------------------------------- PayPerWA's format
 
-// ISO text (their timestamps), or a number read as seconds or milliseconds; the first usable value wins, else now
+// ISO text, or a number in seconds or milliseconds; the first usable value wins, else now
 function firstDate(...vals) {
   for (const v of vals) {
     if (v === null || v === undefined || v === '') continue;
@@ -109,11 +87,8 @@ const bodyText = (c) => (typeof c === 'string' ? c : String(c?.text ?? c?.body ?
 const PHONE_REPLY = '[reply typed on the phone, text not available]';
 
 /**
- * PayPerWA's webhook, { event, timestamp, data } (https://payperwa.com/docs#webhooks), in the same flat shape flatten() gives, plus
- * channelId (which of our numbers it is). Pure, so it is unit tested without a database.
- *   message.received                     -> the customer's message
- *   message.sent with sentFrom whatsapp_app -> the team's reply typed on the phone (customer = contactPhone)
- *   status events (delivered, read, failed ...) and everything else -> ignored, counted in `ignored`
+ * PayPerWA's webhook { event, timestamp, data } (https://payperwa.com/docs#webhooks) in flatten()'s shape, plus channelId.
+ *   message.received -> customer; message.sent with sentFrom whatsapp_app -> staff reply typed on the phone; rest ignored.
  */
 export function flattenPayPerWA(payload) {
   const out = [], ignored = {};
@@ -128,8 +103,7 @@ export function flattenPayPerWA(payload) {
   if (event === 'message.received') {
     const type = d.type || 'text';
     const media = type === 'text' ? null : type;
-    // a photo, video or voice note arrives with its WhatsApp media id as the "content" (a bare 15-16 digit number): that is not words, and
-    // must never be shown as a message or read by the AI as an amount. The message stays, as ‹image› / ‹video› ...
+    // media arrives with its WhatsApp media id as "content" (a bare long number): drop it so the AI never reads it as an amount
     const raw = bodyText(d.content), text = media && /^\d{10,}$/.test(raw.trim()) ? '' : raw;
     if (!text && !media) return { messages: out, ignored: { ...ignored, 'empty': 1 } };
     push(e164(d.from), d.contactName, 'customer', text, media, firstDate(d.timestamp, d.receivedAt, payload.timestamp));
@@ -140,35 +114,29 @@ export function flattenPayPerWA(payload) {
 }
 
 /**
- * Is this call really from PayPerWA? X-PayPerWA-Signature = "sha256=" + hex HMAC-SHA256 of the RAW body, keyed with the whole
- * secret (the "whsec_" prefix included). PAYPERWA_WEBHOOK_SECRET must be set, or the route refuses everything.
- * Returns null when the call is allowed, else the reason.
+ * X-PayPerWA-Signature = "sha256=" + hex HMAC-SHA256 of the RAW body, keyed with the whole secret ("whsec_" included).
+ * PAYPERWA_WEBHOOK_SECRET must be set, or everything is refused. Returns null when allowed, else the reason.
  */
 export function checkPayPerWA({ rawBody, signature }, env = process.env) {
-  // comma separated when brands sit on separate PayPerWA accounts (each account's endpoint has its own secret)
+  // comma separated: one secret per PayPerWA account
   const secrets = String(env.PAYPERWA_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!secrets.length) return 'not_configured';
   return secrets.some((x) => signatureOk(rawBody, signature, x)) ? null : 'bad_signature';
 }
 
-/** Does this signature belong to this secret? ("sha256=" + hex HMAC-SHA256 of the raw body) */
 export const signatureOk = (rawBody, signature, secret) => safeEqual(signature, `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`);
 
 // ---------------------------------------------------------------- storing
 
-// The webhook knows no tenant, so a key matching more than one account (two tenants with the same number) matches NONE:
-// the call stays unmatched instead of landing in the wrong company's CRM.
+// The webhook knows no tenant: a key matching more than one account matches NONE, so a call never lands in the wrong tenant.
 async function only(filter) {
   const found = await WhatsappAccount.find({ ...filter, active: true }).limit(2).lean();
   return found.length === 1 ? found[0] : null;
 }
 
-// PayPerWA's message.sent (a reply typed on the phone) names no channel, only the customer (seen in the pilot, 27 Nov 2026).
-// So it goes to the PayPerWA number this customer last chatted with. Customers spread over more than one tenant match nothing.
-// A customer the team wrote to FIRST (order updates, "greetings") has no chat yet: then, if exactly ONE PayPerWA number is linked in
-// the whole database, the reply can only be from it, and it is placed there (the customer and their chat are created). With two or more
-// linked numbers it would be a guess, so it waits instead (Live feed, "Waiting").
-// ponytail: a customer talking to two of our brands at once gets the reply on the most recent chat; fine until that happens.
+// PayPerWA's message.sent has no channelId, only the customer: it goes to the PayPerWA number this customer last chatted with.
+// No chat yet: placed on the only linked PayPerWA number if there is exactly one, else it waits. Multi-tenant customers match nothing.
+// Limitation: a customer talking to two of our brands at once gets the reply on the most recent chat.
 async function findAccountByCustomer(customer) {
   const clients = await Client.find({ phone_e164: customer }).select('_id tenant_id').lean();
   if (new Set(clients.map((c) => String(c.tenant_id))).size > 1) return null;
@@ -178,11 +146,11 @@ async function findAccountByCustomer(customer) {
       .sort({ last_msg_at: -1 }).select('whatsapp_account_id').lean();
     if (conv) return WhatsappAccount.findById(conv.whatsapp_account_id).lean();
   }
-  return only({ payperwa_channel_id: { $type: 'string' } });                  // exactly one linked number in total, else null
+  return only({ payperwa_channel_id: { $type: 'string' } });
 }
 
-// PayPerWA's channelId; else Meta's phone_number_id first (it never changes), then the display number; the id is remembered on the account for next time.
-// A PayPerWA phone reply has none of these: it is matched by its customer.
+// PayPerWA channelId, else Meta's phone_number_id (stable), else the display number (then its id is remembered).
+// A PayPerWA phone reply has none of these and is matched by its customer.
 async function findAccount(phoneNumberId, business, channelId, customer) {
   if (channelId) return only({ payperwa_channel_id: channelId });
   if (!phoneNumberId && !business) return customer ? findAccountByCustomer(customer) : null;
@@ -194,7 +162,7 @@ async function findAccount(phoneNumberId, business, channelId, customer) {
   return acc;
 }
 
-// The customer, found by number or created. A WhatsApp profile name only fills an empty name, never replaces one a person typed.
+// A WhatsApp profile name only fills an empty name, never replaces one a person typed.
 async function findClient(tenantId, phone, name) {
   const c = await Client.findOne({ tenant_id: tenantId, phone_e164: phone });
   if (c) {
@@ -220,8 +188,7 @@ async function findConversation(acc, client) {
 }
 
 /**
- * Message numbers (idx) follow time. Old chats from `history` arrive after newer live messages, so when anything older than the
- * newest stored message was added, the whole chat is renumbered by time. Two passes (negative first) keep the unique
+ * Renumbers a chat by time when older messages (history) arrive late. Two passes (negative first) keep the unique
  * (conversation, idx) index happy. Safe because suggestions point at message ids, not numbers.
  */
 async function renumber(conversationId) {
@@ -240,10 +207,9 @@ async function refreshCounts(conversationId) {
   await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null } });
 }
 
-// which chats a call ended up in (the Live feed page links to them)
 const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };
 
-/** One stored webhook call -> messages in Stitch. Returns { status, tenant_id, summary } for its wa_inbound row. */
+/** One stored webhook call -> messages. Returns { status, tenant_id, summary } for its wa_inbound row. */
 export async function processPayload(payload, placeOn = null) {
   const { messages, ignored } = typeof payload?.event === 'string' ? flattenPayPerWA(payload) : flatten(payload);   // PayPerWA's calls have an event name, Meta's do not
   const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [], conversations: [] };
@@ -251,7 +217,7 @@ export async function processPayload(payload, placeOn = null) {
 
   let tenantId = null, matched = 0;
   const touched = new Map();                                // conversation id -> needs renumbering
-  const toRead = new Set();                                 // chats with a new customer message: the AI reads them soon
+  const toRead = new Set();
   for (const m of messages) {
     const acc = placeOn && !m.channelId ? placeOn : await findAccount(m.phoneNumberId, m.business, m.channelId, m.byCustomer ? m.customer : null);   // placeOn: put here by an admin
     if (!acc) {
@@ -277,16 +243,16 @@ export async function processPayload(payload, placeOn = null) {
       throw e;
     }
     summary.stored++; pushConv(summary, conv);
-    if (m.role === 'customer' && !m.history && m.media !== 'unsupported') toRead.add(String(conv._id));   // an unreadable message ("type unknown") says nothing to read
+    if (m.role === 'customer' && !m.history && m.media !== 'unsupported') toRead.add(String(conv._id));
     const needs = touched.get(String(conv._id)) ?? { id: conv._id, renumber: false };
-    if (last && m.ts < last.ts) needs.renumber = true;      // older than what we had: an old chat arriving late
+    if (last && m.ts < last.ts) needs.renumber = true;
     touched.set(String(conv._id), needs);
   }
   for (const t of touched.values()) {
     if (t.renumber) await renumber(t.id);
     await refreshCounts(t.id);
   }
-  for (const id of toRead) readSoon(id);                    // only now: the chat's last-message time is up to date, which the read checks
+  for (const id of toRead) readSoon(id);                    // after refreshCounts: the read checks last_msg_at
   return { status: matched ? 'processed' : 'unmatched', tenant_id: tenantId, summary };
 }
 
@@ -306,7 +272,7 @@ export function drainInbound() {
       try {
         const r = await processPayload(row.payload, row.place_account_id ? await WhatsappAccount.findById(row.place_account_id).lean() : null);
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: r.status, tenant_id: r.tenant_id, summary: r.summary, error: null }, $inc: { attempts: 1 } });
-        // A customer's message may have just created the chat that waiting phone replies were missing: try those again now, not at the next sweep.
+        // a customer message may have created the chat that waiting phone replies need: retry them now
         if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent' }, { $set: { status: 'pending', attempts: 0, error: null } });
       } catch (e) {
         const attempts = row.attempts + 1;
@@ -322,18 +288,14 @@ export function drainInbound() {
   return running;
 }
 
-/** Fire and forget, used by the route after storing a call (and at start-up for calls left from before a restart) */
+/** Fire and forget: after storing a call, and at start-up */
 export function kickInbound() { drainInbound().catch((e) => console.error('whatsapp inbound:', e?.message ?? e)); }
 
 // ---------------------------------------------------------------- reading new chats automatically
 
-// A customer sends bursts ("hi" / "need a lehenga" / photo / "budget 2L"), so a chat is read once it has been quiet for
-// AUTO_READ_DELAY_MS (default 2 minutes). Reads run one at a time: Groq's on-demand tier allows 8,000 tokens a minute.
-// A read (services/extraction.js) gives the customer's open lead on that brand suggestions to accept; with no open lead it
-// starts a new lead, but only when the chat named a product or a value ("hi" alone starts nothing).
-// Off with AUTO_READ=off or without GROQ_API_KEY. Old chats from `history` are not read automatically (use "Read chat").
-// ponytail: timers live in memory, so a restart drops reads still waiting; the next message schedules the chat again, or
-// "Read chat" does it by hand. Move to a stored queue if that ever matters.
+// Customers write in bursts, so a chat is read once quiet for AUTO_READ_DELAY_MS (default 2 min). Reads run one at a time
+// (Groq: 8,000 tokens a minute). Off with AUTO_READ=off or without an LLM key. History chats are not auto-read.
+// Limitation: timers live in memory, so a restart drops pending reads; the sweep below catches them.
 const timers = new Map();
 let reads = Promise.resolve();
 
@@ -353,7 +315,7 @@ export async function drainReads() {
   await reads;
 }
 
-/** Reads one chat as the tenant's first admin (shown as the actor in History; an admin or pod lead then hands the lead to sales) */
+/** Reads one chat as the tenant's first admin (the actor shown in History) */
 export async function autoRead(conversationId) {
   const conv = await Conversation.findById(conversationId).lean();
   if (!conv || conv.status === 'archived') return null;
@@ -365,7 +327,7 @@ export async function autoRead(conversationId) {
     .sort({ updated_at: -1 }).select('_id').lean();
   try { return await extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true }); }
   catch (e) {
-    // the model side failed (limit reached, key or model wrong, Groq down): the admins hear about it, since nobody is watching an automatic read
+    // nobody watches an automatic read, so LLM failures alert the admins
     if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: /429|rate|limit|quota/i.test(e.message) ? 'The AI agent hit its limit' : 'The AI agent is failing', detail: e.message.slice(0, 250), link: '/chats' });
     throw e;
   }
@@ -373,14 +335,10 @@ export async function autoRead(conversationId) {
 
 // ---------------------------------------------------------------- the catch-up sweep (every 4 hours)
 
-// The 2-minute read above only sees NEW messages and lives in memory. The sweep is the safety net that makes reading automatic
-// whatever happened: a key added later, a restart or deploy that dropped a waiting read, chats replayed after a brand was set
-// up, a Groq outage. It needs no state of its own: a chat is "unread" when it has a message newer than its ai_read_at.
-//   1. waiting calls (a phone reply whose customer had no chat yet, a failed call) are tried again: the customer's chat may exist now
-//   2. every unread chat is read, oldest first, one at a time with a pause between (Groq's free tier allows 8,000 tokens a minute; one read a minute fits)
-// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (60000 between reads), AUTO_READ_MAX (50 chats per sweep, the rest next time).
-// ponytail: a late-arriving OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
-// Chats the AI has not read up to their last message (one company's when tenantId is given, else all)
+// Safety net for the in-memory reads: retries waiting/failed calls, then reads every chat with a message newer than
+// ai_read_at, oldest first, with a pause between (Groq's per-minute limit).
+// AUTO_READ_EVERY_HOURS (default 4), AUTO_READ_GAP_MS (default 60000), AUTO_READ_MAX (default 50 chats per sweep).
+// Limitation: a late OLD message (history sync) is not newer than ai_read_at, so it does not trigger a read by itself.
 const unreadFilter = (tenantId) => ({
   ...(tenantId ? { tenant_id: tenantId } : {}),
   status: { $ne: 'archived' }, customer_message_count: { $gt: 0 },
@@ -388,7 +346,7 @@ const unreadFilter = (tenantId) => ({
 });
 
 let sweeping = false;
-// manual: the "Read all unread chats" button. It still needs a key, but works with AUTO_READ=off (that only stops the automatic reads).
+// manual: the "Read all unread chats" button; still needs a key, but ignores AUTO_READ=off
 export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 60_000), max = Number(process.env.AUTO_READ_MAX ?? 50), tenantId = null, manual = false } = {}) {
   const out = { replayed: 0, read: 0, failed: 0, left: 0 };
   if (sweeping) return { ...out, skipped: 'a sweep is already running' };
@@ -410,10 +368,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
   } finally { sweeping = false; }
 }
 
-/**
- * The "Read all unread chats" button: answers at once with how many chats are waiting, and reads them in the background
- * (a read takes seconds and there can be dozens, so the request must not wait for them). One company's chats only.
- */
+/** The "Read all unread chats" button: answers at once with the count, reads in the background. One tenant only. */
 export async function readUnreadNow(tenantId) {
   if (!llmReady()) return { started: false, unread: 0, reason: 'GROQ_API_KEY (or GEMINI_API_KEY) is not set, so chats cannot be read yet' };
   if (sweeping) return { started: false, unread: await Conversation.countDocuments(unreadFilter(tenantId)), reason: 'A read of all chats is already running' };
@@ -422,7 +377,7 @@ export async function readUnreadNow(tenantId) {
   return { started: unread > 0, unread, reason: unread ? null : 'Every chat has been read already' };
 }
 
-/** Starts the sweep: once a minute after start-up (so a deploy never leaves chats unread for hours), then every AUTO_READ_EVERY_HOURS */
+/** Runs the sweep a minute after start-up, then every AUTO_READ_EVERY_HOURS */
 export function startAutoReadSweep() {
   if (process.env.AUTO_READ === 'off') return;
   const run = () => sweepUnread().then((r) => console.log('auto read sweep:', JSON.stringify(r))).catch((e) => console.error('auto read sweep:', e?.message ?? e));
@@ -438,10 +393,10 @@ const safeEqual = (a, b) => {
 };
 
 /**
- * Is this call really from Meta / our provider? One of these must be set in api/.env, or the webhook refuses everything:
- *   WA_APP_SECRET    Meta's app secret: every call carries X-Hub-Signature-256 = HMAC-SHA256 of the raw body (direct Cloud API)
- *   WA_WEBHOOK_KEY   a long random key put in the webhook URL as ?key=... (for providers that forward without Meta's signature)
- * Returns null when the call is allowed, else the reason.
+ * Meta webhook auth; one must be set or everything is refused:
+ *   WA_APP_SECRET   checks X-Hub-Signature-256 (HMAC-SHA256 of the raw body)
+ *   WA_WEBHOOK_KEY  a random ?key=... in the URL, for providers that forward without Meta's signature
+ * Returns null when allowed, else the reason.
  */
 export function checkCaller({ rawBody, signature, key }, env = process.env) {
   const secret = env.WA_APP_SECRET, urlKey = env.WA_WEBHOOK_KEY;
@@ -457,9 +412,8 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
 // ---------------------------------------------------------------- accepting the AI's suggestions
 
 /**
- * Accepts every pending AI suggestion (the "Accept all" button), or only those of runs older than olderThanHours (the automatic
- * pass: a person has had that long to review, after that the AI's values are saved). Goes through decide(), so each value is an
- * ordinary lead edit with the chat as its source, and ones that no longer fit are marked failed. One company's when tenantId is given.
+ * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
+ * (the automatic pass). One tenant when tenantId is given.
  */
 export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0 } = {}) {
   const out = { runs: 0, applied: 0, failed: 0 };
@@ -468,14 +422,14 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
     'suggestions.status': 'pending',
     ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
   }).select('_id tenant_id conversation_id suggestions').lean();
-  const scopes = new Map();                                                                  // one admin scope per company
+  const scopes = new Map();                                                                  // one admin scope per tenant
   for (const r of runs) {
     try {
       const key = String(r.tenant_id);
       if (!scopes.has(key)) { const a = await User.findOne({ tenant_id: r.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 }); scopes.set(key, a ? await loadScope(a) : null); }
       if (!scopes.get(key)) continue;
-      // with a confidence bar (the automatic pass) only values the model was sure of AND whose quote really is in the chat are saved;
-      // the rest stay pending for a person. ponytail: such runs are looked at again every pass, cheap while there are few of them.
+      // with a confidence bar, only confident values whose quote really is in the chat are saved; the rest stay pending.
+      // Limitation: such runs are re-checked every pass; cheap while there are few.
       let want = {};
       if (minConfidence > 0) {
         const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
@@ -491,9 +445,8 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
 }
 
 /**
- * Every 15 minutes: save the AI's suggestions nobody reviewed within AUTO_ACCEPT_AFTER_HOURS (default 3), but only the ones the model
- * was at least AUTO_ACCEPT_MIN_CONFIDENCE (default 0.8) sure of and whose quote is really in the chat. AUTO_ACCEPT=off stops it.
- * The "Accept all AI changes" button is a person's decision and takes everything.
+ * Every 15 minutes: saves suggestions unreviewed for AUTO_ACCEPT_AFTER_HOURS (default 3) with confidence at least
+ * AUTO_ACCEPT_MIN_CONFIDENCE (default 0.8) and a verified quote. AUTO_ACCEPT=off stops it.
  */
 export function startAutoAccept() {
   if (process.env.AUTO_ACCEPT === 'off') return;

@@ -1,4 +1,4 @@
-// Customisations with versioned corrections (PLAN §5.17) and dispatches with the weekly view (PLAN §5.19).
+// Customisations with versioned corrections, and dispatches with the weekly view.
 import { MEASUREMENT_KEYS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { DISPATCH_STATUSES, ORDER_STAGES } from '../lib/constants.js';
@@ -37,7 +37,7 @@ async function makeCurrent(session, scope, order, item, doc, event) {
 
 /**
  * A correction: body { kind, values: { waist: 29, ... } (null clears), reason, source? }
- * Spec changes once the order is at Spec locked or later need a pod lead (spec Q7): from sales they wait as a draft for approval.
+ * Spec changes at Spec locked or later need a pod lead: from sales they wait as a draft for approval.
  * A measurement correction always needs the customer to sign off again.
  */
 export async function createVersion(scope, orderId, itemId, body = {}) {
@@ -94,8 +94,7 @@ export async function approveVersion(scope, customisationId) {
     const currentId = doc.kind === 'spec' ? item.current_spec_id : item.current_measurements_id;
     if (String(currentId) === String(doc._id) || doc.approved_by) throw conflict('This version is already approved');
     if (doc.status !== 'draft') throw conflict('Only a proposed change can be approved');
-    // the proposal was a snapshot of the spec when it was made; another change may have been approved since.
-    // Apply only the fields this proposal changed on top of what is current now, so no approved change is lost.
+    // apply only this proposal's changed fields on top of the current spec, so a change approved since is not lost
     const current = await Customisation.findById(currentId).session(session).lean();
     const values = { ...(current?.values ?? {}) };
     for (const k of doc.changed_fields) { if (doc.values[k] === undefined) delete values[k]; else values[k] = doc.values[k]; }
@@ -106,7 +105,7 @@ export async function approveVersion(scope, customisationId) {
   });
 }
 
-/** The customer confirmed the current measurements in writing (spec §4, Customer sign off*) */
+/** The customer confirmed the current measurements in writing */
 export async function signOff(scope, customisationId, body = {}) {
   return withTransaction(async (session) => {
     const doc = await Customisation.findOne({ _id: id(customisationId, 'customisation id'), tenant_id: scope.tenantId }).session(session).lean();
@@ -231,14 +230,13 @@ export async function updateDispatch(scope, dispatchId, body = {}) {
       event: { type: corrected ? 'dispatch.corrected' : 'dispatch.updated',
         changes: [...changes, ...(deliver ? [{ field: 'stage', scope: 'order', old: 'Dispatched', new: 'Delivered' }] : [])], reason, data: { dispatch_id: d._id, shipment_no: d.shipment_no } },
     });
-    // e-mail the team: the order is closed when this delivery completes it, otherwise the shipment's new status
     if (deliver) await mailOrderClosed(session, { order, dispatch: d });
     else if (changes.some((c) => c.field === 'dispatch.status')) await mailDispatch(session, { order, dispatch: d, what: 'status' });
     return d;
   });
 }
 
-/** PLAN §5.19: per brand counts, the week's shipments, late ones, and every correction made that week */
+/** Per brand counts, the week's shipments, late ones, and every correction made that week */
 export async function weeklyDispatches(scope, { week, brand } = {}) {
   const w = isoWeek(week);
   const filter = { tenant_id: scope.tenantId, ...scope.brandFilter(), dispatch_date: { $gte: w.from, $lte: w.to } };

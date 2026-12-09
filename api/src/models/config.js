@@ -1,4 +1,4 @@
-// What to capture and what is required when: field_defs, brand_templates, required_rules, counters (PLAN §5.13, §5.15)
+// What to capture and what is required when: field_defs, brand_templates, required_rules, counters
 import mongoose from 'mongoose';
 import { FIELD_SCOPES, FIELD_TYPES, LEVELS } from '../lib/constants.js';
 import { ActorSchema, ChangeSchema, Mixed, ObjectId, Schema, baseOptions, tenantRef } from './common.js';
@@ -52,7 +52,7 @@ const BrandTemplateSchema = new Schema({
 }, baseOptions('brand_templates'));
 BrandTemplateSchema.index({ tenant_id: 1, key: 1 }, { unique: true });
 
-// spec §5.5 "Set Required": Brand + Record + Stage + Field -> level. No rule = the field is hidden for that brand.
+// "Set Required": Brand + Record + Stage + Field -> level. No rule = the field is hidden for that brand.
 const RequiredRuleSchema = new Schema({
   tenant_id: tenantRef,
   brand_id: { type: ObjectId, ref: 'Brand', required: true },
@@ -72,7 +72,7 @@ const CounterSchema = new Schema({
   seq: { type: Number, default: 0 },
 }, { collection: 'counters', versionKey: false });
 
-// Settings changes that are not on a lead or order (required rules, ...). Spec §5.5: every rule change is logged.
+// Settings changes that are not on a lead or order (required rules, ...).
 const AuditLogSchema = new Schema({
   tenant_id: tenantRef,
   actor: { type: ActorSchema, required: true },

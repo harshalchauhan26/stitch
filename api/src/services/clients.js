@@ -1,4 +1,4 @@
-// Clients: one per real person, identified by phone (PLAN §5.6)
+// Clients: one per real person, identified by phone
 import { badRequest } from '../lib/errors.js';
 import { requirePhone } from '../lib/normalise.js';
 import { oneOf, str } from '../lib/validate.js';
@@ -25,7 +25,7 @@ export function clientInput(body = {}) {
 
 /**
  * Finds the client by phone or creates them. An existing client is reused: empty details are filled in,
- * different ones are never overwritten but returned as warnings (PLAN §7.1 step 2).
+ * different ones are never overwritten but returned as warnings.
  */
 export async function findOrCreateClient(scope, body, session) {
   const phone = requirePhone(body?.phone, 'Phone');
@@ -47,7 +47,7 @@ export async function findOrCreateClient(scope, body, session) {
   return { client: existing, created: false, warnings };
 }
 
-/** Clients a member can see: those with a lead or conversation in one of their brands (PLAN §5.6) */
+/** Clients a member can see: those with a lead or conversation in one of their brands */
 export async function visibleClientIds(scope) {
   if (scope.isAdmin) return null;
   const f = { tenant_id: scope.tenantId, ...scope.brandFilter() };

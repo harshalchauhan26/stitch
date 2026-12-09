@@ -1,8 +1,5 @@
-// Chat -> lead through the real API and a real MongoDB, with a MOCKED model (needs the local replica set: npm run mongo:dev).
-// setLlm() replaces the Groq call with a function that returns a canned JSON answer, so these tests need no key and no network,
-// and they check everything around the model: the prompt that is built, the lead that is created, the suggestions and exceptions,
-// accept / dismiss through the normal lead edit (with the chat as the source), duplicate-purchase and scope guards, and how
-// model problems (no key, invalid JSON) are reported. A live Groq run is a manual check, see docs/wp-groq.md.
+// Chat -> lead through the real API and MongoDB, with the model mocked by setLlm() (no key, no network).
+// Covers the prompt, lead creation, suggestions and exceptions, accept / dismiss, scope guards and model errors.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { setLlm } from '../src/services/llm.js';

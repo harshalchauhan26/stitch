@@ -1,24 +1,13 @@
-// Copies a brand's active Shopify products into Stitch's own product catalogue (products collection).
-//
-// Shopify is the source of truth for the products it sends. The sync:
-//   - creates a product Stitch does not have yet, updates one it has, and leaves unchanged ones alone
-//   - deactivates a synced product that is no longer active in Shopify (never deletes: old leads and orders still point to it)
-//   - never touches products someone typed in by hand, EXCEPT when a Shopify product has the same SKU: then that product is
-//     "adopted" (linked to Shopify) instead of creating a duplicate
-//   - reports everything it could not use in an `exceptions` list, with the reason, instead of silently skipping it
-// It is safe to run again and again: running it twice in a row changes nothing the second time.
-//
-// How a Shopify product becomes a Stitch product (one Stitch product per Shopify product, not one per variant):
-//   name = title        SKU = the first variant's SKU, or the product handle when no variant has one
-//   price = the LOWEST variant price (in paise)        category = product type        picture = the main image
-//   lead time = the brand's default production days, set only when the product is first created
+// Copies a brand's active Shopify products into the product catalogue. Idempotent. One product per Shopify product:
+// SKU = first variant SKU (else handle), price = lowest variant price. Products gone from Shopify are deactivated, never
+// deleted (old leads point to them). A hand-typed product with the same SKU is adopted instead of duplicated.
 import { notFound } from '../lib/errors.js';
 import { AuditLog, Brand, Product, User } from '../models/index.js';
 import { alertAdmins } from './alerts.js';
 import { actorFor, loadScope, requireBrand } from './scope.js';
 import { listActiveProducts } from './shopify.js';
 
-// "1800.00" -> 180000 paise. Anything that is not a plain, non-negative number gives null.
+// "1800.00" -> 180000 paise; anything else -> null
 const toPaise = (v) => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
@@ -30,12 +19,12 @@ export async function syncProducts(scope, brandId) {
   const brand = await Brand.findOne({ _id: brandId, tenant_id: scope.tenantId }).lean();
   if (!brand) throw notFound('Brand');
 
-  const fetched = await listActiveProducts(brand);                              // may throw: not connected / Shopify error
+  const fetched = await listActiveProducts(brand);
   const mine = await Product.find({ tenant_id: scope.tenantId, brand_id: brand._id });
   const byShopifyId = new Map(mine.filter((p) => p.shopify_product_id).map((p) => [p.shopify_product_id, p]));
   const bySku = new Map(mine.map((p) => [p.sku, p]));
-  const seen = new Set();                    // Shopify ids that came back, even ones we could not use: they still exist in Shopify
-  const usedSkus = new Set();                // SKUs taken during this run: two Shopify products must not claim the same one
+  const seen = new Set();                    // every Shopify id returned, even unusable ones: they still exist in Shopify
+  const usedSkus = new Set();                // two Shopify products must not claim the same SKU
   const r = { created: 0, updated: 0, unchanged: 0, deactivated: 0, exceptions: [] };
   const skip = (p, code, reason, sku = null) => r.exceptions.push({ code, shopify_id: p.id, title: p.title ?? null, sku, reason });
 
@@ -50,7 +39,6 @@ export async function syncProducts(scope, brandId) {
     if (!prices.length) { skip(p, 'bad_price', 'No variant has a readable price', sku); continue; }
     if (usedSkus.has(sku)) { skip(p, 'duplicate_sku', `SKU ${sku} is already used by another Shopify product in this sync`, sku); continue; }
 
-    // find the Stitch product this belongs to: by its Shopify id, else a hand-typed one with the same SKU
     let doc = byShopifyId.get(String(p.id)) ?? null;
     const holder = bySku.get(sku);
     if (holder && holder !== doc) {
@@ -75,7 +63,7 @@ export async function syncProducts(scope, brandId) {
     r.updated++;
   }
 
-  // a synced product that Shopify no longer lists as active: switch it off (hand-typed products have no Shopify id, so they are left alone)
+  // hand-typed products have no Shopify id and are left alone
   for (const doc of mine) {
     if (doc.shopify_product_id && doc.active && !seen.has(doc.shopify_product_id)) { doc.active = false; await doc.save(); r.deactivated++; }
   }
@@ -88,8 +76,8 @@ export async function syncProducts(scope, brandId) {
 }
 
 /**
- * Syncs every brand that has a Shopify connection (SHOPIFY_<CODE>_DOMAIN and _TOKEN in the environment), as that company's first admin.
- * A brand without a connection is skipped quietly; a Shopify failure tells the admins (once an hour) and moves on to the next brand.
+ * Syncs every brand with SHOPIFY_<CODE>_DOMAIN and _TOKEN set, as the tenant's first admin.
+ * A Shopify failure alerts the admins and moves on to the next brand.
  */
 export async function syncAllBrands() {
   const out = { brands: 0, created: 0, updated: 0, failed: 0 };
@@ -109,7 +97,7 @@ export async function syncAllBrands() {
   return out;
 }
 
-/** Fetches the products again every SHOPIFY_SYNC_EVERY_HOURS (default 6), and once a minute after start-up. SHOPIFY_SYNC=off stops it. */
+/** Syncs a minute after start-up, then every SHOPIFY_SYNC_EVERY_HOURS (default 6). SHOPIFY_SYNC=off stops it. */
 export function startAutoProductSync() {
   if (process.env.SHOPIFY_SYNC === 'off') return;
   const run = () => syncAllBrands().then((r) => { if (r.brands || r.failed) console.log('auto product sync:', JSON.stringify(r)); }).catch((e) => console.error('auto product sync:', e?.message ?? e));

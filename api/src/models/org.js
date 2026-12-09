@@ -1,4 +1,4 @@
-// Organisation: tenants, users, teams, brands, WhatsApp accounts (PLAN §4, §5.1-5.5)
+// Organisation: tenants, users, teams, brands, WhatsApp accounts
 import mongoose from 'mongoose';
 import { DEFAULT_LEAD_PIPELINE, ROLES, STAGE_TYPES } from '../lib/constants.js';
 import { ObjectId, Schema, baseOptions, tenantRef, whenString } from './common.js';
@@ -43,7 +43,7 @@ const StageSchema = new Schema({
   type: { type: String, enum: STAGE_TYPES, required: true },
 }, { _id: false });
 
-// *_key fields are normalised copies used only for the duplicate checks (PLAN §4.2)
+// *_key fields are normalised copies used only for the duplicate checks
 const BrandSchema = new Schema({
   tenant_id: tenantRef,
   code: { type: String, required: true, uppercase: true, trim: true },
@@ -61,7 +61,7 @@ const BrandSchema = new Schema({
     currency: { type: String, default: 'INR' },
     production_days: { type: Number, default: null },
     transit_days: { type: Number, default: null },
-    won_requires_payment_received: { type: Boolean, default: false },   // spec Q1, per brand
+    won_requires_payment_received: { type: Boolean, default: false },
   },
   status: { type: String, enum: ['active', 'archived'], default: 'active' },
   onboarded_by: { type: ObjectId, ref: 'User' },

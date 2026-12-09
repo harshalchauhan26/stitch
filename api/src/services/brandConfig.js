@@ -1,4 +1,4 @@
-// Per-brand setup done by the agency at onboarding: the lead pipeline and the brand's own custom fields.
+// Per-brand setup: the lead pipeline and the brand's own custom fields.
 import { CORE_FIELDS, GATE_FIELDS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { ORDER_STAGES } from '../lib/constants.js';
@@ -11,7 +11,7 @@ import { actorFor } from './scope.js';
 
 const LEVEL_RANK = { optional: 0, needed: 1, blocking: 2 };
 export const CUSTOM_TYPES = ['text', 'longtext', 'number', 'currency', 'date', 'select', 'bool', 'url'];
-export const CUSTOM_LEVELS = ['optional', 'needed'];        // custom fields never block a stage (CEO, 20 Oct)
+export const CUSTOM_LEVELS = ['optional', 'needed'];        // custom fields never block a stage
 
 async function brandOr404(scope, brandId, session) {
   const b = await Brand.findOne({ _id: brandId, tenant_id: scope.tenantId }).session(session ?? null);
@@ -20,17 +20,13 @@ async function brandOr404(scope, brandId, session) {
 }
 
 /**
- * Replaces the brand's lead pipeline. body.stages: [{ name, type: open|won|lost, from?: old name when renaming }]
- * - a renamed stage keeps its leads and rules; the won and lost stages always map to the new won and lost stages
- * - a removed stage that has leads is refused, unless moveLeadsTo is given: then its leads are moved to that stage in the
- *   same transaction (one history entry per lead, source "system"). The rules of a removed stage move to the nearest stage that is kept
- * moveLeadsTo = the NAME of an open stage of the NEW pipeline (a renamed stage is given by its new name). It cannot be a won or
- * lost stage: those create an order or need a reason, so leads are never pushed into them like this.
+ * Replaces the brand's lead pipeline. input: [{ name, type: open|won|lost, from?: old name when renaming }]
+ * A renamed stage keeps its leads and rules. Removing a stage that has leads is refused unless moveLeadsTo (an OPEN stage
+ * of the new pipeline; won/lost need an order or a reason) is given. A removed stage's rules move to the nearest kept stage.
  */
 export async function updatePipeline(scope, brandId, input, moveLeadsTo) {
   const wanted = validatePipeline(input);
-  // Where the leads of a removed stage go. Checked first, so a wrong target is refused even if no stage needs emptying.
-  // (A removed stage can never be the target: removed stages are not in the new pipeline.)
+  // checked first, so a wrong target is refused even if no stage needs emptying
   const asked = moveLeadsTo === undefined || moveLeadsTo === null || String(moveLeadsTo).trim() === '' ? null : String(moveLeadsTo).trim();
   const moveTo = asked && wanted.find((s) => s.name.toLowerCase() === asked.toLowerCase());
   if (asked && !moveTo) throw badRequest(`"${asked}" is not a stage of the new pipeline, so leads cannot be moved there`);
@@ -51,7 +47,6 @@ export async function updatePipeline(scope, brandId, input, moveLeadsTo) {
     let busy = [];                                       // the removed stages that still have leads: [{ _id: stage, n: how many }]
     if (removed.length) {
       busy = await Lead.aggregate([{ $match: { tenant_id: brand.tenant_id, brand_id: brand._id, stage_type: 'open', stage: { $in: removed } } }, { $group: { _id: '$stage', n: { $sum: 1 } } }]).session(session);
-      // no target given: refuse, as before
       if (busy.length && !moveTo) throw conflict(`Move these leads before removing their stage: ${busy.map((b) => `${b.n} in ${b._id}`).join(', ')}`, { code: 'stage_not_empty', stages: busy.map((b) => ({ stage: b._id, leads: b.n })) });
     }
     // rules of a removed stage go to the nearest kept stage before it (or after it, or the first stage)
@@ -61,8 +56,8 @@ export async function updatePipeline(scope, brandId, input, moveLeadsTo) {
       const kept = [...old.open.slice(0, i).reverse(), ...old.open.slice(i + 1)].find((o) => rename.has(o));
       return kept ? rename.get(kept) : wanted.find((s) => s.type === 'open').name;
     };
-    // rules: work out every rule's new stage from its OLD stage in one pass, then rewrite them together, so renames that
-    // chain or swap (A->B, B->A) cannot be applied twice; two rules landing on the same stage+field keep the stronger level
+    // every rule's new stage is computed from its OLD stage in one pass, so chained or swapped renames (A->B, B->A) are not
+    // applied twice; two rules landing on the same stage+field keep the stronger level
     const oldRules = await RequiredRule.find({ brand_id: brand._id, record_type: 'lead' }).session(session).lean();
     const moved = new Map();
     for (const r of oldRules) {
@@ -87,10 +82,8 @@ export async function updatePipeline(scope, brandId, input, moveLeadsTo) {
       await Lead.updateMany({ brand_id: brand._id, stage: tmp(i) }, { $set: { stage: to } }, { session });
       await Lead.updateMany({ brand_id: brand._id, stage_before_lost: tmp(i) }, { $set: { stage_before_lost: to } }, { session });
     }
-    // Move the leads of the removed stages to the chosen stage. This runs AFTER the renames above, so the chosen stage already
-    // has its new name, and the leads of the removed stages still carry their old stage names (the renames did not touch them).
-    // Each lead goes through commitWrite like any other change: version check plus one history entry, written by "system".
-    // The leads' gap counts are recounted by the route right after this transaction commits (services/recount.js).
+    // Runs AFTER the renames, so moveTo already has its new name. Each lead goes through commitWrite (version check + history).
+    // Gap counts are recounted by the route after the transaction commits.
     if (busy.length) {
       const stuck = await Lead.find({ tenant_id: brand.tenant_id, brand_id: brand._id, stage_type: 'open', stage: { $in: removed } }).session(session).lean();
       for (const lead of stuck) {
@@ -105,7 +98,7 @@ export async function updatePipeline(scope, brandId, input, moveLeadsTo) {
     const before = old.stages;
     brand.lead_pipeline = pipelineOf({ lead_pipeline: wanted }).stages;
     await brand.save({ session });
-    const movedNote = busy.length ? { to: moveTo.name, from: busy.map((b) => ({ stage: b._id, leads: b.n })) } : undefined;   // noted in the settings log
+    const movedNote = busy.length ? { to: moveTo.name, from: busy.map((b) => ({ stage: b._id, leads: b.n })) } : undefined;
     await AuditLog.create([{ tenant_id: scope.tenantId, actor: actorFor(scope, brand._id), action: 'pipeline.changed', target_type: 'brand', target_id: brand._id, data: { before, after: brand.lead_pipeline, moved: movedNote } }], { session });
     return pipelineOf(brand).stages;
   });
@@ -134,7 +127,7 @@ export async function brandFields(scope, brandId) {
   return {
     pipeline: p.stages,
     fields: used,
-    // fields this brand does not ask for (standard ones it never used, and any it removed, its own included): can be added back
+    // fields this brand does not use: can be added back
     available: defs.filter((d) => !ruleOf.has(d.key) && d.active).map(dto).sort((a, b) => a.label.localeCompare(b.label)),
   };
 }

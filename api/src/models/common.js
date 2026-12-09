@@ -18,7 +18,7 @@ export const tenantRef = { type: ObjectId, ref: 'Tenant', required: true, index:
 // A unique index that only applies when the value is present (Instagram handle, AWB, transaction ref, ...)
 export const whenString = (field) => ({ partialFilterExpression: { [field]: { $type: 'string' } } });
 
-// The actor block copied onto every event, so reports stay right after people change teams (PLAN §8.2)
+// The actor block copied onto every event, so reports stay right after people change teams
 export const ActorSchema = new Schema({
   user_id: { type: ObjectId, ref: 'User' },
   name: String,

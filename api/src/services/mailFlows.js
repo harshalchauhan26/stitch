@@ -1,14 +1,5 @@
-// Mail workflows: WHEN the team gets an e-mail and WHAT it says. Each function is called inside the transaction of the
-// change it announces and only queues rows (services/mail.js sends them afterwards).
-//
-//   order.opened            a lead is Won and its order is created            (services/conversion.js)
-//   payment.due             a payment is recorded or set as pending / link sent (services/payments.js)
-//   customisation.*         a spec or measurement change, proposal, approval, customer sign-off (services/fulfilment.js)
-//   dispatch.*              a shipment is created or its status changes        (services/fulfilment.js)
-//   order.closed            every shipment is delivered, so the order is Delivered (services/fulfilment.js)
-//
-// Who gets it: every active member of the teams that handle the brand; when no team handles it, the admins.
-// Customers are never e-mailed from here.
+// Team e-mails: when they go out and what they say. Called inside the change's transaction; only queues rows (mail.js sends).
+// Recipients: active members of the teams handling the brand, else the admins. Customers are never e-mailed from here.
 import mongoose from 'mongoose';
 import { Brand, Client, Team, User } from '../models/index.js';
 import { queueMails } from './mail.js';
@@ -33,9 +24,8 @@ export async function teamRecipients(session, tenantId, brandId) {
 }
 
 /**
- * Queues one mail per recipient. lines: the body, one entry per line (null / false entries are dropped).
- * A mistake in a mail must never undo the order or payment it is about, so anything that is not a database error is
- * logged and skipped. Database errors are passed on: inside a transaction they have to reach the retry logic.
+ * Queues one mail per recipient; lines with null / false are dropped. A mail bug must never undo the change it announces,
+ * so non-database errors are logged and skipped; database errors are rethrown for the transaction's retry logic.
  */
 export async function notifyTeam(session, { tenantId, brandId, brand, type, subject, lines, ref = {}, path = null }) {
   try {

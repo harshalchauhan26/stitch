@@ -1,4 +1,4 @@
-// Leads, gaps (the to-do list) and the audit trail (PLAN §7-9, §14)
+// Leads, gaps (the to-do list) and the audit trail
 import { Router } from 'express';
 import { badRequest } from '../lib/errors.js';
 import { id, int, oneOf, str, todayIso } from '../lib/validate.js';
@@ -129,7 +129,7 @@ leadsRouter.post('/leads/:id/undo/:eventId', async (req, res) => {
   res.json(await view(req, req.params.id));
 });
 
-/** The to-do list: every open gap on every open lead the caller can see, blocking first, then nearest event (spec §5.1) */
+/** The to-do list: every open gap on every open lead the caller can see, blocking first, then nearest event */
 leadsRouter.get('/gaps', async (req, res) => {
   const q = req.query;
   const filter = { tenant_id: req.scope.tenantId, stage_type: 'open', ...req.scope.brandFilter() };   // not the cached count: always the live answer

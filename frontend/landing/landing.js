@@ -7,7 +7,7 @@ document.querySelectorAll('.fq button').forEach(function(b){b.addEventListener('
  var item=b.closest('.fq'),open=item.classList.contains('open');
  document.querySelectorAll('.fq').forEach(function(f){f.classList.remove('open');f.querySelector('button').setAttribute('aria-expanded','false');f.querySelector('[role=region]').setAttribute('aria-hidden','true')});
  if(!open){item.classList.add('open');b.setAttribute('aria-expanded','true');item.querySelector('[role=region]').setAttribute('aria-hidden','false')}})});
-// The demo form posts to the Stitch API (POST /api/enquiries); an admin reads the answers in the app
+// The demo form posts to the Stitch API (POST /api/enquiries)
 var API=import.meta.env.VITE_API_URL||'/api';
 document.getElementById('lead').addEventListener('submit',function(e){
  e.preventDefault();

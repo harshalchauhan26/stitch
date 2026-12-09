@@ -1,19 +1,13 @@
-// Reading money and body measurements the way people write them in chats. Pure (no database), unit tested in tests/amounts.test.js.
-//
-// Why this exists: the AI is told to answer in plain numbers (prompt: rupees, inches), but models slip ("2.5 lakh", "70k", "5'4"").
-// A wrong number here is worse than a refused one (a quote of ₹2,500 instead of ₹2,50,000 looks fine on screen), so the rule
-// is: understand the clear cases exactly, and return null for anything ambiguous so the normal check refuses it with a message.
-// A person reviews every value before it is saved, so a refusal costs one click, a wrong number could cost a customer.
+// Reads money and body measurements the way people write them in chats ("2.5 lakh", "70k", "5'4").
+// A wrong number is worse than a refused one, so clear cases are read exactly and anything ambiguous returns null.
 
 export const CM_PER_IN = 2.54;
-const quarter = (n) => Math.round(n * 4) / 4;      // tailors work in quarter inches (spec A11)
+const quarter = (n) => Math.round(n * 4) / 4;      // tailors work in quarter inches
 
 // Indian and international ways to say a multiple. "m" alone is left out on purpose: it could mean metres or minutes.
 const MULTIPLIER = { crore: 1e7, crores: 1e7, cr: 1e7, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, l: 1e5, thousand: 1e3, k: 1e3, million: 1e6, mn: 1e6 };
 
-// The currency is read from the amount itself, never from where the lead is: "$12200" is USD, a rupee sign / "Rs" / "rupees" is
-// INR, "£950" GBP, "€80" EUR, "AED 900" AED. A price can be in dollars or rupees whatever the customer's country is.
-// (The symbols are the currencies in the `currency` field's list in catalogue.js.)
+// The currency is read from the amount itself, never from the lead's country. Codes match the `currency` field in catalogue.js.
 const CURRENCIES = [
   ['INR', /₹|\brs\.?|\binr\b|\brupees?\b/i],
   ['USD', /\bus\$|\$|\busd\b|\bdollars?\b/i],

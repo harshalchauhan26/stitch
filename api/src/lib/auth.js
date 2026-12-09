@@ -1,4 +1,4 @@
-// Password hashing (scrypt) + signed tokens (HS256 JWT) using only node:crypto. Same as the prototype backend.
+// Password hashing (scrypt) + signed tokens (HS256 JWT) using only node:crypto.
 import crypto from 'node:crypto';
 
 const secret = () => {

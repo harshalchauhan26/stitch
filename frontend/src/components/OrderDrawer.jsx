@@ -17,7 +17,7 @@ export default function OrderDrawer({ id, onClose, onChanged }) {
   const { say, user } = useApp();
   const [o, setO] = useState(null);
   const [error, setError] = useState(null);
-  const [defs, setDefs] = useState({});                   // the brand's field defs by key (labels, types, options)
+  const [defs, setDefs] = useState({});                   // the brand's field defs by key
   const [versions, setVersions] = useState({});           // item id -> all customisation versions
   const [dispatches, setDispatches] = useState([]);
   const [blockers, setBlockers] = useState(null);
