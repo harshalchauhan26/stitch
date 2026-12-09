@@ -24,6 +24,8 @@ const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.ur
 // How much chat text one read sends (about 10k tokens). A longer chat keeps its opening lines and its newest lines.
 const maxChars = () => Number(process.env.EXTRACT_MAX_CHARS) || 40_000;
 const HEAD_LINES = 8;                       // the opening: product link, first ask
+const OVERLAP = 4;                          // messages repeated at the start of the next part, so an answer keeps its question
+const maxParts = () => Number(process.env.EXTRACT_MAX_PARTS) || 8;
 
 // Values that are not literally in the chat (worked out from other numbers) can never be confident or auto-accepted.
 const DERIVED_MAX_CONFIDENCE = 0.5;
@@ -160,13 +162,62 @@ export function schemaText(fill) {
 const activeItems = (lead) => (lead.items || []).filter((i) => !i.removed_at);
 const rupees = (p) => (p == null ? null : p / 100);
 
+const lineOf = (m, readUpTo) => `${readUpTo != null && m.idx > readUpTo ? 'NEW ' : ''}[${m.idx}] ${m.role.toUpperCase()} (${m.sender ?? '?'}): ${m.text || ''}${m.media ? ` <${m.media}>` : ''}`;
+
 /**
- * system = guide + fillable fields + catalogue; user = what is already known + the numbered chat.
- * Chat lines look like `[12] CUSTOMER (+91 ...): text`; the number becomes source_message_id. Lines after readUpTo (the last
- * line an earlier read saw) are marked NEW. A chat longer than maxChars() keeps its first HEAD_LINES and as many of the newest
- * lines as fit; the gap is stated, never silent. Returns { system, user, read, truncated, lastIdx }.
+ * The chat in parts that each fit maxChars(), each starting OVERLAP messages before the previous one ended, so the whole chat
+ * is read and nothing is cut from the start. A re-read (readUpTo set) reads only the parts with new lines: what the earlier
+ * ones said is in "Already known". More than maxParts() parts: the first and the newest are read and the gap is counted.
+ * -> { parts, skipped } (skipped = messages in no part)
  */
-export function buildPrompt({ rb, fill, client, lead, products, linked = [], messages, today, readUpTo = null }) {
+export function chatParts(messages, readUpTo = null) {
+  const budget = maxChars();
+  const parts = [];
+  for (let start = 0; start < messages.length;) {
+    let end = start, used = 0;
+    while (end < messages.length && (end === start || used + lineOf(messages[end], readUpTo).length + 1 <= budget)) used += lineOf(messages[end++], readUpTo).length + 1;
+    parts.push(messages.slice(start, end));
+    if (end >= messages.length) break;
+    start = Math.max(end - OVERLAP, start + 1);
+  }
+  let read = readUpTo == null ? parts : parts.filter((p) => p.some((m) => m.idx > readUpTo));
+  if (!read.length) read = parts.slice(-1);
+  if (read.length > maxParts()) read = [read[0], ...read.slice(-(maxParts() - 1))];
+  const seen = new Set(read.flat().map((m) => m.idx));
+  const skipped = readUpTo == null ? messages.filter((m) => !seen.has(m.idx)).length : 0;
+  return { parts: read.length ? read : [[]], skipped };
+}
+
+/**
+ * The answers of a chat read in parts, as one answer. Each part numbers the products it adds after the lead's own
+ * (existing) items; those numbers are moved to the product's place in the merged list. Products and unmapped words once.
+ */
+export function mergeAnswers(outs, existing = 0) {
+  if (outs.length === 1) return outs[0];
+  const key = (n) => String(n?.product ?? n?.sku ?? '').trim().toLowerCase();
+  const items = [], suggestions = [], seen = new Set();
+  for (const o of outs) {
+    const local = (Array.isArray(o?.new_items) ? o.new_items : []).map((n) => {
+      let at = items.findIndex((x) => key(x) === key(n));
+      if (at < 0) { items.push(n); at = items.length - 1; }
+      return at;
+    });
+    for (const s of Array.isArray(o?.suggestions) ? o.suggestions : []) {
+      const n = Number(s?.item);
+      suggestions.push(n > existing && local[n - existing - 1] != null ? { ...s, item: existing + 1 + local[n - existing - 1] } : s);
+    }
+  }
+  const unmapped = outs.flatMap((o) => (Array.isArray(o?.unmapped) ? o.unmapped : [])).filter((u) => { const k = String(u?.text ?? '').trim().toLowerCase(); return k && !seen.has(k) && seen.add(k); });
+  return { suggestions, new_items: items, unmapped };
+}
+
+/**
+ * system = guide + fillable fields + catalogue; user = what is already known + the numbered chat (or one part of it:
+ * part = { n, of, from, to }). Chat lines look like `[12] CUSTOMER (+91 ...): text`; the number becomes source_message_id.
+ * Lines after readUpTo (the last line an earlier read saw) are marked NEW. Over maxChars() (one huge message, as chatParts
+ * splits the rest) it keeps the first HEAD_LINES and the newest lines and states the gap. -> { system, user, read, truncated, lastIdx }
+ */
+export function buildPrompt({ rb, fill, client, lead, products, linked = [], messages, today, readUpTo = null, part = null }) {
   const items = activeItems(lead);
   // the item numbers here (1, 2 ...) are the ones the model must use when it answers about an item
   const known = {
@@ -176,7 +227,7 @@ export function buildPrompt({ rb, fill, client, lead, products, linked = [], mes
     items: items.map((i, n) => ({ item: n + 1, product: i.product, quantity: i.quantity, wearer: i.wearer, unit_price_rupees: rupees(i.unit_price), fields: i.fields ?? {} })),
   };
   const fresh = (m) => readUpTo != null && m.idx > readUpTo;
-  const lines = messages.map((m) => `${fresh(m) ? 'NEW ' : ''}[${m.idx}] ${m.role.toUpperCase()} (${m.sender ?? '?'}): ${m.text || ''}${m.media ? ` <${m.media}>` : ''}`);
+  const lines = messages.map((m) => lineOf(m, readUpTo));
   const budget = maxChars();
   let shown;
   if (lines.join('\n').length <= budget) shown = lines;
@@ -193,7 +244,8 @@ export function buildPrompt({ rb, fill, client, lead, products, linked = [], mes
   const sent = new Set(linked.map((p) => p.sku));                    // products whose page link the customer pasted: certainly what they mean
   const catalogue = products.slice(0, 30).map((p) => `${p.sku} | ${p.name} | ${rupees(p.base_price) ?? '-'}${sent.has(p.sku) ? ' | LINK SENT BY CUSTOMER' : ''}`).join('\n');
   const system = `${GUIDE}\n\n## Fields you may fill\n${schemaText(fill)}\n\n## Product catalogue (sku | name | price in rupees). A product marked LINK SENT BY CUSTOMER is the exact one they linked: use its sku\n${catalogue || '(none)'}`;
-  const note = readUpTo != null && messages.some(fresh) ? 'Lines marked NEW arrived since the last read: look hardest at them. Earlier lines are context.\n' : '';
+  const note = (part ? `This is part ${part.n} of ${part.of} of a long chat (lines [${part.from}] to [${part.to}]); the other parts are read separately. Answer only from these lines.\n` : '')
+    + (readUpTo != null && messages.some(fresh) ? 'Lines marked NEW arrived since the last read: look hardest at them. Earlier lines are context.\n' : '');
   return { system, user: `## Already known\n${JSON.stringify(known)}\n\n## Chat\n${note}${shown.join('\n')}`, read, truncated: read < lines.length, lastIdx: messages.at(-1)?.idx ?? null };
 }
 
@@ -281,6 +333,7 @@ export function validateOutput(out, ctx) {
   let draft = null;
   const draftItem = () => (draft ??= { product: ctx.draftName || 'Outfit from chat (rename)', product_id: null, quantity: 1, confidence: 0.5, evidence: null, source_message_id: null, existing: null, fields: {}, attrs: {}, derived: false, draft: true });
   const texts = ctx.texts ?? new Map();
+  const at = new Map();                                              // suggestion -> chat line number, for "latest wins"
   const textOf = (mid) => { for (const [i, m] of msg ?? []) if (String(m) === String(mid)) return texts.get(i); return ''; };
 
   for (const s of suggestions0) {
@@ -364,9 +417,12 @@ export function validateOutput(out, ctx) {
       scope, field: key, label: def.label, type: def.type, item_id: item?._id ?? null, value, previous: current ?? null,
       confidence: conf, evidence, evidence_type, derived, note, source_message_id: msg.get(Number(s.message)) ?? null,
     };
+    at.set(entry, Number.isFinite(Number(s.message)) && s.message !== null && s.message !== '' ? Number(s.message) : null);
     const prev = kept.get(k);
     if (prev) {
-      const [win, lose] = (prev.confidence ?? 0) >= (conf ?? 0) ? [prev, entry] : [entry, prev];
+      // the customer's latest word wins when it is reasonably sure (0.6+); otherwise the more confident one
+      const later = (a, b) => at.get(a) != null && at.get(b) != null && at.get(a) > at.get(b) && (a.confidence ?? 0) >= 0.6;
+      const [win, lose] = later(entry, prev) ? [entry, prev] : later(prev, entry) ? [prev, entry] : (prev.confidence ?? 0) >= (conf ?? 0) ? [prev, entry] : [entry, prev];
       if (!same(win.value, lose.value)) {
         exceptions.push({ code: 'conflict', scope, field: key, label: def.label, type: def.type, item: null, item_id: lose.item_id, value: lose.value, status: 'open',
           reason: `The chat gives two values for ${def.label}; the other one (${def.type === 'currency' ? win.value / 100 : win.value}) is suggested`, message_id: lose.source_message_id, evidence: lose.evidence });
@@ -399,13 +455,14 @@ export function validateOutput(out, ctx) {
  * Per offered field (per item for item fields): "suggested", "filled" already, or "not_found".
  * Fields whose applies_when condition does not hold are left out.
  */
-export function coverage(fill, { rb, client, lead, keys }) {
+export function coverage(fill, { rb, client, lead, keys, exceptions = [] }) {
   const rows = [];
   // level decides whether a Yes/No "No" counts as filled (same rule as the gap engine)
   const mark = (def, item, level) => {
     const ctx = { client, lead, item };
     if (!conditionHolds(def.applies_when, rb.defs, ctx)) return;
-    const state = keys.has(`${def.scope}|${def.key}|${item?._id ?? ''}`) ? 'suggested' : isFilled(def, valueOf(def, ctx), level) ? 'filled' : 'not_found';
+    const raised = exceptions.some((e) => e.field === def.key && (def.scope !== 'item' || !e.item_id || String(e.item_id) === String(item?._id)));
+    const state = keys.has(`${def.scope}|${def.key}|${item?._id ?? ''}`) ? 'suggested' : isFilled(def, valueOf(def, ctx), level) ? 'filled' : raised ? 'exception' : 'not_found';
     rows.push({ field: def.key, label: def.label, item_id: item?._id ?? null, state });
   };
   for (const { def, level } of fill.values()) {
@@ -468,7 +525,12 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   // where the last read of this chat stopped: later lines are marked NEW in the prompt
   const prev = await Extraction.findOne({ tenant_id: scope.tenantId, conversation_id: conv._id }).sort({ created_at: -1 }).select('stats created_at').lean();
   const readUpTo = prev ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
-  const prompt = buildPrompt({ rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: shown, linked, messages, today: todayIso(), readUpTo });
+  // a long chat is read in overlapping parts (a re-read: only the parts with new lines), never cut from the start
+  const { parts, skipped } = chatParts(messages, readUpTo);
+  const prompts = parts.map((p, i) => buildPrompt({
+    rb, fill, client, lead: lead ?? { items: [], fields: {} }, products: shown, linked, messages: p, today: todayIso(), readUpTo,
+    part: parts.length > 1 ? { n: i + 1, of: parts.length, from: p[0]?.idx, to: p.at(-1)?.idx } : null,
+  }));
   // ai_read_at (what the sweep compares against) is set only when the read succeeds; a failure is recorded and retried later
   await Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_tried_at: new Date() } });
   try {
@@ -480,9 +542,15 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
 
   async function finishRead() {
     const done = () => Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date(), ai_read_error: null } });
-    const { text, model, cutOff } = await complete(prompt);
-    if (cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or read a shorter chat', { code: 'llm_cut_off' });
-    const out = liftProducts(parseJson(text));
+    const answers = [];
+    for (const p of prompts) {                                      // one part at a time (rate limits); a cut-off part fails the read
+      const a = await complete(p);
+      if (a.cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Raise EXTRACT_MAX_TOKENS, or lower EXTRACT_MAX_CHARS', { code: 'llm_cut_off' });
+      answers.push(a);
+    }
+    const text = answers.map((a) => a.text).join('\n---\n');
+    const model = answers[0].model;
+    const out = mergeAnswers(answers.map((a) => liftProducts(parseJson(a.text))), activeItems(lead ?? { items: [] }).length);
     // no product from the model and none on the lead: the chat's first product link names it
     if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
       const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
@@ -513,12 +581,14 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     // validated against the lead as it is now, so a new lead's "item 1" exists
     const ctx = { rb, fill, client, lead, products, msg, texts, addItems, draftName };
     const v = validateOutput(out, ctx);
-    const rows = coverage(fill, { rb, client, lead, keys: v.keys });
+    const rows = coverage(fill, { rb, client, lead, keys: v.keys, exceptions: [...extra, ...v.exceptions] });
     // fields_offered counts the same rows as found + already_filled + not_found (item fields once per product)
     const stats = {
-      messages_total: messages.length, messages_read: prompt.read, truncated: prompt.truncated, last_idx: prompt.lastIdx, fields_offered: rows.length,
+      messages_total: messages.length, messages_read: messages.length - skipped, truncated: skipped > 0 || prompts.some((p) => p.truncated),
+      parts: prompts.length, last_idx: messages.at(-1)?.idx ?? null, fields_offered: rows.length,
       suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
       found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
+      exception_fields: rows.filter((r) => r.state === 'exception').length, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length,
       not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
     };
     // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)

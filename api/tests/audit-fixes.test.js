@@ -64,7 +64,7 @@ test('a worked-out quote is flagged and capped; wrong fields are routed; words b
   assert.equal(byField(runA, 'bust').evidence_type, 'quote');
   assert.equal(byField(runA, 'city').evidence_type, 'paraphrase');
   const s = runA.stats;
-  assert.equal(s.found + s.already_filled + s.not_found.length, s.fields_offered, 'the counts add up');
+  assert.equal(s.found + s.already_filled + s.not_found.length + s.exception_fields, s.fields_offered, 'the counts add up');
 });
 
 test('the automatic pass saves only confident, written, non-money values', async () => {
@@ -252,6 +252,45 @@ test('the words table: seeded once for existing fields, editable by an admin, sh
   assert.deepEqual((await FieldDef.findOne({ tenant_id: tenant._id, key: 'hip' })).aliases, ['hip', 'seat', 'lower hip'], 'an edit is never reset');
   assert.equal((await t.api('PATCH', `/brands/${o.na.id}/fields/hip`, { aliases: ['x'] }, o.tokens.priya)).status, 403);
   assert.equal((await t.api('PATCH', `/brands/${o.na.id}/fields/blouse_size`, { value_aliases: { tiny: 'XXS' } }, o.admin)).status, 400, 'only real options');
+});
+
+test('a long chat is read whole, in overlapping parts; answers merge, the latest value wins; a re-read reads only new parts', async () => {
+  const before = process.env.EXTRACT_MAX_CHARS;
+  process.env.EXTRACT_MAX_CHARS = '1500';
+  try {
+    const pad = ' '.repeat(0) + 'and some more chat about the outfit, colours, delivery, fabrics and the wedding plans'.repeat(1);
+    const lines = Array.from({ length: 24 }, (_, i) => `[04/12/26, 10:${String(i).padStart(2, '0')}:00 AM] +91 98111 30012: ${i === 1 ? 'I live in Pune' : i === 2 ? 'Bust 36 for the lehenga' : i === 22 ? 'we moved, now in Jaipur' : i === 23 ? 'blouse too: waist 30' : `message ${i} ${pad}`}`);
+    const conv = await upload('+91 98111 30012', lines);
+    const calls = [];
+    setLlm(async ({ user }) => {
+      calls.push(user);
+      const has = (n) => user.includes(`[${n}] CUSTOMER`);
+      const out = { suggestions: [], new_items: [] };
+      if (has(1)) out.suggestions.push({ field: 'city', value: 'Pune', message: 1, confidence: 0.9, evidence: 'I live in Pune' });
+      if (has(2)) { out.new_items.push({ product: 'Lehenga', quantity: 1, message: 2 }); out.suggestions.push({ field: 'bust', item: 1, value: 36, message: 2, confidence: 0.95, evidence: 'Bust 36' }); }
+      if (has(22)) out.suggestions.push({ field: 'city', value: 'Jaipur', message: 22, confidence: 0.8, evidence: 'now in Jaipur' });
+      if (has(23)) { out.new_items.push({ product: 'Blouse', quantity: 1, message: 23 }); out.suggestions.push({ field: 'waist', item: 1, value: 30, message: 23, confidence: 0.95, evidence: 'waist 30' }); }
+      return JSON.stringify(out);
+    });
+    const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
+    assert.ok(calls.length > 1 && calls[0].includes('part 1 of'), 'read in parts');
+    assert.ok(calls[0].includes('[0] CUSTOMER') && calls.at(-1).includes('[23] CUSTOMER'), 'from the first line to the last');
+    assert.deepEqual([run.stats.parts, run.stats.truncated, run.stats.messages_read], [calls.length, false, 24]);
+    assert.equal(byField(run, 'city').value, 'Jaipur', 'the latest word wins');
+    assert.deepEqual(run.exceptions.filter((e) => e.code === 'conflict').map((e) => e.value), ['Pune']);
+    const lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.priya));
+    assert.deepEqual(lead.items.map((i) => i.product), ['Lehenga', 'Blouse'], 'each part\'s "item 1" is its own product');
+    const item = (p) => lead.items.find((i) => i.product === p).id;
+    assert.deepEqual([run.suggestions.find((s) => s.field === 'bust').item_id, run.suggestions.find((s) => s.field === 'waist').item_id], [item('Lehenga'), item('Blouse')]);
+    const s = run.stats;
+    assert.equal(s.found + s.already_filled + s.not_found.length + s.exception_fields, s.fields_offered);
+
+    await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: 'WhatsApp Chat with +91 98111 30012.txt', text: [...lines, '[04/12/26, 11:30:00 AM] +91 98111 30012: hip 40'].join('\n') }, o.tokens.priya);
+    calls.length = 0;
+    ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: run.lead.id }, o.tokens.priya), 201);
+    assert.equal(calls.length, 1, 'a re-read reads only the part with the new line');
+    assert.ok(calls[0].includes('NEW [24]'));
+  } finally { if (before === undefined) delete process.env.EXTRACT_MAX_CHARS; else process.env.EXTRACT_MAX_CHARS = before; }
 });
 
 test('the API audit script runs against the app and its pass criteria hold for what the fixes control', async () => {
