@@ -176,7 +176,7 @@ export async function createCustomField(scope, brandId, body = {}) {
   });
 }
 
-// the words customers use for a field: lower case, unique, at most 40 of 40 characters
+// the words customers use for a field: lower case, unique, at most 40 words of up to 40 characters
 const words = (v) => {
   if (!Array.isArray(v) || v.length > 40) throw badRequest('aliases: a list of at most 40 words or phrases');
   return [...new Set(v.map((w) => str(w, 'Alias', { required: true, max: 40 }).toLowerCase()))];

@@ -50,7 +50,8 @@ const filledKeys = (leads) => {
 function doubts(s, def, source, measures) {
   if (s.scope === 'new_item') return [];
   const out = [];
-  const t = trustOf(def ?? { type: s.type, key: s.field }, s.value, s.evidence, source);
+  // flags set at read time saw the model's own value ("76 cm"); only values accepted before then are checked again
+  const t = s.evidence_type ? s : trustOf(def ?? { type: s.type, key: s.field }, s.value, s.evidence, source);
   if (t.derived) out.push('worked out: the number is not in the chat line');
   if (t.evidence_type === 'paraphrase') out.push('the evidence is not the customer\'s words');
   if (s.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? ''))) out.push('the line is about a tracking or order number');

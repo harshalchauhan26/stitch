@@ -523,7 +523,7 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
         if (!ok.length) continue;
         want = { suggestion_ids: ok };
       }
-      const d = await decide(scopes.get(key), r._id, want, 'accept', { onlyIfEmpty: auto, auto });
+      const d = await decide(scopes.get(key), r._id, want, 'accept', { auto });
       out.runs++; out.applied += d.applied; out.failed += d.failed;
     } catch (e) { if (e.status !== 400) console.error('accept pending:', e?.message ?? e); }     // 400 = nothing left pending (someone just decided it)
   }
@@ -531,14 +531,15 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
 }
 
 /**
- * Recomputes evidence_type and derived on every pending suggestion with trustOf (runs written before the server decided
- * them, or by an older rule). Idempotent; runs at each start. -> counts, including how many auto-accept may now take.
+ * Sets evidence_type and derived with trustOf on pending suggestions written before the server decided them (evidence_type
+ * still empty). Ones already checked keep their flags: the read saw the model's own value ("76 cm"), this cannot.
+ * Idempotent; runs at each start. -> counts, including how many auto-accept may now take.
  */
 export async function backfillTrust() {
   const out = { runs: 0, pending: 0, quote: 0, paraphrase: 0, derived: 0, auto_candidates: 0 };
   const min = acceptThresholds();
-  for await (const ex of Extraction.find({ 'suggestions.status': 'pending' })) {
-    const pending = ex.suggestions.filter((s) => s.status === 'pending');
+  for await (const ex of Extraction.find({ suggestions: { $elemMatch: { status: 'pending', evidence_type: null } } })) {
+    const pending = ex.suggestions.filter((s) => s.status === 'pending' && !s.evidence_type);
     const msgs = await Message.find({ _id: { $in: pending.map((s) => s.source_message_id).filter(Boolean) } }).select('text').lean();
     const text = new Map(msgs.map((m) => [String(m._id), m.text]));
     for (const s of pending) {

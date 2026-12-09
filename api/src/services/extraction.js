@@ -39,7 +39,7 @@ export const numbersIn = (t) => [...fractions(t).toLowerCase().matchAll(/(\d[\d,
   .flatMap((m) => { const n = Number(m[1].replace(/,/g, '')); return [m[2] ? n * MULT[m[2]] : n]; }).filter(Number.isFinite);
 const near = (a, b) => Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.001);
 const quoteNorm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
-const RELATIVE_DAY = /\b(today|tonight|tomorrow|tmrw|tmr|kal|parso|next|this|coming|week|weekend|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+const RELATIVE_DAY = /\b(today|tonight|tomorrow|tmrw|tmr|kal|parso|day after|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(next|this|coming)\s+(week|month)\b|\bin\s+(a|\d+)\s+(days?|weeks?|months?)\b/i;
 
 /**
  * Decided by the server, never the model. evidence_type: 'quote' when the evidence is in the cited message, else
@@ -489,11 +489,6 @@ export const extractionDto = (e) => ({
   })),
 });
 
-/**
- * One run over a chat. body: { lead_id } to fill an open lead, or { create_lead: true, owner_id?, confirm_new_purchase? }.
- * Order matters: every check that can refuse runs BEFORE the LLM call (a refusal costs nothing), and a new lead is created
- * only AFTER the model answered (a failed call leaves no empty lead).
- */
 /** What reading a chat needs besides the lead: the brand's rules and fields, the numbered chat, the catalogue, the linked product. */
 export async function readContext(tenantId, conv) {
   const rb = await loadBrandRules(tenantId, conv.brand_id);
@@ -512,8 +507,13 @@ export async function readContext(tenantId, conv) {
   };
 }
 
-// onlyIfFound / full: internal, never from a request. full = read the whole chat again (the backfill), not only its new lines
-export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false, full = false } = {}) {   // onlyIfFound: internal (automatic reads), never from a request
+/**
+ * One run over a chat. body: { lead_id } to fill an open lead, or { create_lead: true, owner_id?, confirm_new_purchase? }.
+ * Order matters: every check that can refuse runs BEFORE the LLM call (a refusal costs nothing), and a new lead is created
+ * only AFTER the model answered (a failed call leaves no empty lead). Internal options, never from a request: onlyIfFound
+ * (automatic reads), full (read the whole chat again, not only its new lines: the backfill).
+ */
+export async function extractFromChat(scope, conversationId, body = {}, { onlyIfFound = false, full = false } = {}) {
   const conv = await getConversation(scope, conversationId);          // 404 for another brand's chat
   const createNew = body.create_lead === true;
   if (!createNew && !body.lead_id) throw badRequest('Say which lead to fill (lead_id), or send create_lead: true to start a new lead from this chat');
@@ -651,7 +651,7 @@ async function currentValue(lead, s) {
  * Accept or dismiss a run's pending suggestions (body.suggestion_ids, or all). Each accept is its own updateLead with a
  * fresh version; one that no longer applies is marked failed and the rest still go through.
  */
-export async function decide(scope, extractionId, body, action, { onlyIfEmpty = false, auto = false } = {}) {
+export async function decide(scope, extractionId, body, action, { auto = false } = {}) {   // auto: the automatic pass
   const ex = await loadExtraction(scope, extractionId);
   const want = ids(body?.suggestion_ids, 'suggestion_ids');
   const pending = ex.suggestions.filter((s) => s.status === 'pending' && (!want || want.some((w) => w.equals(s._id))));
@@ -661,8 +661,8 @@ export async function decide(scope, extractionId, body, action, { onlyIfEmpty = 
     if (action === 'dismiss') { s.decided_by = scope.user._id; s.decided_at = new Date(); s.status = 'dismissed'; continue; }
     try {
       const lead = await getLead(scope, ex.lead_id);                                                     // fresh version for each edit
-      if (onlyIfEmpty && s.scope !== 'new_item' && !blank(await currentValue(lead, s))) continue;        // filled since the read: a person decides
-      s.decided_by = scope.user._id; s.decided_at = new Date(); if (auto) s.auto = true;
+      if (auto && s.scope !== 'new_item' && !blank(await currentValue(lead, s))) continue;               // filled since the read: a person decides
+      s.decided_by = scope.user._id; s.decided_at = new Date(); s.auto = auto;
       await updateLead(scope, lead._id, {
         version: lead.version, ...editFor(s), source: 'chat', source_message_id: s.source_message_id ? String(s.source_message_id) : undefined,
         reason: 'Accepted from a chat suggestion',
