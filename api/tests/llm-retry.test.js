@@ -87,7 +87,7 @@ test('OpenAI answers first when it works, with the parameters its model accepts'
   process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x';
   const bodies = [];
   globalThis.fetch = async (_u, o) => { bodies.push(JSON.parse(o.body)); return reply(200, OK); };
-  assert.equal((await complete({ system: 's', user: 'u' })).model, 'gpt-5-nano');
+  assert.equal((await complete({ system: 's', user: 'u' })).model, 'gpt-5-mini');
   assert.equal(bodies.length, 1, 'Groq is not called');
   const b = bodies[0];
   assert.deepEqual([b.temperature, b.max_tokens, b.reasoning_effort, b.max_completion_tokens > 0], [undefined, undefined, 'low', true], 'gpt-5 models refuse temperature and max_tokens');
@@ -99,6 +99,6 @@ test('OpenAI answers first when it works, with the parameters its model accepts'
 test('when every provider fails, the error names each one', async () => {
   process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x'; process.env.GROQ_FALLBACK_MODELS = '';
   globalThis.fetch = async (u) => (new URL(u).host.includes('openai.com') ? reply(500, 'boom') : reply(429, 'try again in 5h'));
-  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => /OpenAI \(gpt-5-nano\) answered 500/.test(e.message) && /Groq/.test(e.message) && e.extra.code === 'llm_rate_limited');
+  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => /OpenAI \(gpt-5-mini\) answered 500/.test(e.message) && /Groq/.test(e.message) && e.extra.code === 'llm_rate_limited');
   delete process.env.GROQ_FALLBACK_MODELS;
 });
