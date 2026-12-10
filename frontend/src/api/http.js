@@ -96,6 +96,7 @@ export default {
   retryInbound: (id) => req('POST', `/whatsapp/inbound/${id}/retry`, {}),
   placeInbound: (id, account_id) => req('POST', `/whatsapp/inbound/${id}/place`, { account_id }),   // put a waiting phone reply on a brand number
   deleteInbound: (id) => req('DELETE', `/whatsapp/inbound/${id}`),
+  unreadCount: () => req('GET', '/conversations/read-unread'),                     // admin: { unread }
   readUnread: () => req('POST', '/conversations/read-unread', {}),                // admin: runs in the background
   uploadChat: (body) => req('POST', '/conversations', body),
   chatLeads: (id) => req('GET', `/conversations/${id}/suggestions`),              // the customer's open leads with this brand

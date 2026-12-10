@@ -44,12 +44,15 @@ test('the audit covers every chat by brand and model, and lists accepted values 
   assert.deepEqual([qa.totals.deadline_chats, qa.totals.deadline_found], [1, 0], 'the wedding date was said and not read');
   assert.equal(qa.totals.measurement_mentions, 2);
   assert.ok(qa.by_brand.some((b) => b.brand === 'Noor Atelier' && b.chats === 2));
-  assert.deepEqual(qa.by_model.map((m) => m.model).sort(), ['not read', run.model ?? 'not read'].sort());
+  assert.deepEqual(qa.by_model.map((m) => m.model).sort(), ['never read', run.model].sort());
+  assert.deepEqual([qa.totals.read, qa.totals.read_no_lead, qa.totals.never_read, qa.totals.coverage], [1, 0, 1, 50]);
+  assert.deepEqual([qa.totals.drops_unmeasured, qa.totals.wrong_field_auto, qa.totals.review_by_kind.wrong_field, qa.totals.measurement_mentions_read], [0, 1, 1, 2]);
   const arm = qa.review.find((r) => r.field === 'armhole');
   assert.match(arm.why.join(), /around arm/);
   assert.deepEqual([arm.move_to.key, arm.auto, arm.lead_no], ['arm_round', true, run.lead.lead_no]);
   assert.ok(qa.review.find((r) => r.field === 'quote_amount').why.some((w) => /worked out/.test(w)) && qa.review.find((r) => r.field === 'quote_amount').auto);
 
+  assert.ok(ok(await t.api('GET', '/conversations/read-unread', undefined, o.admin)).unread >= 1, 'the button says how many it will read');
   const page = ok(await t.api('GET', '/qa', undefined, o.admin));
   assert.equal(page.latest.totals.chats, 2);
   assert.equal(page.history.length, 1);

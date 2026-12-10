@@ -15,22 +15,34 @@ const DEADLINES = ['event_date', 'delivery_deadline'];
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
 const DATE = new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?\\b)`, 'i');
 const NEED = /\b(need|needed|by|before|wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|haldi|engagement|deliver|delivery|reach|latest|required)\b/i;
+// fields that must come from the customer, never from the brand's own messages (store address, payment templates)
+const CUSTOMER_FIELDS = ['notes', 'city', 'delivery_address', 'client_name', 'lead_source', 'reference_images', 'country', 'email'];
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const norm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
 const blank = (v) => v === null || v === undefined || v === '';
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
 const zero = () => ({
-  chats: 0, read: 0, unread: 0, stale: 0, truncated: 0, silent_drops: 0, drops_unmeasured: 0,
-  suggestions: 0, quotes: 0, derived: 0, flags_missing: 0, money_suggestions: 0, auto_candidates: 0, auto_money_or_derived: 0, auto_wrong_field: 0,
-  exceptions_open: 0, hidden_exceptions: 0, wrong_field: 0, exceptions_by_code: {}, exceptions_by_field: {},
-  measurement_mentions: 0, measurement_found: 0, deadline_chats: 0, deadline_found: 0,
+  // chats: read = a stored read; read_no_lead = read by the sweep, nothing worth a lead (unlinked chats); never_read
+  chats: 0, read: 0, read_no_lead: 0, never_read: 0, unread: 0, stale: 0, truncated: 0,
+  // drops: measured on reads that count them; unmeasured = older reads (open leads are read again; closed ones cannot be)
+  silent_drops: 0, drops_unmeasured: 0, drops_unmeasured_closed: 0,
+  suggestions: 0, quotes: 0, derived: 0, flags_missing: 0, money_suggestions: 0, auto_candidates: 0, auto_money_or_derived: 0,
+  // wrong field: pending on the latest read, and accepted values still on the lead, by who accepted them
+  wrong_field: 0, wrong_field_pending: 0, wrong_field_auto: 0, wrong_field_person: 0, auto_wrong_field: 0,
+  exceptions_open: 0, hidden_exceptions: 0, exceptions_by_code: {}, exceptions_by_field: {},
+  // recall: _read = in chats with a stored read (the target); without = every chat; no_lead = said in chats that made no lead
+  measurement_mentions: 0, measurement_found: 0, measurement_mentions_read: 0, measurement_found_read: 0, measurement_mentions_no_lead: 0,
+  deadline_chats: 0, deadline_found: 0, deadline_chats_read: 0, deadline_found_read: 0, deadline_chats_no_lead: 0,
+  review_by_kind: {},
 });
 const finish = (m) => ({
-  ...m, quote_pct: pct(m.quotes, m.suggestions), derived_pct: pct(m.derived, m.suggestions),
-  measurement_recall: pct(m.measurement_found, m.measurement_mentions), deadline_recall: pct(m.deadline_found, m.deadline_chats),
+  ...m, coverage: pct(m.read, m.chats), quote_pct: pct(m.quotes, m.suggestions), derived_pct: pct(m.derived, m.suggestions),
+  measurement_recall: pct(m.measurement_found_read, m.measurement_mentions_read), deadline_recall: pct(m.deadline_found_read, m.deadline_chats_read),
+  measurement_recall_all: pct(m.measurement_found, m.measurement_mentions), deadline_recall_all: pct(m.deadline_found, m.deadline_chats),
 });
 
-/** Measurements the customer wrote ("bust 36", "around arm 16"): the brand's inch fields, longest word first. -> [{ key, n }] */
+/** Measurements the customer wrote ("bust 36", "around arm 16"): the brand's inch fields, longest word first. -> [key] */
 function mentionsOf(defs) {
   const words = defs.flatMap((d) => (d.aliases ?? []).map((a) => [a.toLowerCase(), d])).sort((a, b) => b[0].length - a[0].length);
   if (!words.length) return () => [];
@@ -49,18 +61,29 @@ const filledKeys = (leads) => {
   return keys;
 };
 
-/** Why an accepted value looks wrong, from the chat line it came from ([] = fine). */
-function doubts(s, def, source, measures) {
-  if (s.scope === 'new_item') return [];
-  const out = [];
+/**
+ * Why an accepted value looks wrong. kinds: wrong_field, derived, staff_text (the brand's own words: a template, the store
+ * address), ai_summary (words in no message: the AI's own summary), other_line (the customer's words, another line),
+ * reference_number. -> { why: [sentence], kinds: [kind], move_to }
+ */
+function doubts(s, def, source, measures, msgs) {
+  const why = [], kinds = [];
+  const say = (k, w) => { kinds.push(k); why.push(w); };
   // flags set at read time saw the model's own value ("76 cm"); only values accepted before then are checked again
-  const t = s.evidence_type ? s : trustOf(def ?? { type: s.type, key: s.field }, s.value, s.evidence, source);
-  if (t.derived) out.push('worked out: the number is not in the chat line');
-  if (t.evidence_type === 'paraphrase') out.push('the evidence is not the customer\'s words');
-  if (s.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? ''))) out.push('the line is about a tracking or order number');
+  const t = s.evidence_type ? s : trustOf(def ?? { type: s.type, key: s.field }, s.value, s.evidence, source?.text);
   const named = measures.some((d) => d.key === s.field) && namedField(s.evidence, [s.value], measures, def);
-  if (named) out.push(`the chat says "${named.alias}": that is ${named.def.label}`);
-  return { why: out, move_to: named ? { key: named.def.key, label: named.def.label } : null };
+  if (named) say('wrong_field', `the chat says "${named.alias}": that is ${named.def.label}`);
+  if (t.derived) say('derived', 'worked out: the number is not in the chat line');
+  if (s.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? ''))) say('reference_number', 'the line is about a tracking or order number');
+  const ev = norm(String(s.evidence ?? '').replace(/\s*…$/, ''));
+  if (t.evidence_type === 'paraphrase' || (source?.role === 'staff' && CUSTOMER_FIELDS.includes(s.field))) {
+    const from = ev.length >= 4 ? msgs.find((m) => norm(m.text).includes(ev)) : null;
+    if (source?.role === 'staff' && CUSTOMER_FIELDS.includes(s.field)) say('staff_text', 'taken from the brand\'s own message, not the customer\'s');
+    else if (!from) say('ai_summary', 'the evidence is the AI\'s own summary, in no message');
+    else if (from.role === 'staff') say('staff_text', 'the evidence is the brand\'s own words');
+    else say('other_line', 'the customer\'s words, but another line than the one cited');
+  }
+  return { why, kinds, move_to: named ? { key: named.def.key, label: named.def.label } : null };
 }
 
 // what the lead (or its client / item) holds now for an accepted suggestion's field
@@ -68,11 +91,13 @@ const heldNow = (s, lead, client) => (s.scope === 'client' ? client?.[CLIENT_PAT
   : s.scope === 'lead' ? lead?.fields?.[s.field]
     : (lead?.items ?? []).find((i) => String(i._id) === String(s.item_id) && !i.removed_at)?.fields?.[s.field]);
 const sameValue = (a, b) => (typeof a === 'number' || typeof b === 'number' ? Number(a) === Number(b) : String(a ?? '') === String(b ?? ''));
+// "Mr. Chen Feiyu wearer, return 25 Dec" -> "mr chen feiyu wearer": the words of an unmapped entry, numbers left out
+const labelOf = (text) => norm(text).replace(/\b\d+\w*\b/g, ' ').split(/\s+/).filter(Boolean).slice(0, 4).join(' ') || '(numbers only)';
 
-/** The audit of one tenant. -> { totals, by_brand, by_model, pass, review } */
+/** The audit of one tenant. -> { totals, by_brand, by_model, pass, review, unmapped_top } */
 export async function auditTenant(tenantId, { now = Date.now() } = {}) {
   const min = acceptThresholds();
-  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map();
+  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map();
   const brandNames = new Map((await Brand.find({ tenant_id: tenantId }).select('name').lean()).map((b) => [String(b._id), b.name]));
   const group = (map, key, extra) => { if (!map.has(key)) map.set(key, { ...extra, ...zero() }); return map.get(key); };
 
@@ -91,26 +116,28 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
     ]);
     // the chat's leads: linked ones and any a read filled
     const leadIds = [...new Set([...(conv.lead_links ?? []).map((l) => String(l.lead_id)), ...runs.map((r) => String(r.lead_id))])];
-    const leads = leadIds.length ? await Lead.find({ tenant_id: tenantId, _id: { $in: leadIds } }).select('lead_no fields items').lean() : [];
+    const leads = leadIds.length ? await Lead.find({ tenant_id: tenantId, _id: { $in: leadIds } }).select('lead_no stage_type fields items').lean() : [];
     const leadOf = new Map(leads.map((l) => [String(l._id), l]));
     const x = runs[0];
-    const ms = [totals, group(brands, b, { brand_id: b, brand: brandNames.get(b) ?? b }), group(models, x?.model ?? 'not read', { model: x?.model ?? 'not read' })];
+    const state = x ? 'read' : conv.ai_read_at ? 'read_no_lead' : 'never_read';
+    const model = x?.model ?? (state === 'read_no_lead' ? 'read, no lead' : 'never read');
+    const ms = [totals, group(brands, b, { brand_id: b, brand: brandNames.get(b) ?? b }), group(models, model, { model })];
     const add = (k, n = 1) => { for (const m of ms) m[k] += n; };
     const bump = (k, sub) => { for (const m of ms) m[k][sub] = (m[k][sub] ?? 0) + 1; };
-    const textOf = new Map(msgs.map((m) => [String(m._id), m.text ?? '']));
+    const msgOf = new Map(msgs.map((m) => [String(m._id), m]));
     const customer = msgs.filter((m) => m.role === 'customer');
 
-    // freshness: a customer message more than 4h15m old that no read has covered
-    add('chats');
+    // freshness: a customer message more than 4h15m old that no read has covered (never-read chats included)
+    add('chats'); add(state);
     const readAt = Math.max(x ? +x.created_at : 0, conv.ai_read_at ? +conv.ai_read_at : 0);
     const late = customer.filter((m) => +new Date(m.ts) > readAt);
     if (late.length) add('unread');
     if (late.length && now - Math.min(...late.map((m) => +new Date(m.ts))) > STALE_MS) add('stale');
 
     if (x) {
-      add('read');
       if (x.stats?.truncated) add('truncated');
-      if (x.stats?.dropped == null) add('drops_unmeasured'); else add('silent_drops', x.stats.dropped);
+      if (x.stats?.dropped != null) add('silent_drops', x.stats.dropped);
+      else add(leadOf.get(String(x.lead_id))?.stage_type === 'open' ? 'drops_unmeasured' : 'drops_unmeasured_closed');
       const open = x.suggestions.some((s) => s.status === 'pending') ? await openFields(tenantId, x.lead_id) : null;
       for (const s of x.suggestions) {
         add('suggestions');
@@ -119,27 +146,37 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
         if (s.derived) add('derived');
         if (money(s)) add('money_suggestions');
         if (s.status === 'pending' && autoAcceptable(s, min, { measures, open })) add('auto_candidates');
-        if (measures.some((d) => d.key === s.field) && namedField(s.evidence, [s.value], measures, rb.defs.get(s.field))) add('wrong_field');
+        if (s.status === 'pending' && measures.some((d) => d.key === s.field) && namedField(s.evidence, [s.value], measures, rb.defs.get(s.field))) { add('wrong_field'); add('wrong_field_pending'); }
       }
       for (const e of x.exceptions ?? []) {
         if ((e.status ?? 'open') === 'open' && !ATTENTION.includes(e.code) && !IGNORED.includes(e.code)) add('hidden_exceptions');
       }
     }
-    for (const e of openEntries(runs)) { add('exceptions_open'); bump('exceptions_by_code', e.code); if (e.field) bump('exceptions_by_field', e.field); }
+    for (const e of openEntries(runs)) {
+      add('exceptions_open'); bump('exceptions_by_code', e.code); if (e.field) bump('exceptions_by_field', e.field);
+      if (e.code === 'unmapped') {
+        const k = labelOf(e.value);
+        const u = unmapped.get(k) ?? { label: k, n: 0, example: String(e.value).slice(0, 120) };
+        u.n++; unmapped.set(k, u);
+      }
+    }
 
     // recall, estimated from the customer's own words: a measurement or deadline they wrote is found when any read of this chat
-    // suggested it or queued it, or the lead already holds it
+    // suggested it or queued it, or the lead already holds it. The target counts chats with a stored read only.
     const found = filledKeys(leads);
     for (const r of runs) {
       for (const s of r.suggestions) { found.add(s.field); for (const k of Object.keys(s.value?.fields ?? {})) found.add(k); }
       for (const e of r.exceptions ?? []) if (e.field) found.add(e.field);
     }
-    const said = new Set(customer.flatMap((m) => mentions(m.text)));
-    add('measurement_mentions', said.size);
-    add('measurement_found', [...said].filter((k) => found.has(k)).length);
+    const said = [...new Set(customer.flatMap((m) => mentions(m.text)))];
+    const hit = said.filter((k) => found.has(k)).length;
+    add('measurement_mentions', said.length); add('measurement_found', hit);
+    if (state === 'read') { add('measurement_mentions_read', said.length); add('measurement_found_read', hit); }
+    else add('measurement_mentions_no_lead', said.length);
     if (customer.some((m) => DATE.test(m.text ?? '') && NEED.test(m.text ?? ''))) {
-      add('deadline_chats');
-      if (DEADLINES.some((k) => found.has(k))) add('deadline_found');
+      const got = DEADLINES.some((k) => found.has(k));
+      add('deadline_chats'); if (got) add('deadline_found');
+      if (state === 'read') { add('deadline_chats_read'); if (got) add('deadline_found_read'); } else add('deadline_chats_no_lead');
     }
 
     // accepted values (by a person or the automatic pass) that look wrong AND are still on the lead (a fixed one drops off):
@@ -149,13 +186,14 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
       for (const s of r.suggestions) {
         if (s.status !== 'accepted' || s.scope === 'new_item' || !sameValue(heldNow(s, lead, client), s.value)) continue;
         if (s.auto && (money(s) || s.derived)) add('auto_money_or_derived');
-        const { why, move_to } = doubts(s, rb.defs.get(s.field), textOf.get(String(s.source_message_id)) ?? '', measures);
-        if (s.auto && move_to) add('auto_wrong_field');
+        const { why, kinds, move_to } = doubts(s, rb.defs.get(s.field), msgOf.get(String(s.source_message_id)), measures, msgs);
+        if (move_to) { add('wrong_field'); add(s.auto ? 'wrong_field_auto' : 'wrong_field_person'); if (s.auto) add('auto_wrong_field'); }
+        for (const k of new Set(kinds)) bump('review_by_kind', k);
         if (why.length && review.length < 500) {
           review.push({
             conversation_id: String(conv._id), lead_id: String(r.lead_id), lead_no: lead?.lead_no ?? null, brand: brandNames.get(b) ?? b,
             scope: s.scope, item_id: s.item_id ? String(s.item_id) : null, field: s.field, label: s.label, type: s.type, value: s.value, evidence: s.evidence,
-            why, move_to, auto: !!s.auto, accepted_at: s.decided_at,
+            why, kinds: [...new Set(kinds)], move_to, accepted_by: s.auto ? 'auto' : 'person', auto: !!s.auto, accepted_at: s.decided_at,
           });
         }
       }
@@ -164,11 +202,12 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
 
   const t = finish(totals);
   const pass = {
-    stale: t.stale === 0, silent_drops: t.silent_drops === 0, exceptions_visible: t.hidden_exceptions === 0, flags_filled: t.flags_missing === 0,
+    stale: t.stale === 0, silent_drops: t.silent_drops === 0 && t.drops_unmeasured === 0, exceptions_visible: t.hidden_exceptions === 0, flags_filled: t.flags_missing === 0,
     no_auto_money_or_derived: t.auto_money_or_derived === 0, no_auto_wrong_field: t.auto_wrong_field === 0,
     measurement_recall: t.measurement_recall === null || t.measurement_recall >= 90, deadline_recall: t.deadline_recall === null || t.deadline_recall >= 95,
   };
-  return { totals: t, by_brand: [...brands.values()].map(finish), by_model: [...models.values()].map(finish), pass, review };
+  const unmapped_top = [...unmapped.values()].sort((a, b) => b.n - a.n).slice(0, 40);
+  return { totals: t, by_brand: [...brands.values()].map(finish), by_model: [...models.values()].map(finish), pass, review, unmapped_top };
 }
 
 /** Audits every tenant and stores one QaRun each. */

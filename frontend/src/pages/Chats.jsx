@@ -216,8 +216,12 @@ export default function Chats() {
     api.clients({ limit: 200 }).then((cs) => setClients(new Map(cs.map((c) => [c.id, c])))),
   ]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
-  // the API reads unread chats in the background (about 15 s each), so the list is reloaded twice afterwards
+  // how many the button will read, shown on it and confirmed first; the API reads in the background (about 15 s each), so
+  // the list is reloaded twice afterwards
+  const [unread, setUnread] = useState(null);
+  useEffect(() => { if (user?.role === 'admin') api.unreadCount().then((r) => setUnread(r.unread)).catch(() => {}); }, [user, convs]);
   const readAll = async () => {
+    if (unread && !window.confirm(`Read ${plural(unread, 'chat')} with new customer messages now (linked or not)? A chat where the AI finds something starts or fills a lead.`)) return;
     setReading(true);
     try {
       const r = await api.readUnread();
@@ -244,7 +248,7 @@ export default function Chats() {
         <span style={{ flexGrow: 1 }} />
         {user?.role === 'admin' && (
           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-            <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : 'Read all unread chats now'}</button>
+            <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : unread == null ? 'Read all unread chats now' : unread ? `Read ${plural(unread, 'unread chat')} now` : 'Every chat is read'}</button>
             <span className="mut" style={{ fontSize: 11 }}>Otherwise the AI reads new chats by itself every 4 hours</span>
           </span>
         )}

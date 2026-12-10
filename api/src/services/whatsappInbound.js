@@ -371,6 +371,9 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
   } finally { sweeping = false; }
 }
 
+/** What the button will read: chats (linked or not) with a customer message since their last read, as the sweep picks them */
+export const unreadCount = (tenantId) => Conversation.countDocuments(unreadFilter(tenantId));
+
 /** The "Read all unread chats" button: answers at once with the count, reads in the background. One tenant only. */
 export async function readUnreadNow(tenantId) {
   if (!llmReady()) return { started: false, unread: 0, reason: NO_KEY };

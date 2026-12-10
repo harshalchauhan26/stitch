@@ -212,6 +212,7 @@ const QaRunSchema = new Schema({
   by_brand: { type: [Mixed], default: [] },
   by_model: { type: [Mixed], default: [] },
   pass: { type: Mixed, default: null },
+  unmapped_top: { type: [Mixed], default: [] },           // the most frequent unmapped phrases: candidates for a field or a word
   review: { type: [Mixed], default: [] },                 // accepted values that look derived, paraphrased or on the wrong field
 }, baseOptions('qa_runs'));
 QaRunSchema.index({ tenant_id: 1, created_at: -1 });

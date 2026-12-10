@@ -16,10 +16,15 @@ import { getConversation } from '../services/conversations.js';
 import { decide, extractFromChat, extractionDto } from '../services/extraction.js';
 import { getLead } from '../services/leads.js';
 import { requireRole } from '../services/scope.js';
-import { acceptPending, readUnreadNow } from '../services/whatsappInbound.js';
+import { acceptPending, readUnreadNow, unreadCount } from '../services/whatsappInbound.js';
 
 export const extractionRouter = Router();
 
+// How many chats the button would read (the same rule as the 4-hourly sweep: linked and unlinked chats)
+extractionRouter.get('/conversations/read-unread', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  res.json({ unread: await unreadCount(req.scope.tenantId) });
+});
 // Answers at once; the reading happens in the background.
 extractionRouter.post('/conversations/read-unread', async (req, res) => {
   requireRole(req.scope, 'admin');
