@@ -17,7 +17,7 @@ const DATE = new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}|$
 const NEED = /\b(need|needed|by|before|wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|haldi|engagement|deliver|delivery|reach|latest|required)\b/i;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
-const blank = (v) => v === null || v === undefined || v === '';
+const blank = (v) => v == null || String(v).trim() === '';
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
 const zero = () => ({
@@ -254,14 +254,13 @@ export async function moveValue(scope, body = {}) {
   const s = { scope: to.scope, field: from.key, item_id: body.item_id };
   if (to.scope === 'item' && !(lead.items ?? []).some((i) => String(i._id) === String(body.item_id))) throw badRequest('item_id: a product on this lead');
   if (!sameValue(heldNow(s, lead), body.value)) throw conflict(`${from.label} no longer holds ${body.value}: it was changed since the audit`);
-  if (!blankValue(heldNow({ ...s, field: to.key }, lead))) throw conflict(`${to.label} already has a value: change it by hand`);
+  if (!blank(heldNow({ ...s, field: to.key }, lead))) throw conflict(`${to.label} already has a value: change it by hand`);
   const fields = { [to.key]: body.value, [from.key]: null };
   return updateLead(scope, lead._id, {
     version: lead.version, ...(to.scope === 'item' ? { items: [{ id: String(body.item_id), fields }] } : { fields }),
     reason: `Moved from ${from.label} to ${to.label} (AI quality review)`,
   });
 }
-const blankValue = (v) => v == null || String(v).trim() === '';
 
 /** "Add word" on a learned word: the AI reads it, and a value whose chat words name the field is moved there, for every chat */
 export async function addWord(scope, body = {}) {

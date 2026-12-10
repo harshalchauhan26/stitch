@@ -507,12 +507,14 @@ export const autoAcceptable = (s, min, { measures = null, open = null } = {}) =>
   && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default)
   && !(s.scope === 'new_item' && Object.keys(s.value?.fields ?? {}).length)
   && !(measures?.some((d) => d.key === s.field) && fieldNamed(s.evidence, [s.value], measures)?.def.key !== s.field)
-  && !open?.has(`${s.scope}|${s.field}|${s.item_id ?? ''}`) && !open?.has(`${s.scope}|${s.field}|`);
+  && !open?.has(fieldKey(s.scope, s.field, s.item_id)) && !open?.has(fieldKey(s.scope, s.field));
 
-/** "scope|field|item_id" of every open exception on a lead (the queue), for autoAcceptable */
+// "scope|field|item_id": one field of a lead; without item_id it stands for that field on every product
+const fieldKey = (scope, field, itemId = null) => `${scope ?? ''}|${field}|${itemId ?? ''}`;
+/** fieldKey of every open exception on a lead (the queue), for autoAcceptable. An entry with no scope but an item is an item field */
 export async function openFields(tenantId, leadId) {
   const runs = await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean();
-  return new Set(openEntries(runs).filter((e) => e.field).map((e) => `${e.scope ?? (e.item_id || e.item ? 'item' : '')}|${e.field}|${e.item_id ?? ''}`));
+  return new Set(openEntries(runs).filter((e) => e.field).map((e) => fieldKey(e.scope ?? (e.item_id || e.item ? 'item' : null), e.field, e.item_id)));
 }
 
 /**
