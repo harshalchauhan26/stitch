@@ -21,7 +21,7 @@ import { acceptPending, readUnreadNow, unreadCount } from '../services/whatsappI
 export const extractionRouter = Router();
 
 // How many chats the button would read (the same rule as the 4-hourly sweep: linked and unlinked chats)
-extractionRouter.get('/conversations/read-unread', async (req, res) => {
+extractionRouter.get('/unread-chats', async (req, res) => {          // not under /conversations/: GET /conversations/:id would take it
   requireRole(req.scope, 'admin');
   res.json({ unread: await unreadCount(req.scope.tenantId) });
 });

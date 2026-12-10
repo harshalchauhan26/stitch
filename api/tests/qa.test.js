@@ -52,7 +52,7 @@ test('the audit covers every chat by brand and model, and lists accepted values 
   assert.deepEqual([arm.move_to.key, arm.auto, arm.lead_no], ['arm_round', true, run.lead.lead_no]);
   assert.ok(qa.review.find((r) => r.field === 'quote_amount').why.some((w) => /worked out/.test(w)) && qa.review.find((r) => r.field === 'quote_amount').auto);
 
-  assert.ok(ok(await t.api('GET', '/conversations/read-unread', undefined, o.admin)).unread >= 1, 'the button says how many it will read');
+  assert.ok(ok(await t.api('GET', '/unread-chats', undefined, o.admin)).unread >= 1, 'the button says how many it will read');
   const page = ok(await t.api('GET', '/qa', undefined, o.admin));
   assert.equal(page.latest.totals.chats, 2);
   assert.equal(page.history.length, 1);
