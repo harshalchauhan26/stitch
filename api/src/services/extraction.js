@@ -63,10 +63,10 @@ export function trustOf(def, value, evidence, source, raw = null) {
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * The field a quote names right before the number: "Tummy at fullest – 36" -> tummy, "Skirt waist 32.5" -> bottom_waist.
- * Looks only at the words between the previous number and this one; the longest alias wins. null when nothing, more than
- * one field, or the given field itself is named. -> { def, alias }
+ * Looks only at the words between the previous number and this one; the longest alias wins. Every place the number appears
+ * must name the same field; null when one names nothing or two fields tie. -> { def, alias }
  */
-export function namedField(evidence, values, defs, current) {
+export function fieldNamed(evidence, values, defs) {
   const text = fractions(String(evidence ?? '')).toLowerCase();
   const want = values.flatMap((v) => [Number(v), ...numbersIn(String(v))]).filter(Number.isFinite);
   let from = 0;
@@ -86,10 +86,16 @@ export function namedField(evidence, values, defs, current) {
     }
     return new Set(best.map((b) => b.def.key)).size === 1 ? best[0] : null;
   });
-  // only when every place the number appears names the same other field
-  if (!named.length || named.some((n) => !n || n.def.key === current?.key) || new Set(named.map((n) => n.def.key)).size > 1) return null;
+  if (!named.length || named.some((n) => !n) || new Set(named.map((n) => n.def.key)).size > 1) return null;
   return named[0];
 }
+/** fieldNamed(), only when it names a field other than current: the value belongs there */
+export function namedField(evidence, values, defs, current) {
+  const n = fieldNamed(evidence, values, defs);
+  return n && n.def.key !== current?.key ? n : null;
+}
+/** The brand's measurement fields (inches, with the words customers use): what labels in a quote are checked against */
+export const measuresOf = (rb) => [...rb.defs.values()].filter((d) => d.unit === 'in' && d.aliases?.length);
 // Money fields always need a person, however confident the model is.
 export const NEVER_AUTO_ACCEPT = new Set(['quote_amount', 'unit_price', 'discount', 'shipping_cost']);
 

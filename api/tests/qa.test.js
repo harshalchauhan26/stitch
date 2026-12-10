@@ -1,8 +1,10 @@
 // The daily AI quality audit (services/qa.js) through its admin API: stale chats, recall, wrongly accepted values, auto-saved money.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Extraction } from '../src/models/index.js';
+import { FIELD_DEFS } from '../src/catalogue.js';
+import { Extraction, Lead } from '../src/models/index.js';
 import { setLlm } from '../src/services/llm.js';
+import { acceptPending, acceptThresholds, autoAcceptable } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, account;
@@ -27,27 +29,67 @@ test('the audit covers every chat by brand and model, and lists accepted values 
     ],
   }));
   const run = ok(await t.api('POST', `/conversations/${chat}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
-  // as an old run would hold them: the arm round accepted as the armhole, the worked-out quote saved by the automatic pass
-  await Extraction.updateOne({ _id: run.id }, { $set: { 'suggestions.$[a].field': 'armhole', 'suggestions.$[a].status': 'accepted', 'suggestions.$[q].status': 'accepted', 'suggestions.$[q].auto': true } },
+  // as an old run would hold them: the arm round saved as the armhole and the worked-out quote, both by the automatic pass
+  await Extraction.updateOne({ _id: run.id }, { $set: { 'suggestions.$[a].field': 'armhole', 'suggestions.$[a].status': 'accepted', 'suggestions.$[a].auto': true, 'suggestions.$[q].status': 'accepted', 'suggestions.$[q].auto': true } },
     { arrayFilters: [{ 'a.field': 'arm_round' }, { 'q.field': 'quote_amount' }] });
+  await Lead.updateOne({ _id: run.lead.id }, { $set: { 'items.0.fields.armhole': 16, 'fields.quote_amount': 3540000 } });
   await upload('+91 98333 50002', ['Do you have this in red?']);                                    // never read: stale
 
   const qa = ok(await t.api('POST', '/qa/run', {}, o.admin), 201);
   assert.equal(qa.totals.chats, 2, 'every chat with a customer message, linked or not');
   assert.equal(qa.totals.stale, 1);
   assert.deepEqual([qa.totals.read, qa.totals.silent_drops, qa.totals.flags_missing], [1, 0, 0]);
-  assert.equal(qa.totals.auto_money_or_derived, 1);
-  assert.equal(qa.pass.no_auto_money_or_derived, false);
+  assert.deepEqual([qa.totals.auto_money_or_derived, qa.totals.auto_wrong_field], [1, 1]);
+  assert.deepEqual([qa.pass.no_auto_money_or_derived, qa.pass.no_auto_wrong_field], [false, false]);
   assert.deepEqual([qa.totals.deadline_chats, qa.totals.deadline_found], [1, 0], 'the wedding date was said and not read');
   assert.equal(qa.totals.measurement_mentions, 2);
   assert.ok(qa.by_brand.some((b) => b.brand === 'Noor Atelier' && b.chats === 2));
   assert.deepEqual(qa.by_model.map((m) => m.model).sort(), ['not read', run.model ?? 'not read'].sort());
   const arm = qa.review.find((r) => r.field === 'armhole');
   assert.match(arm.why.join(), /around arm/);
+  assert.deepEqual([arm.move_to.key, arm.auto, arm.lead_no], ['arm_round', true, run.lead.lead_no]);
   assert.ok(qa.review.find((r) => r.field === 'quote_amount').why.some((w) => /worked out/.test(w)) && qa.review.find((r) => r.field === 'quote_amount').auto);
 
   const page = ok(await t.api('GET', '/qa', undefined, o.admin));
   assert.equal(page.latest.totals.chats, 2);
   assert.equal(page.history.length, 1);
   assert.equal((await t.api('GET', '/qa', undefined, o.tokens.priya)).status, 403, 'admins only');
+
+  // Move: only on a click, only while the old field still holds the value and the new one is empty
+  const body = { lead_id: arm.lead_id, item_id: arm.item_id, from: 'armhole', to: 'arm_round', value: 16 };
+  assert.equal((await t.api('POST', '/qa/move', body, o.tokens.priya)).status, 403);
+  ok(await t.api('POST', '/qa/move', body, o.admin));
+  const item = (await Lead.findById(run.lead.id).lean()).items[0];
+  assert.deepEqual([item.fields.arm_round, item.fields.armhole ?? null], [16, null]);
+  assert.equal((await t.api('POST', '/qa/move', body, o.admin)).status, 409, 'already moved');
+  const again = ok(await t.api('POST', '/qa/run', {}, o.admin), 201);
+  assert.ok(!again.review.some((r) => r.field === 'armhole'), 'a fixed value drops off the list');
+  assert.equal(again.totals.auto_wrong_field, 0);
+});
+
+test('auto-accept never saves a measurement on a field other than the one the chat names', async () => {
+  const measures = FIELD_DEFS.filter((d) => d.unit === 'in' && d.aliases?.length);
+  const min = acceptThresholds();
+  const s = (field, value, evidence) => ({ scope: 'item', field, type: 'number', value, evidence, confidence: 0.95, evidence_type: 'quote', derived: false, previous: null, item_id: 'i1' });
+  // the nine of 9 Dec, as patterns
+  for (const [field, value, evidence] of [['chest', 38, 'bust 38'], ['waist', 32.5, 'Skirt waist 32.5'], ['arm_round', 14.5, 'armhole 14.5'],
+    ['kurta_length', 58, 'jacket length 58'], ['dress_length', 44.5, 'anarkali length 44.5'], ['bust', 38, '38']]) {
+    assert.equal(autoAcceptable(s(field, value, evidence), min, { measures }), false, `${evidence} is not ${field}`);
+  }
+  for (const [field, value, evidence] of [['bust', 38, 'bust 38'], ['chest', 40, 'chest 40'], ['bottom_waist', 32.5, 'Skirt waist 32.5'], ['armhole', 14.5, 'Armhole 14.5'],
+    ['garment_length', 58, 'jacket length 58'], ['kurta_length', 44.5, 'anarkali length 44.5'], ['waist', 30, 'Bust 38 Waist 30']]) {
+    assert.equal(autoAcceptable(s(field, value, evidence), min, { measures }), true, `${evidence} is ${field}`);
+  }
+  assert.equal(autoAcceptable(s('bust', 38, 'bust 38'), min, { measures, open: new Set(['item|bust|']) }), false, 'an open exception on the field waits');
+  assert.equal(autoAcceptable({ ...s('item', null, 'Anarkali'), scope: 'new_item', type: null, value: { product: 'Anarkali', fields: { bust: 38 } } }, min, { measures }), false, 'measurements on a new product wait');
+
+  // the automatic pass: an old run whose "bust 38" sits on chest is left for a person; the waist next to it is saved
+  const chat = await upload('+91 98333 50003', ['Kurta set', 'Bust 38 Waist 30']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Kurta set', quantity: 1, message: 0, confidence: 0.95, evidence: 'Kurta set' }],
+    suggestions: [{ field: 'bust', item: 1, value: 38, message: 1, confidence: 0.95, evidence: 'Bust 38' }, { field: 'waist', item: 1, value: 30, message: 1, confidence: 0.95, evidence: 'Waist 30' }] }));
+  const run = ok(await t.api('POST', `/conversations/${chat}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
+  await Extraction.updateOne({ _id: run.id }, { $set: { 'suggestions.$[b].field': 'chest' } }, { arrayFilters: [{ 'b.field': 'bust' }] });
+  await acceptPending({ olderThanHours: 0, minConfidence: min });
+  const after = (await Extraction.findById(run.id).lean()).suggestions;
+  assert.deepEqual([after.find((x) => x.field === 'chest').status, after.find((x) => x.field === 'waist').status], ['pending', 'accepted']);
 });

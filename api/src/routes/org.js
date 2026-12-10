@@ -6,7 +6,7 @@ import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { requirePhone } from '../lib/normalise.js';
 import { bool, id, ids, oneOf, str } from '../lib/validate.js';
 import { Brand, QaRun, RequiredRule, Team, User, WhatsappAccount } from '../models/index.js';
-import { auditTenant } from '../services/qa.js';
+import { auditTenant, moveValue } from '../services/qa.js';
 import { addWhatsappAccount, brandDto, checkBrand, createBrand, setBrandStatus, updateBrand } from '../services/brands.js';
 import { requireBrand, requireRole } from '../services/scope.js';
 
@@ -240,3 +240,4 @@ orgRouter.post('/qa/run', async (req, res) => {
   const r = await auditTenant(req.scope.tenantId);
   res.status(201).json((await QaRun.create({ tenant_id: req.scope.tenantId, ...r })).toObject());
 });
+orgRouter.post('/qa/move', async (req, res) => { admin(req); res.json(await moveValue(req.scope, req.body)); });

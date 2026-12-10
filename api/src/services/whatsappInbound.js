@@ -3,9 +3,10 @@
 // first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { decide, extractFromChat, NEVER_AUTO_ACCEPT, trustOf } from './extraction.js';
+import { decide, extractFromChat, fieldNamed, measuresOf, NEVER_AUTO_ACCEPT, trustOf } from './extraction.js';
 import { NO_KEY, llmReady, primaryModel } from './llm.js';
-import { ATTENTION } from './attention.js';
+import { ATTENTION, openEntries } from './attention.js';
+import { loadBrandRules } from './rules.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
 import { loadScope } from './scope.js';
@@ -491,10 +492,23 @@ export const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.fie
 /**
  * May the automatic pass save this suggestion? Its evidence is a real quote of the cited message, the value is written
  * there (not worked out), the server changed nothing (no note), it is not money, it fills an empty field, and it is
- * confident enough for its field type.
+ * confident enough for its field type. With ctx (the automatic pass and the audit always give it):
+ *   measures  a measurement is saved only when the words before its number name that very field ("bust 38" is never
+ *             saved as chest), checked against every measurement field, not only the brand's
+ *   open      fields with an open exception or conflict on the lead ("scope|field|item_id"): a person decides
+ * A new product carrying measurements always waits: its values have no quote of their own.
  */
-export const autoAcceptable = (s, min) => s.evidence_type === 'quote' && !s.derived && !s.note && !money(s) && s.previous == null
-  && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default);
+export const autoAcceptable = (s, min, { measures = null, open = null } = {}) => s.evidence_type === 'quote' && !s.derived && !s.note && !money(s) && s.previous == null
+  && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default)
+  && !(s.scope === 'new_item' && Object.keys(s.value?.fields ?? {}).length)
+  && !(measures?.some((d) => d.key === s.field) && fieldNamed(s.evidence, [s.value], measures)?.def.key !== s.field)
+  && !open?.has(`${s.scope}|${s.field}|${s.item_id ?? ''}`) && !open?.has(`${s.scope}|${s.field}|`);
+
+/** "scope|field|item_id" of every open exception on a lead (the queue), for autoAcceptable */
+export async function openFields(tenantId, leadId) {
+  const runs = await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean();
+  return new Set(openEntries(runs).filter((e) => e.field).map((e) => `${e.scope ?? (e.item_id || e.item ? 'item' : '')}|${e.field}|${e.item_id ?? ''}`));
+}
 
 /**
  * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
@@ -507,8 +521,9 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
     ...(tenantId ? { tenant_id: tenantId } : {}),
     'suggestions.status': 'pending',
     ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
-  }).select('_id tenant_id conversation_id suggestions').lean();
+  }).select('_id tenant_id brand_id lead_id conversation_id suggestions').lean();
   const scopes = new Map();                                                                  // one admin scope per tenant
+  const measures = new Map();                                                                // per brand
   for (const r of runs) {
     try {
       const key = String(r.tenant_id);
@@ -518,8 +533,11 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
       // numbers and never money; the rest wait for a person. Limitation: such runs are re-checked every pass; cheap while few.
       let want = {};
       if (auto) {
+        const b = String(r.brand_id);
+        if (!measures.has(b)) measures.set(b, measuresOf(await loadBrandRules(r.tenant_id, r.brand_id)));
+        const ctx = { measures: measures.get(b), open: await openFields(r.tenant_id, r.lead_id) };
         const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
-        const ok = r.suggestions.filter((s) => s.status === 'pending' && autoAcceptable(s, minConfidence) && verify(s, msgs).ok).map((s) => String(s._id));
+        const ok = r.suggestions.filter((s) => s.status === 'pending' && autoAcceptable(s, minConfidence, ctx) && verify(s, msgs).ok).map((s) => String(s._id));
         if (!ok.length) continue;
         want = { suggestion_ids: ok };
       }

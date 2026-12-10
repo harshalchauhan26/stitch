@@ -15,6 +15,16 @@ export async function seedCatalogue(tenantId) {
   await FieldDef.bulkWrite(words.map((d) => ({
     updateOne: { filter: { tenant_id: tenantId, key: d.key, aliases: { $exists: false }, value_aliases: { $exists: false } }, update: { $set: { aliases: d.aliases ?? [], ...(d.value_aliases ? { value_aliases: d.value_aliases } : {}), ...(d.overflow_to ? { overflow_to: d.overflow_to } : {}) } } },
   })));
+  // word fixes of 10 Dec 2026 for tenants seeded earlier: "chest" is the chest field's word only; dress length is kurta/dress
+  // length, a gown is dress/gown length. Pulls are always right; ponytail: re-adds a word an admin removed by hand, add a
+  // one-time marker if that ever matters. Shared-field hints are not tenant-editable, so they follow the catalogue.
+  const def = (k) => FIELD_DEFS.find((d) => d.key === k);
+  await FieldDef.bulkWrite([
+    { updateOne: { filter: { tenant_id: tenantId, key: 'bust', brand_id: null }, update: { $pull: { aliases: 'chest' } } } },
+    { updateOne: { filter: { tenant_id: tenantId, key: 'dress_length', brand_id: null }, update: { $pull: { aliases: 'dress length' } } } },
+    { updateOne: { filter: { tenant_id: tenantId, key: 'dress_length', brand_id: null }, update: { $addToSet: { aliases: 'maxi length' }, $set: { hint: def('dress_length').hint } } } },
+    { updateOne: { filter: { tenant_id: tenantId, key: 'kurta_length', brand_id: null }, update: { $addToSet: { aliases: { $each: ['kaftan length', 'dress length'] } }, $set: { hint: def('kurta_length').hint } } } },
+  ]);
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));

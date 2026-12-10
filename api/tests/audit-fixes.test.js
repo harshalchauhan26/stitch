@@ -246,6 +246,13 @@ test('the words table: seeded once for existing fields, editable by an admin, sh
   await FieldDef.updateOne({ tenant_id: tenant._id, key: 'tummy' }, { $unset: { aliases: 1 } });
   await seedCatalogue(tenant._id);
   assert.ok((await FieldDef.findOne({ tenant_id: tenant._id, key: 'tummy' })).aliases.includes('belly'), 'filled in for a field from before the table');
+  // the 10 Dec word fixes reach tenants seeded with the old words
+  await FieldDef.updateOne({ tenant_id: tenant._id, key: 'bust' }, { $set: { aliases: ['bust', 'full bust', 'chest'] } });
+  await FieldDef.updateOne({ tenant_id: tenant._id, key: 'dress_length' }, { $set: { aliases: ['dress length', 'gown length'] } });
+  await seedCatalogue(tenant._id);
+  const word = async (k) => (await FieldDef.findOne({ tenant_id: tenant._id, key: k }).lean()).aliases;
+  assert.deepEqual([await word('bust'), await word('dress_length')], [['bust', 'full bust'], ['gown length', 'maxi length']]);
+  assert.ok((await word('kurta_length')).includes('dress length'));
   const saved = ok(await t.api('PATCH', `/brands/${o.na.id}/fields/hip`, { aliases: ['hip', 'Seat', 'lower hip'] }, o.admin));
   assert.deepEqual(saved.fields.find((f) => f.key === 'hip').aliases, ['hip', 'seat', 'lower hip']);
   await seedCatalogue(tenant._id);

@@ -7,6 +7,7 @@ import { ago, fullDate } from '../lib/format.js';
 const PASS = [
   ['stale', 'Stale chats = 0'], ['silent_drops', 'Silent drops = 0'], ['exceptions_visible', 'Every exception in the queue'],
   ['flags_filled', 'Quote / derived flags filled'], ['no_auto_money_or_derived', 'No money or worked-out value auto-saved'],
+  ['no_auto_wrong_field', 'No value auto-saved on the wrong field'],
   ['measurement_recall', 'Measurement recall ≥ 90%'], ['deadline_recall', 'Deadline recall ≥ 95%'],
 ];
 const COLS = [
@@ -38,11 +39,22 @@ export default function Quality() {
   const { say } = useApp();
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [moved, setMoved] = useState(() => new Set());
   const load = useCallback(() => api.qa().then(setD).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
-  const run = () => { setBusy(true); api.runQa().then(load).catch((e) => say(e.message)).finally(() => setBusy(false)); };
+  const run = () => { setBusy(true); setMoved(new Set()); api.runQa().then(load).catch((e) => say(e.message)).finally(() => setBusy(false)); };
+  // a person's click: the value goes to the field the chat named (only while the old field still holds it and the new one is empty)
+  const move = (r, key) => {
+    setBusy(true);
+    api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value })
+      .then(() => { setMoved((m) => new Set(m).add(key)); say(`Moved to ${r.move_to.label}`); })
+      .catch((e) => say(e.message)).finally(() => setBusy(false));
+  };
   if (!d) return <div className="ph mut">Loading…</div>;
   const x = d.latest;
+  // wrong-field values saved by the automatic pass first, then other wrong fields, then the rest
+  const review = (x?.review ?? []).map((r, i) => ({ ...r, key: i })).filter((r) => !moved.has(r.key))
+    .sort((a, b) => (b.auto && b.move_to ? 2 : b.move_to ? 1 : 0) - (a.auto && a.move_to ? 2 : a.move_to ? 1 : 0));
   return (
     <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>
@@ -63,15 +75,16 @@ export default function Quality() {
             <span className="mut">By field: {Object.entries(x.totals.exceptions_by_field ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none'}</span>
           </section>
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="lbl">Accepted values to check · {x.review.length} (never changed by Stitch: fix them on the lead)</div>
-            {x.review.length > 0 && (
+            <div className="lbl">Accepted values to check · {review.length} (Stitch never changes them: fix on the lead, or Move a value to the field the chat named)</div>
+            {review.length > 0 && (
               <div className="tbl">
-                <div className="r h" style={{ gridTemplateColumns: '90px 90px 130px 110px 1.4fr 1.6fr 70px' }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>By</span></div>
-                {x.review.map((r, i) => (
-                  <div key={i} className="r" style={{ gridTemplateColumns: '90px 90px 130px 110px 1.4fr 1.6fr 70px' }}>
+                <div className="r h" style={{ gridTemplateColumns: '90px 90px 130px 110px 1.4fr 1.6fr 70px 150px' }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>By</span><span /></div>
+                {review.map((r) => (
+                  <div key={r.key} className="r" style={{ gridTemplateColumns: '90px 90px 130px 110px 1.4fr 1.6fr 70px 150px' }}>
                     <Link to={`/leads/${r.lead_id}`} className="m" style={{ fontSize: 12 }}>{r.lead_no ?? 'lead'}</Link><span>{r.brand}</span><span>{r.label ?? r.field}</span>
                     <span className="m">{valueOf(r)}</span><Link to={`/chats/${r.conversation_id}`} style={{ fontSize: 12 }}>{r.evidence ?? '—'}</Link>
-                    <span style={{ fontSize: 12, color: 'var(--amb)' }}>{r.why.join('; ')}</span><span className="mut">{r.auto ? 'auto' : 'person'}</span>
+                    <span style={{ fontSize: 12, color: 'var(--amb)' }}>{r.why.join('; ')}</span><span className={r.auto ? 'chip red' : 'mut'} style={{ justifySelf: 'start' }}>{r.auto ? 'auto' : 'person'}</span>
+                    {r.move_to ? <button type="button" className="btn sm" disabled={busy} onClick={() => move(r, r.key)}>Move to {r.move_to.label}</button> : <span />}
                   </div>
                 ))}
               </div>

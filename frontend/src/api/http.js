@@ -107,6 +107,7 @@ export default {
   acceptAll: () => req('POST', '/extractions/accept-all', {}),                      // admin
   qa: () => req('GET', '/qa'),                                                     // admin: latest daily AI audit + history
   runQa: () => req('POST', '/qa/run', {}),
+  moveQa: (body) => req('POST', '/qa/move', body),                                 // admin: { lead_id, item_id, from, to, value }
   acceptExtraction: (id, ids) => req('POST', `/extractions/${id}/accept`, { suggestion_ids: ids }),    // ids omitted = all pending
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),
 
