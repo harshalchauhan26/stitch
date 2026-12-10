@@ -10,7 +10,7 @@ import { reprocessExceptions } from '../src/services/attention.js';
 import { mergeChestIntoBust, seedCatalogue } from '../src/services/bootstrap.js';
 import { trustOf } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
-import { acceptPending, acceptThresholds, autoAcceptable, backfillReads, backfillTrust, fillCustomerTimes, sweepUnread } from '../src/services/whatsappInbound.js';
+import { acceptPending, acceptThresholds, autoAcceptable, backfillProgress, backfillReads, backfillTrust, fillCustomerTimes, sweepUnread } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, account;
@@ -377,6 +377,7 @@ test('the one-time re-read: chats read by an old model are read again whole, on 
     setLlm(async ({ user }) => { read.push(user); return { text: '{"suggestions":[],"new_items":[]}', model: 'gpt-5-mini' }; });
     const r = await backfillReads({ gapMs: 0 });
     assert.ok(r.reasons.old_model >= 1 && r.skipped >= 1, JSON.stringify(r));
+    assert.deepEqual([backfillProgress.phase, backfillProgress.running, backfillProgress.checked >= 2], ['done', false, true], 'the page sees every stage');
     const mine = read.find((u) => u.includes('Bust 36 for the sharara'));
     assert.ok(mine && mine.includes('[0] CUSTOMER') && !mine.includes('NEW ['), 'the whole chat, not only new lines');
     assert.ok(!read.some((u) => u.includes('+91 98111 30015')), 'the lost lead\'s chat is not read');

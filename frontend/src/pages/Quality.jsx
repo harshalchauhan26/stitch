@@ -87,9 +87,13 @@ export default function Quality() {
   const RG = '80px 90px 110px 90px 1.2fr 1.3fr 1.1fr 110px 150px';
   const bf = d.backfill;
   const bfDone = bf ? bf.read + bf.skipped + bf.failed : 0;
-  const bfStatus = !bf?.round ? null : bf.running ? `running, ${bfDone} of ${bf.candidates} done`
-    : bf.finished_at ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}`
-      : 'starts a minute after a deploy';
+  const bfStatus = !bf ? null
+    : bf.phase === 'off' ? `off (${bf.stopped})`
+      : bf.sweep && !bf.running ? 'waiting: the unread chats are read first'
+        : bf.phase === 'finding' ? `finding the chats to read again (${bf.checked} checked)`
+          : bf.phase === 'reading' ? `reading, ${bfDone} of ${bf.candidates} done (${bf.read} read, ${bf.skipped} skipped: no open lead, ${bf.failed} failed)`
+            : bf.phase === 'done' ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}`
+              : 'starts a minute after a deploy';
   const reasons = Object.entries(bf?.reasons ?? {}).map(([k, n]) => `${k} ${n}`).join(', ');
   const fixed = (x?.auto_fixed ?? []).filter((f) => f.moved).length, unfixed = (x?.auto_fixed ?? []).length - fixed;
   return (
@@ -108,7 +112,7 @@ export default function Quality() {
             {x.totals.measurement_mentions_no_lead || x.totals.deadline_chats_no_lead ? ` (they hold ${x.totals.measurement_mentions_no_lead} measurement(s) and ${x.totals.deadline_chats_no_lead} deadline(s) the customer wrote)` : ''}.
             A share under 20 shows counts only.
           </span>
-          {bfStatus && <span className="mut" style={{ fontSize: 12 }}>Re-read of old chats ({bf.round}): {bfStatus}{reasons ? ` · ${reasons}` : ''}</span>}
+          {bfStatus && <span className="mut" style={{ fontSize: 12 }}>Re-read of old chats{bf.round ? ` (${bf.round})` : ''}: {bfStatus}{reasons ? ` · ${reasons}` : ''}</span>}
           {fixed + unfixed > 0 && (
             <span className="mut" style={{ fontSize: 12 }}>
               Saved on the wrong field by the automatic pass: {fixed} moved to the field the chat named after this audit

@@ -402,7 +402,8 @@ const ROUND = readRound;
 const REREAD_CODES = ['unmapped', 'visit_location'];
 const RANK = ['unmeasured', 'review', 'stale', 'truncated', 'exceptions', 'old_model'];   // the order backfillReason checks in
 /** The running (or last) re-read, for the AI quality page; a deploy restarts it where it stopped (done chats carry the round) */
-export const backfillProgress = { round: null, running: false, candidates: 0, read: 0, skipped: 0, failed: 0, reasons: {}, stopped: null, started_at: null, finished_at: null };
+// phase: waiting (before its first run) | finding (checking every chat; checked) | reading | done | off; sweep: the unread sweep runs first
+export const backfillProgress = { round: null, phase: 'waiting', sweep: false, running: false, checked: 0, candidates: 0, read: 0, skipped: 0, failed: 0, reasons: {}, stopped: null, started_at: null, finished_at: null };
 /** Why a chat's latest read should be redone, or null: drops not counted (a read from before that check), on the AI quality
  * review list (its values are checked again), stale, cut short, open entries today's code reads differently, or another model
  * than today's. A re-read never overwrites: a changed value waits for a person as "was X". review: Set(conversation id) */
@@ -425,10 +426,12 @@ export function backfillReason(conv, ex, review = new Set(), model = primaryMode
  */
 export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 5_000), tenantId = null } = {}) {
   const fresh = { round: ROUND(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
-  if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) return { ...fresh, stopped: 'off' };
+  if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) {
+    return Object.assign(backfillProgress, fresh, { phase: 'off', stopped: !llmReady() ? 'no AI key' : 'READ_BACKFILL or AUTO_READ is off', finished_at: new Date() });
+  }
   if (sweeping) return { ...fresh, stopped: 'a sweep is running' };
   sweeping = true;
-  const out = Object.assign(backfillProgress, fresh, { running: true, started_at: new Date(), finished_at: null });   // live on the page
+  const out = Object.assign(backfillProgress, fresh, { phase: 'finding', checked: 0, running: true, started_at: new Date(), finished_at: null });   // live on the page
   try {
     // the chats behind each tenant's latest review list
     const review = new Set();
@@ -438,12 +441,13 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
     }
     const todo = [];
     for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: ROUND() } }).lean()) {
+      out.checked++;
       const ex = await Extraction.findOne({ tenant_id: conv.tenant_id, conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
       const why = backfillReason(conv, ex, review);
       if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
     }
     todo.sort((a, b) => RANK.indexOf(a.why) - RANK.indexOf(b.why));
-    out.candidates = todo.length;
+    Object.assign(out, { candidates: todo.length, phase: 'reading' });
     for (const [i, { conv, why }] of todo.entries()) {
       const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
       const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] }).sort({ updated_at: -1 }).select('_id').lean();
@@ -463,7 +467,7 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
     return out;
   } finally {
     sweeping = false;
-    Object.assign(out, { running: false, finished_at: new Date() });
+    Object.assign(out, { running: false, phase: 'done', finished_at: new Date() });
   }
 }
 
@@ -477,7 +481,7 @@ export function startAutoReadSweep() {
     console.log('read backfill:', JSON.stringify(r));
     if (r.stopped === 'llm_rate_limited') setTimeout(backfill, 15 * 60_000).unref();
   }).catch((e) => console.error('read backfill:', e?.message ?? e));
-  const run = () => sweepUnread().then((r) => console.log('auto read sweep:', JSON.stringify(r))).catch((e) => console.error('auto read sweep:', e?.message ?? e)).then(backfill);
+  const run = () => { backfillProgress.sweep = true; return sweepUnread().then((r) => console.log('auto read sweep:', JSON.stringify(r))).catch((e) => console.error('auto read sweep:', e?.message ?? e)).finally(() => { backfillProgress.sweep = false; }).then(backfill); };
   setTimeout(() => fillCustomerTimes().catch((e) => console.error('customer times:', e?.message ?? e)).then(run), 60_000).unref();
   setInterval(run, (Number(process.env.AUTO_READ_EVERY_HOURS) || 4) * 3_600_000).unref();
 }
