@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { FIELD_DEFS } from '../src/catalogue.js';
 import { Extraction, Lead, User } from '../src/models/index.js';
-import { tidyUnmapped } from '../src/services/attention.js';
+import { openEntries } from '../src/services/attention.js';
 import { dateIn, extractFromChat, holdsValue, routeUnmapped } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
 import { loadScope } from '../src/services/scope.js';
@@ -43,15 +43,16 @@ test('the audit covers every chat by brand and model, and lists accepted values 
   assert.equal(qa.totals.chats, 2, 'every chat with a customer message, linked or not');
   assert.equal(qa.totals.stale, 1);
   assert.deepEqual([qa.totals.read, qa.totals.silent_drops, qa.totals.flags_missing], [1, 0, 0]);
-  assert.deepEqual([qa.totals.auto_money_or_derived, qa.totals.auto_wrong_field], [1, 0]);
-  assert.deepEqual([qa.pass.no_auto_money_or_derived, qa.pass.no_auto_wrong_field], [false, true]);
+  assert.deepEqual([qa.totals.auto_money_or_derived, qa.totals.auto_wrong_field], [1, 1], 'counted as measured');
+  assert.deepEqual([qa.pass.no_auto_money_or_derived, qa.pass.no_auto_wrong_field], [false, false]);
   assert.deepEqual([qa.totals.deadline_chats, qa.totals.deadline_found], [1, 0], 'the wedding date was said and not read');
   assert.equal(qa.totals.measurement_mentions, 2);
   assert.ok(qa.by_brand.some((b) => b.brand === 'Noor Atelier' && b.chats === 2));
   assert.deepEqual(qa.by_model.map((m) => m.model).sort(), ['never read', run.model].sort());
   assert.deepEqual([qa.totals.read, qa.totals.read_no_lead, qa.totals.never_read, qa.totals.coverage], [1, 0, 1, 50]);
-  assert.deepEqual([qa.totals.drops_unmeasured, qa.totals.wrong_field_auto, qa.totals.measurement_mentions_read], [0, 0, 2]);
-  assert.deepEqual(qa.auto_fixed.map((f) => [f.field, f.to, f.moved]), [['armhole', 'arm_round', true]], 'moved before the audit was stored');
+  assert.deepEqual([qa.totals.drops_unmeasured, qa.totals.wrong_field_auto, qa.totals.measurement_mentions_read], [0, 1, 2]);
+  assert.deepEqual(qa.auto_fixed.map((f) => [f.field, f.to, f.moved]), [['armhole', 'arm_round', true]], 'moved after the audit');
+  assert.ok(!qa.review.some((r) => r.field === 'armhole'), 'a moved row leaves the list');
   const fixed = (await Lead.findById(run.lead.id).lean()).items[0];
   assert.deepEqual([fixed.fields.arm_round, fixed.fields.armhole ?? null], [16, null]);
   const quote = qa.review.find((r) => r.field === 'quote_amount');
@@ -103,7 +104,7 @@ test('loose words that have a field are sent to it by rules, for every chat', ()
   assert.deepEqual(r('6 pieces'), { field: 'quantity', value: '6' });
   assert.deepEqual(r('chest 38'), { field: 'bust', value: '38' }, 'chest is a word of bust');
   assert.deepEqual(r('dupatta colour light pink'), { field: 'colour', value: 'dupatta colour light pink' });
-  assert.deepEqual(r('budget 50k'), { field: 'budget_max', value: '50k' });
+  assert.deepEqual(r('budget 50k'), { field: 'budget_max', value: '50000' });
   assert.equal(r('I sent the photos'), null, 'never the brand\'s process fields (quote status)');
   assert.equal(r('lehenga 45k, saree 30k'), null, 'a price list stays for a person');
   assert.equal(dateIn('15/01', '2026-12-10'), '2027-01-15');
@@ -125,10 +126,9 @@ test('unmapped: a value with a field goes to it, chit-chat and the brand\'s line
   setLlm(async () => JSON.stringify({ new_items: [], suggestions: [], unmapped: [{ text: 'Please add pockets in the kurta', message: 3, item: 1 }] }));
   await extractFromChat(await adminScope(run.lead.id), chat, { lead_id: run.lead.id }, { full: true });
   assert.equal((await Extraction.findById(run.id).lean()).exceptions.find((e) => e.code === 'unmapped').status, 'reprocessed', 'replaced, not piled up');
-  // old chit-chat entries close without the AI
+  // chit-chat an old read kept counts for nothing in the queue and the audit
   await Extraction.updateOne({ _id: run.id }, { $push: { exceptions: { code: 'unmapped', value: 'thank you so much', reason: 'x', status: 'open' } } });
-  assert.ok(await tidyUnmapped() >= 1);
-  assert.equal((await Extraction.findById(run.id).lean()).exceptions.at(-1).status, 'reprocessed');
+  assert.ok(!openEntries([await Extraction.findById(run.id).lean()]).some((e) => e.value === 'thank you so much'));
 });
 
 test('auto-accept never saves a measurement on a field other than the one the chat names', async () => {

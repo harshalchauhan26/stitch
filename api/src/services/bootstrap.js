@@ -28,39 +28,46 @@ export async function seedCatalogue(tenantId) {
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));
-  await BrandTemplate.updateMany({ tenant_id: tenantId, 'rules.field': 'chest' }, { $set: { 'rules.$[r].field': 'bust' } }, { arrayFilters: [{ 'r.field': 'chest' }] });
   await mergeChestIntoBust(tenantId);
 }
 
 /**
- * Chest and bust are one measurement: bust ("Bust / chest") with chest as its word. Each start (does nothing once done):
- * the chest field is switched off; a brand's chest rule becomes its bust rule (dropped if it has one); a chest value on a lead
- * product moves to bust when bust is empty (dropped when the same); a pending chest suggestion becomes a bust one. A product
- * with two different values keeps both and is listed by the audit (review kind two_values): never overwritten.
- * Orders are left alone (their measurements are versioned records). -> { moved, conflicts }
+ * Chest and bust are one measurement: bust ("Bust / chest") with chest as its word. Once per tenant (when its chest field is
+ * still on): the chest field is switched off; chest rules (brands and templates) become bust rules (dropped where a brand has
+ * one); a chest value on a lead product moves to bust when bust is empty (dropped when the same); a pending chest suggestion
+ * becomes a bust one. Two different values: bust is kept and the chest value waits in the lead's queue as a conflict (never
+ * overwritten). Orders are left alone (their measurements are versioned records). -> { moved, conflicts }
  */
 export async function mergeChestIntoBust(tenantId) {
+  if (!(await FieldDef.updateMany({ tenant_id: tenantId, key: 'chest', active: true }, { $set: { active: false } })).modifiedCount) return { moved: 0, conflicts: 0 };
   await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null }, { $addToSet: { aliases: 'chest' } });
   await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null, label: 'Bust' }, { $set: { label: 'Bust / chest' } });
-  await FieldDef.updateMany({ tenant_id: tenantId, key: 'chest', active: true }, { $set: { active: false } });
+  await BrandTemplate.updateMany({ tenant_id: tenantId, 'rules.field': 'chest' }, { $set: { 'rules.$[r].field': 'bust' } }, { arrayFilters: [{ 'r.field': 'chest' }] });
   for (const r of await RequiredRule.find({ tenant_id: tenantId, field: 'chest' }).lean()) {
     const bust = await RequiredRule.exists({ tenant_id: tenantId, brand_id: r.brand_id, record_type: r.record_type, field: 'bust' });
     await (bust ? RequiredRule.deleteOne({ _id: r._id }) : RequiredRule.updateOne({ _id: r._id }, { $set: { field: 'bust' } }));
   }
-  let moved = 0, conflicts = 0;
+  let moved = 0, conflicts = 0, kept = 0;
   const empty = (v) => v == null || String(v).trim() === '';
   for (const lead of await Lead.find({ tenant_id: tenantId, 'items.fields.chest': { $exists: true } }).select('items').lean()) {
-    let changed = false;
+    const run = await Extraction.findOne({ tenant_id: tenantId, lead_id: lead._id }).sort({ created_at: -1 }).select('_id').lean();   // the lead's queue lives on its reads
+    const queue = [];
     for (const it of lead.items) {
       const f = it.fields ?? {};
       if (!('chest' in f)) continue;
-      if (empty(f.bust) || Number(f.bust) === Number(f.chest)) { if (empty(f.bust) && !empty(f.chest)) { f.bust = f.chest; moved++; } delete f.chest; changed = true; }
-      else conflicts++;
+      if (!empty(f.bust) && !empty(f.chest) && Number(f.bust) !== Number(f.chest)) {
+        if (!run) { kept++; continue; }                                    // never read: no queue to put it in, both stay
+        queue.push({ code: 'conflict', scope: 'item', field: 'bust', label: 'Bust / chest', type: 'number', item_id: it._id, value: f.chest, status: 'open',
+          reason: `Chest and bust were two fields; this product had chest ${f.chest} and bust ${f.bust}. Bust is kept: apply ${f.chest} if that is right` });
+        conflicts++;
+      } else if (empty(f.bust) && !empty(f.chest)) { f.bust = f.chest; moved++; }
+      delete f.chest;
     }
-    if (changed) await Lead.updateOne({ _id: lead._id }, { $set: { items: lead.items }, $inc: { version: 1 } });
+    if (queue.length) await Extraction.updateOne({ _id: run._id }, { $push: { exceptions: { $each: queue } } });
+    await Lead.updateOne({ _id: lead._id }, { $set: { items: lead.items }, $inc: { version: 1 } });
   }
   await Extraction.updateMany({ tenant_id: tenantId, 'suggestions.field': 'chest' }, { $set: { 'suggestions.$[s].field': 'bust', 'suggestions.$[s].label': 'Bust / chest' } }, { arrayFilters: [{ 's.field': 'chest', 's.status': 'pending' }] });
-  if (moved || conflicts) console.log(`chest -> bust: ${moved} values moved, ${conflicts} products keep both (different values: see the AI quality page)`);
+  console.log(`chest -> bust: ${moved} values moved, ${conflicts} different values queued on their leads, ${kept} kept (lead never read)`);
   return { moved, conflicts };
 }
 

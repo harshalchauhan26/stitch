@@ -260,10 +260,11 @@ test('chest and bust are one field: values, rules and pending suggestions move t
   assert.equal(await RequiredRule.countDocuments({ tenant_id: tenant._id, field: 'chest' }), 0, 'a brand with a bust rule drops its chest rule');
   const items = (await Lead.findById(lead.id).lean()).items;
   assert.deepEqual([items[0].fields.bust, 'chest' in items[0].fields], [40, false]);
-  assert.deepEqual([items[1].fields.chest, items[1].fields.bust], [38, 36], 'two different values: never overwritten');
-  assert.equal((await Extraction.findById(pending._id).lean()).suggestions[0].field, 'bust');
-  assert.deepEqual(await mergeChestIntoBust(tenant._id), { moved: 0, conflicts: 1 }, 'once');
-  await Lead.updateOne({ _id: lead.id }, { $unset: { 'items.1.fields.chest': 1 } });
+  assert.deepEqual([items[1].fields.chest, items[1].fields.bust], [undefined, 36], 'two different values: bust is never overwritten');
+  const merged = await Extraction.findById(pending._id).lean();
+  assert.equal(merged.suggestions[0].field, 'bust');
+  assert.deepEqual(merged.exceptions.map((e) => [e.code, e.field, e.value, String(e.item_id)]), [['conflict', 'bust', 38, String(items[1]._id)]], 'the chest value waits in the lead\'s queue');
+  assert.deepEqual(await mergeChestIntoBust(tenant._id), { moved: 0, conflicts: 0 }, 'once');
 });
 
 test('the words table: seeded once for existing fields, editable by an admin, shared fields only by an admin', async () => {
@@ -361,12 +362,14 @@ test('the one-time re-read: chats read by an old model are read again whole, on 
   setLlm(async () => '{"suggestions":[],"new_items":[]}');
   const old = ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
   await Extraction.updateOne({ _id: old.id }, { $set: { model: 'openai/gpt-oss-20b' } });
+  await Conversation.updateMany({}, { $unset: { backfill_round: 1 } });                 // as chats read before this round
   // a chat whose only lead is lost: a full re-read must not start a new lead from old messages
   const lost = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30015' }, items: [{ product: 'Lehenga' }], confirm_new_purchase: true }, o.tokens.priya), 201);
   const conv2 = await upload('+91 98111 30015', ['[05/12/26, 10:00:00 AM] +91 98111 30015: Bust 34']);
   const old2 = ok(await t.api('POST', `/conversations/${conv2}/extract`, { lead_id: lost.id }, o.tokens.priya), 201);
   await Extraction.updateOne({ _id: old2.id }, { $set: { model: 'openai/gpt-oss-20b' } });
   await Lead.updateOne({ _id: lost.id }, { $set: { stage_type: 'lost', stage: 'Lost' } });
+  await Conversation.updateMany({}, { $unset: { backfill_round: 1 } });
 
   process.env.OPENAI_API_KEY = 'test';                                  // so today's model is known (the mock still answers)
   try {

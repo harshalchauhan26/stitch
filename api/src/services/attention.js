@@ -13,7 +13,8 @@ export const ATTENTION = ['bad_item', 'invalid_value', 'unmapped', 'unassigned',
 const ITEM_ATTRS = ['quantity', 'wearer', 'unit_price'];
 const keyOf = (e) => `${e.code}|${e.field ?? ''}|${JSON.stringify(e.value ?? null)}|${e.message_id ?? ''}`;
 
-// one entry per distinct exception; refs = its open copies. A copy re-read later ('reprocessed') counts for nothing.
+// one entry per distinct exception; refs = its open copies. A copy re-read later ('reprocessed') counts for nothing, and so does
+// an unmapped entry that holds no value by today's filter (chit-chat, an image id: old reads kept those).
 async function entries(tenantId, leadId) {
   return openEntries(await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean());
 }
@@ -23,7 +24,7 @@ export function openEntries(runs) {
   const seen = new Map();
   for (const r of runs) {
     r.exceptions.forEach((e, i) => {
-      if (!ATTENTION.includes(e.code) || e.status === 'reprocessed') return;
+      if (!ATTENTION.includes(e.code) || e.status === 'reprocessed' || (e.code === 'unmapped' && !holdsValue(e.value))) return;
       const k = keyOf(e);
       if (!seen.has(k)) seen.set(k, { ...e, refs: [], at: r.created_at });
       const entry = seen.get(k);
@@ -38,22 +39,6 @@ const mark = (refs, set) => Promise.all(refs.map((ref) => {
   const [run, i] = ref.split('.');
   return Extraction.updateOne({ _id: run }, { $set: Object.fromEntries(Object.entries(set).map(([k, v]) => [`exceptions.${i}.${k}`, v])) });
 }));
-
-/**
- * Old unmapped entries that hold no value (chit-chat, image ids: today's filter) or quote the brand's own message are closed
- * ('reprocessed': they count for nothing), without the AI. -> how many
- */
-export async function tidyUnmapped(tenantId = null) {
-  const open = { code: 'unmapped', status: { $in: ['open', null] } };
-  const runs = await Extraction.find({ ...(tenantId ? { tenant_id: tenantId } : {}), exceptions: { $elemMatch: open } }).select('exceptions').lean();
-  const ids = runs.flatMap((r) => r.exceptions.filter((e) => e.code === 'unmapped' && e.message_id).map((e) => e.message_id));
-  const staff = new Set((await Message.find({ _id: { $in: ids }, role: 'staff' }).select('_id').lean()).map((m) => String(m._id)));
-  const refs = runs.flatMap((r) => r.exceptions.map((e, i) => [e, `${r._id}.${i}`]))
-    .filter(([e]) => e.code === 'unmapped' && (e.status ?? 'open') === 'open' && (!holdsValue(e.value) || staff.has(String(e.message_id))))
-    .map(([, ref]) => ref);
-  await mark(refs, { status: 'reprocessed' });
-  return refs.length;
-}
 
 export async function attentionFor(scope, leadId) {
   const lead = await getLead(scope, leadId);

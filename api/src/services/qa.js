@@ -5,7 +5,7 @@ import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict } from '../lib/errors.js';
 import { Brand, Client, Conversation, Extraction, FieldDef, Lead, Message, QaRun, Tenant, User } from '../models/index.js';
 import { ATTENTION, openEntries } from './attention.js';
-import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, VISITING, decide, editFor, measuresOf, namedField, trustOf } from './extraction.js';
+import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, decide, editFor, fieldKey, isVisit, measuresOf, namedField, trustOf } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 import { id } from '../lib/validate.js';
@@ -76,7 +76,7 @@ function doubts(s, def, source, measures, msgs) {
   if (named) say('wrong_field', `the chat says "${named.alias}": that is ${named.def.label}`);
   if (t.derived) say('derived', 'worked out: the number is not in the chat line');
   if (s.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? ''))) say('reference_number', 'the line is about a tracking or order number');
-  if (s.field === 'city' && (VISITING.test(String(s.evidence ?? '')) || VISITING.test(source?.text ?? ''))) say('visit_location', 'where the customer is today (a visit), not where they live');
+  if (s.field === 'city' && isVisit(s.evidence, source?.text)) say('visit_location', 'where the customer is today (a visit), not where they live');
   const ev = norm(String(s.evidence ?? '').replace(/\s*…$/, ''));
   if (t.evidence_type === 'paraphrase' || (source?.role === 'staff' && CUSTOMER_FIELDS.includes(s.field))) {
     const from = ev.length >= 4 ? msgs.find((m) => norm(m.text).includes(ev)) : null;
@@ -105,7 +105,7 @@ function newestSays(s, run, runs) {
   if (ns) return sameValue(ns.value, s.value) ? { state: 'confirmed' } : { state: 'changed', value: ns.value, evidence: ns.evidence, run_id: String(x._id), suggestion_id: String(ns._id) };
   const ne = (x.exceptions ?? []).find((e) => e.field === s.field && (e.status ?? 'open') !== 'reprocessed' && (!e.item_id || String(e.item_id) === String(s.item_id ?? '')));
   if (ne) return { state: 'flagged', code: ne.code, reason: ne.reason };
-  if ((x.stats?.confirmed ?? []).includes(`${s.scope}|${s.field}|${s.item_id ?? ''}`)) return { state: 'confirmed' };
+  if ((x.stats?.confirmed ?? []).includes(fieldKey(s.scope, s.field, s.item_id))) return { state: 'confirmed' };
   return x.stats?.full ? { state: 'not_found' } : { state: 'not_reread' };
 }
 const sameValue = (a, b) => (typeof a === 'number' || typeof b === 'number' ? Number(a) === Number(b) : String(a ?? '') === String(b ?? ''));
@@ -117,7 +117,7 @@ const wordBefore = (text) => { const m = String(text ?? '').toLowerCase().match(
 /** The audit of one tenant. -> { totals, by_brand, by_model, pass, review, unmapped_top, learned_words } */
 export async function auditTenant(tenantId, { now = Date.now() } = {}) {
   const min = acceptThresholds();
-  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map(), learned = new Map(), twoSeen = new Set();
+  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map(), learned = new Map();
   const brandNames = new Map((await Brand.find({ tenant_id: tenantId }).select('name').lean()).map((b) => [String(b._id), b.name]));
   const group = (map, key, extra) => { if (!map.has(key)) map.set(key, { ...extra, ...zero() }); return map.get(key); };
 
@@ -230,21 +230,6 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
         }
       }
     }
-    // chest was merged into bust (bootstrap.mergeChestIntoBust): a product that had two different values keeps both, for a person
-    for (const lead of leads.filter((l) => !twoSeen.has(String(l._id)) && twoSeen.add(String(l._id)))) {
-      for (const it of lead.items ?? []) {
-        const f = it.fields ?? {};
-        if (it.removed_at || blank(f.chest) || blank(f.bust) || Number(f.chest) === Number(f.bust)) continue;
-        bump('review_by_kind', 'two_values');
-        if (review.length < 500) {
-          review.push({
-            conversation_id: String(conv._id), lead_id: String(lead._id), lead_no: lead.lead_no ?? null, brand: brandNames.get(b) ?? b, scope: 'item', item_id: String(it._id),
-            field: 'bust', label: 'Bust / chest', type: 'number', value: f.bust, evidence: null, kinds: ['two_values'], move_to: null, auto: false, accepted_by: null,
-            why: [`chest ${f.chest} and bust ${f.bust} on the same product (one field now): set the right one on the lead`], now: { state: 'not_reread' },
-          });
-        }
-      }
-    }
   }
 
   const t = finish(totals);
@@ -260,28 +245,27 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
 
 /**
  * Values the automatic pass saved on the wrong field (the chat names another one) move there, as the first admin, when that
- * field is empty; a person's values and a filled target stay on the list. -> [{ lead_no, field, to, value, moved, why }]
+ * field is empty; a person's values and a filled target stay on the list. -> { auto_fixed: [{ lead_no, field, to, value, moved,
+ * why }], review: the list without the moved rows }
  */
 async function fixAutoWrongField(tenantId, review) {
   const rows = review.filter((r) => r.auto && r.move_to);
   const admin = rows.length ? await User.findOne({ tenant_id: tenantId, role: 'admin', active: true }).sort({ created_at: 1 }) : null;
-  if (!admin) return [];
+  if (!admin) return { auto_fixed: [], review };
   const scope = await loadScope(admin);
-  const out = [];
+  const auto_fixed = [], moved = new Set();
   for (const r of rows) {
     const row = { lead_no: r.lead_no, field: r.field, to: r.move_to.key, value: r.value };
-    try { await moveValue(scope, { lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }); out.push({ ...row, moved: true }); }
-    catch (e) { out.push({ ...row, moved: false, why: e.message }); }
+    try { await moveValue(scope, { lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }); auto_fixed.push({ ...row, moved: true }); moved.add(r); }
+    catch (e) { auto_fixed.push({ ...row, moved: false, why: e.message }); }
   }
-  return out;
+  return { auto_fixed, review: review.filter((r) => !moved.has(r)) };
 }
 
-/** One tenant: the automatic fixes, then the audit (again, when something moved), stored. -> the QaRun */
+/** One tenant: the audit, then the automatic fixes (its counts stay as measured; moved rows leave the list), stored. -> the QaRun */
 export async function auditAndStore(tenantId, { now = Date.now() } = {}) {
-  let r = await auditTenant(tenantId, { now });
-  const auto_fixed = await fixAutoWrongField(tenantId, r.review);
-  if (auto_fixed.some((f) => f.moved)) r = await auditTenant(tenantId, { now });
-  return QaRun.create({ tenant_id: tenantId, ...r, auto_fixed });
+  const r = await auditTenant(tenantId, { now });
+  return QaRun.create({ tenant_id: tenantId, ...r, ...(await fixAutoWrongField(tenantId, r.review)) });
 }
 
 /** Audits every tenant and stores one QaRun each. */

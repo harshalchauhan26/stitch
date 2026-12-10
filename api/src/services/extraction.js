@@ -21,7 +21,12 @@ export const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|shi
 // fields only the customer's own messages fill: a staff line there is a template (store address, bank details, greeting)
 export const CUSTOMER_ONLY = ['notes', 'city', 'delivery_address', 'client_name', 'email', 'country'];
 // "I am in Delhi today", "visiting Mumbai this week": where the customer is now, not where they live
-export const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
+const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
+export const isVisit = (...texts) => texts.some((t) => VISITING.test(String(t ?? '')));
+// the re-read round (whatsappInbound.backfillReads); a read of the whole chat by today's code carries it, so it is not read again
+export const readRound = () => process.env.READ_BACKFILL_ROUND || '2026-12-10b';
+/** The key of one value on a lead: "scope|field|item id" */
+export const fieldKey = (scope, field, itemId = null) => `${scope ?? ''}|${field}|${itemId ?? ''}`;
 // unmapped words that hold no value: questions, greetings and chit-chat, emoji, media markers and file / image ids, a deleted
 // message, a bare phone number
 const NO_VALUE = [/\?\s*$/, /^\s*(?:hi|hello|hey|hii+|thanks?|thank you|thnx|ty|ok(?:ay)?|okk+|k|sure|great|cool|nice|lovely|beautiful|wow|noted|yes|yeah|yep|no|nope|done|fine|perfect|alright|welcome|bye|haan|ha|ji|theek hai|thik hai|accha|acha|good (?:morning|afternoon|evening|night))\b(?:\s+(?:so|much|a|lot|very|noted|dear|ji|sir|maam|ma'am|madam|you|again|all|hai|thanks?|thank you))*[\s!.,🙏👍❤️😊]*$/iu,
@@ -33,7 +38,9 @@ export const holdsValue = (text) => !NO_VALUE.some((re) => re.test(String(text ?
 
 // ---------------------------------------------------------------- unmapped words that do have a field
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+const MON = `(${MONTHS.join('|')})[a-z]*`;
+const DAY_MONTH = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MON}`);
+const MONTH_DAY = new RegExp(`\\b${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`);
 const HOLIDAY_MONTH = { christmas: 12, xmas: 12, 'new year': 1 };
 const DEADLINE_WORDS = /\b(?:arriv\w*|deliver\w*|reach\w*|need (?:it|them|this|these|the \w+)|by|before|latest|deadline|ship\w*|dispatch\w*|in hand)\b/i;
 const EVENT_WORDS = /\b(?:wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|mehndi|haldi|engagement|roka)\b/i;
@@ -45,8 +52,7 @@ const NOT_ROUTED = new Set(['notes', 'tags', 'phone', 'client_name', 'email', 'p
 /** "15th Dec", "Dec 15", "15/12", "15th, before Christmas" -> that day, the next one on or after today, as ISO; else null */
 export function dateIn(text, today = todayIso()) {
   const t = String(text ?? '').toLowerCase();
-  const a = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MON}`));
-  const b = t.match(new RegExp(`\\b${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
+  const a = t.match(DAY_MONTH), b = t.match(MONTH_DAY);
   const c = t.match(/\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b/);
   const e = t.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/);
   let d, m, year = null;
@@ -67,7 +73,7 @@ export function dateIn(text, today = todayIso()) {
  * An unmapped line that has a field after all -> { field, value } for the suggestion path (its checks decide), else null:
  * "6 pieces" -> quantity; a measurement word and its number; a date with delivery words -> delivery_deadline, with event
  * words -> event_date; an option of a select field the customer describes ("mehendi function" -> occasion); a field's
- * label or word ("dupatta colour pink" -> colour, the whole line; "budget 50k" -> the one amount). defs: the brand's fields.
+ * label or word ("dupatta colour pink" -> colour, the whole line; "budget 50k" -> its one number, 50000). defs: the brand's fields.
  */
 export function routeUnmapped(text, defs, today = todayIso()) {
   const t = String(text ?? ''), low = t.toLowerCase();
@@ -96,9 +102,7 @@ export function routeUnmapped(text, defs, today = todayIso()) {
   if (!d || named.filter((x) => x.n === named[0].n).some((x) => x.d.key !== d.key)) return null;
   if (d.type === 'text') return { field: d.key, value: t.trim().slice(0, 300) };
   if (d.type === 'date') return day ? { field: d.key, value: day } : null;
-  if (d.type === 'number') return nums.length === 1 ? { field: d.key, value: String(nums[0]) } : null;
-  const amounts = [...t.matchAll(/(?:[₹$£€]\s?|\b(?:rs\.?|inr|usd|aed|gbp)\s?)?\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?)?\b/gi)].map((x) => x[0].trim());
-  return amounts.length === 1 ? { field: d.key, value: amounts[0] } : null;
+  return nums.length === 1 ? { field: d.key, value: String(nums[0]) } : null;                 // number or amount (k / lakh / crore applied)
 }
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
@@ -415,18 +419,18 @@ export function validateOutput(out, ctx) {
   // what the customer said that the AI could not place: chit-chat and the brand's own lines are dropped (counted in ignored);
   // a line that names a field after all is tried as a suggestion for it (routed); the rest stays unmapped for a person
   const unmappedOf = (u) => ({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120), status: 'open' });
-  const routed = new Map(), loose = [];
-  let ignored = 0;
+  const loose = [];
+  let ignored = 0, routed = 0;
   const fillDefs = [...fill.values()].map((x) => x.def);
   for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
     if (!String(u?.text ?? '').trim()) continue;
     if (!holdsValue(u.text) || ctx.roles?.get(Number(u.message)) === 'staff') { ignored++; continue; }
     const r = routeUnmapped(u.text, fillDefs);
     if (!r) { loose.push(u); continue; }
-    const s = { ...r, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200) };
-    routed.set(s, u); suggestions0.push(s);
+    suggestions0.push({ ...r, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200), from_unmapped: u });
+    routed++;
   }
-  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push(routed.has(s) ? unmappedOf(routed.get(s))
+  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push(s?.from_unmapped ? unmappedOf(s.from_unmapped)
     : { code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s), status: 'open', ...extra });
 
   // products proposed for an existing lead; item numbers past the lead's own items point at them (model numbering continues)
@@ -453,17 +457,17 @@ export function validateOutput(out, ctx) {
     if (def?.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? '')) && !CURRENCY_MARK.test(String(s.evidence ?? ''))) { raise(s, 'not_a_price', 'The chat line is about a tracking, order or invoice number, not a price'); continue; }
     if (!def) { raise(s, 'unknown_field', `Stitch has no field called "${key}"`); continue; }
     // a measurement whose quote names another measurement field goes there (the model's nearest guess is not trusted)
-    let note = routed.has(s) ? `Found among the words the AI could not place: "${String(routed.get(s).text).slice(0, 80)}"` : null;   // a person checks
+    let note = s.from_unmapped ? `Found among the words the AI could not place: "${String(s.from_unmapped.text).slice(0, 80)}"` : null;   // a person checks
     if (def.type === 'number' && def.unit) {
-      const named = namedField(s.evidence, [s.value], [...fill.values()].map((x) => x.def).filter((d) => d.scope === def.scope && d.type === 'number' && d.unit), def);
-      if (named && !routed.has(s)) { note = `The AI chose ${def.label}; the chat says "${named.alias}"`; key = named.def.key; def = named.def; }
+      const named = namedField(s.evidence, [s.value], fillDefs.filter((d) => d.scope === def.scope && d.type === 'number' && d.unit), def);
+      if (named) { note = `The AI chose ${def.label}; the chat says "${named.alias}"`; key = named.def.key; def = named.def; }
     }
     if (def.computed) { raise(s, 'computed', `${def.label} is filled in by Stitch from payments and cannot be set from a chat`); continue; }
     if (key === 'phone') { raise(s, 'not_allowed', 'The phone number identifies the customer and is not changed from a chat'); continue; }
     if (key === 'product') { raise(s, 'not_allowed', 'Products are added as items, not as a field'); continue; }
     if (!attr && !fill.has(key)) { raise(s, 'not_used', `This brand does not use "${def.label}"`); continue; }
     if (CUSTOMER_ONLY.includes(key) && ctx.roles?.get(Number(s.message)) === 'staff') { raise(s, 'staff_text', `${def.label} comes from the customer; this is the brand's own message`); continue; }
-    if (key === 'city' && (VISITING.test(String(s.evidence ?? '')) || VISITING.test(texts.get(Number(s.message)) ?? ''))) {
+    if (key === 'city' && isVisit(s.evidence, texts.get(Number(s.message)))) {
       raise(s, 'visit_location', 'Where the customer is now, not where they live: a store visit or appointment? Put it where it belongs'); continue;
     }
 
@@ -507,7 +511,7 @@ export function validateOutput(out, ctx) {
     }
     current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
     if (value === null) { raise(s, 'invalid_value', `"${String(s.value).slice(0, 60)}" could not be read as ${def.label}`, scope); continue; }
-    if (same(value, current)) { sum.same++; confirmed.push(`${scope}|${key}|${item?._id ?? ''}`); continue; }
+    if (same(value, current)) { sum.same++; confirmed.push(fieldKey(scope, key, item?._id)); continue; }
 
     const evidence = evidenceOf(s);
     const { evidence_type, derived } = trustOf(def, value, evidence, texts.get(Number(s.message)), String(s.value));
@@ -560,7 +564,7 @@ export function validateOutput(out, ctx) {
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
       confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, note: n.note ?? null, source_message_id: n.source_message_id });
   }
-  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped, ignored, routed: routed.size, confirmed };
+  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped, ignored, routed, confirmed };
 }
 
 /**
@@ -655,7 +659,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   }
 
   async function finishRead() {
-    const done = () => Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date(), ai_read_error: null } });
+    const done = () => Conversation.updateOne({ _id: conv._id }, { $set: { ai_read_at: new Date(), ai_read_error: null, ...(readUpTo == null ? { backfill_round: readRound() } : {}) } });
     const answers = [];
     for (const p of prompts) {                                      // one part at a time (rate limits); a cut-off part fails the read
       const a = await complete(p);

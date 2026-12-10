@@ -3,9 +3,9 @@
 // first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, QaRun, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { decide, extractFromChat, fieldNamed, measuresOf, NEVER_AUTO_ACCEPT, trustOf } from './extraction.js';
+import { decide, extractFromChat, fieldKey, fieldNamed, measuresOf, NEVER_AUTO_ACCEPT, readRound, trustOf } from './extraction.js';
 import { NO_KEY, llmReady, primaryModel } from './llm.js';
-import { openEntries, tidyUnmapped } from './attention.js';
+import { openEntries } from './attention.js';
 import { loadBrandRules } from './rules.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins } from './alerts.js';
@@ -397,16 +397,16 @@ export async function fillCustomerTimes() {
   return times.length;
 }
 
-const ROUND = () => process.env.READ_BACKFILL_ROUND || '2026-12-10b';
+const ROUND = readRound;
 // open entries today's code reads differently (unmapped words now go to their field; "I am in Delhi today" is not a city)
 const REREAD_CODES = ['unmapped', 'visit_location'];
-const RANK = ['unmeasured', 'review', 'stale', 'truncated', 'exceptions', 'old_model'];
+const RANK = ['unmeasured', 'review', 'stale', 'truncated', 'exceptions', 'old_model'];   // the order backfillReason checks in
 /** The running (or last) re-read, for the AI quality page; a deploy restarts it where it stopped (done chats carry the round) */
-export const backfillProgress = { round: null, running: false, candidates: 0, done: 0, read: 0, skipped: 0, failed: 0, reasons: {}, tidied: 0, stopped: null, started_at: null, finished_at: null };
+export const backfillProgress = { round: null, running: false, candidates: 0, read: 0, skipped: 0, failed: 0, reasons: {}, stopped: null, started_at: null, finished_at: null };
 /** Why a chat's latest read should be redone, or null: drops not counted (a read from before that check), on the AI quality
  * review list (its values are checked again), stale, cut short, open entries today's code reads differently, or another model
  * than today's. A re-read never overwrites: a changed value waits for a person as "was X". review: Set(conversation id) */
-export function backfillReason(conv, ex, model = primaryModel(), review = new Set()) {
+export function backfillReason(conv, ex, review = new Set(), model = primaryModel()) {
   if (!ex) return null;                                                            // never read: the sweep reads it
   if (ex.stats?.dropped == null) return 'unmeasured';
   if (review.has(String(conv._id))) return 'review';
@@ -424,28 +424,27 @@ export function backfillReason(conv, ex, model = primaryModel(), review = new Se
  * carry backfill_round). Progress in backfillProgress, and logged every 10 chats. READ_BACKFILL=off turns it off.
  */
 export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 5_000), tenantId = null } = {}) {
-  const out = { round: ROUND(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
-  if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) return { ...out, stopped: 'off' };
-  if (sweeping) return { ...out, stopped: 'a sweep is running' };
+  const fresh = { round: ROUND(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
+  if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) return { ...fresh, stopped: 'off' };
+  if (sweeping) return { ...fresh, stopped: 'a sweep is running' };
   sweeping = true;
-  const p = Object.assign(backfillProgress, { round: ROUND(), running: true, candidates: 0, done: 0, read: 0, skipped: 0, failed: 0, reasons: {}, stopped: null, started_at: new Date(), finished_at: null });
+  const out = Object.assign(backfillProgress, fresh, { running: true, started_at: new Date(), finished_at: null });   // live on the page
   try {
-    p.tidied = await tidyUnmapped(tenantId);
     // the chats behind each tenant's latest review list
     const review = new Set();
-    for (const q of await QaRun.aggregate([...(tenantId ? [{ $match: { tenant_id: tenantId } }] : []), { $sort: { created_at: -1 } }, { $group: { _id: '$tenant_id', review: { $first: '$review' } } }])) {
-      for (const r of q.review ?? []) review.add(String(r.conversation_id));
+    for (const t of tenantId ? [tenantId] : await QaRun.distinct('tenant_id')) {
+      const q = await QaRun.findOne({ tenant_id: t }).sort({ created_at: -1 }).select('review.conversation_id').lean();
+      for (const r of q?.review ?? []) review.add(String(r.conversation_id));
     }
     const todo = [];
     for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: ROUND() } }).lean()) {
-      const ex = await Extraction.findOne({ conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
-      const why = backfillReason(conv, ex, undefined, review);
+      const ex = await Extraction.findOne({ tenant_id: conv.tenant_id, conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
+      const why = backfillReason(conv, ex, review);
       if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
     }
     todo.sort((a, b) => RANK.indexOf(a.why) - RANK.indexOf(b.why));
-    out.candidates = p.candidates = todo.length;
+    out.candidates = todo.length;
     for (const [i, { conv, why }] of todo.entries()) {
-      Object.assign(p, { done: i, read: out.read, skipped: out.skipped, failed: out.failed, reasons: out.reasons });
       const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
       const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] }).sort({ updated_at: -1 }).select('_id').lean();
       const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
@@ -464,7 +463,7 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
     return out;
   } finally {
     sweeping = false;
-    Object.assign(p, { running: false, done: out.read + out.skipped + out.failed, read: out.read, skipped: out.skipped, failed: out.failed, reasons: out.reasons, stopped: out.stopped, finished_at: new Date() });
+    Object.assign(out, { running: false, finished_at: new Date() });
   }
 }
 
@@ -534,7 +533,6 @@ export const autoAcceptable = (s, min, { measures = null, open = null } = {}) =>
   && !open?.has(fieldKey(s.scope, s.field, s.item_id)) && !open?.has(fieldKey(s.scope, s.field));
 
 // "scope|field|item_id": one field of a lead; without item_id it stands for that field on every product
-const fieldKey = (scope, field, itemId = null) => `${scope ?? ''}|${field}|${itemId ?? ''}`;
 /** fieldKey of every open exception on a lead (the queue), for autoAcceptable. An entry with no scope but an item is an item field */
 export async function openFields(tenantId, leadId) {
   const runs = await Extraction.find({ tenant_id: tenantId, lead_id: leadId }).sort({ created_at: -1 }).select('exceptions created_at').lean();

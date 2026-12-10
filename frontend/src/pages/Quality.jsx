@@ -28,7 +28,7 @@ const COLS = [
   ['Deadline recall', (r) => share(r.deadline_found_read, r.deadline_chats_read)],
   ['Auto-save ready', (r) => r.auto_candidates],
 ];
-const KINDS = { wrong_field: 'Wrong field', derived: 'Worked out', staff_text: 'Staff text', ai_summary: 'AI summary', other_line: 'Another line', reference_number: 'Tracking number', visit_location: 'Visit city', two_values: 'Two values' };
+const KINDS = { wrong_field: 'Wrong field', derived: 'Worked out', staff_text: 'Staff text', ai_summary: 'AI summary', other_line: 'Another line', reference_number: 'Tracking number', visit_location: 'Visit city' };
 // what the newest read of the chat says about the accepted value
 const NOW = { confirmed: ['grn', 'Same value'], changed: ['amb', 'New value'], flagged: ['red', 'Flagged'], not_found: ['red', 'Not in the chat'], not_reread: ['', 'Not re-read yet'] };
 const valueOf = (r) => (r.type === 'currency' ? `₹${(Number(r.value) / 100).toLocaleString('en-IN')}` : typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value));
@@ -61,7 +61,12 @@ export default function Quality() {
   const run = () => { setBusy(true); setMoved(new Set()); api.runQa().then(load).catch((e) => say(e.message)).finally(() => setBusy(false)); };
   // a person's click; the row leaves the list. Move: to the field the chat named; Clear: off the lead; Use new: the newest
   // read's value; Keep: checked, stays as it is (only while the field still holds the value: the server checks)
-  const act = (r, call, done) => { setBusy(true); call().then(() => { setMoved((m) => new Set(m).add(r.key)); say(done); }).catch((e) => say(e.message)).finally(() => setBusy(false)); };
+  const act = (r, call, done) => {
+    setBusy(true);
+    call()
+      .then(() => { setMoved((m) => new Set(m).add(r.key)); say(done); })
+      .catch((e) => say(e.message)).finally(() => setBusy(false));
+  };
   const move = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }), `Moved to ${r.move_to.label}`);
   const clear = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, value: r.value }), `${r.label ?? r.field} cleared`);
   const useNew = (r) => act(r, () => api.acceptExtraction(r.now.run_id, [r.now.suggestion_id]), `${r.label ?? r.field} set to the new value`);
@@ -81,6 +86,12 @@ export default function Quality() {
   const counts = Object.fromEntries(Object.keys(KINDS).map((k) => [k, all.filter((r) => r.kinds.includes(k)).length]));
   const RG = '80px 90px 110px 90px 1.2fr 1.3fr 1.1fr 110px 150px';
   const bf = d.backfill;
+  const bfDone = bf ? bf.read + bf.skipped + bf.failed : 0;
+  const bfStatus = !bf?.round ? null : bf.running ? `running, ${bfDone} of ${bf.candidates} done`
+    : bf.finished_at ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}`
+      : 'starts a minute after a deploy';
+  const reasons = Object.entries(bf?.reasons ?? {}).map(([k, n]) => `${k} ${n}`).join(', ');
+  const fixed = (x?.auto_fixed ?? []).filter((f) => f.moved).length, unfixed = (x?.auto_fixed ?? []).length - fixed;
   return (
     <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>
@@ -97,16 +108,11 @@ export default function Quality() {
             {x.totals.measurement_mentions_no_lead || x.totals.deadline_chats_no_lead ? ` (they hold ${x.totals.measurement_mentions_no_lead} measurement(s) and ${x.totals.deadline_chats_no_lead} deadline(s) the customer wrote)` : ''}.
             A share under 20 shows counts only.
           </span>
-          {bf?.round && (
+          {bfStatus && <span className="mut" style={{ fontSize: 12 }}>Re-read of old chats ({bf.round}): {bfStatus}{reasons ? ` · ${reasons}` : ''}</span>}
+          {fixed + unfixed > 0 && (
             <span className="mut" style={{ fontSize: 12 }}>
-              Re-read of old chats ({bf.round}): {bf.running ? `running, ${bf.done} of ${bf.candidates} done` : bf.finished_at ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}` : 'starts a minute after a deploy'}
-              {Object.keys(bf.reasons ?? {}).length ? ` · ${Object.entries(bf.reasons).map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}{bf.tidied ? ` · ${bf.tidied} chit-chat entries closed` : ''}
-            </span>
-          )}
-          {(x.auto_fixed ?? []).length > 0 && (
-            <span className="mut" style={{ fontSize: 12 }}>
-              Saved on the wrong field by the automatic pass: {x.auto_fixed.filter((f) => f.moved).length} moved to the field the chat named before this audit
-              {x.auto_fixed.some((f) => !f.moved) ? `, ${x.auto_fixed.filter((f) => !f.moved).length} left for you (the field the chat named already has a value)` : ''}.
+              Saved on the wrong field by the automatic pass: {fixed} moved to the field the chat named after this audit
+              {unfixed ? `, ${unfixed} left for you (the field the chat named already has a value)` : ''}.
             </span>
           )}
           <Table name="Total" rows={[x.totals]} />
