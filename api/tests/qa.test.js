@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { FIELD_DEFS } from '../src/catalogue.js';
-import { Extraction, Lead, User } from '../src/models/index.js';
+import { Extraction, Lead, Message, User } from '../src/models/index.js';
 import { openEntries } from '../src/services/attention.js';
 import { dateIn, extractFromChat, holdsValue, routeUnmapped } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
@@ -44,7 +44,7 @@ test('the audit covers every chat by brand and model, and lists accepted values 
   assert.equal(qa.totals.stale, 1);
   assert.deepEqual([qa.totals.read, qa.totals.silent_drops, qa.totals.flags_missing], [1, 0, 0]);
   assert.deepEqual([qa.totals.auto_money_or_derived, qa.totals.auto_wrong_field], [1, 1], 'counted as measured');
-  assert.deepEqual([qa.pass.no_auto_money_or_derived, qa.pass.no_auto_wrong_field], [false, false]);
+  assert.deepEqual([qa.pass.no_auto_money_or_derived, qa.pass.no_auto_wrong_field, qa.totals.auto_wrong_field_left], [false, true, 0], 'judged after the fix');
   assert.deepEqual([qa.totals.deadline_chats, qa.totals.deadline_found], [1, 0], 'the wedding date was said and not read');
   assert.equal(qa.totals.measurement_mentions, 2);
   assert.ok(qa.by_brand.some((b) => b.brand === 'Noor Atelier' && b.chats === 2));
@@ -110,6 +110,10 @@ test('loose words that have a field are sent to it by rules, for every chat', ()
   assert.equal(dateIn('15/01', '2026-12-10'), '2027-01-15');
   assert.deepEqual(['ok 👍', 'IMG-20261201-WA0003.jpg', '<image omitted>', '😍😍', 'thank you so much ji', '3EB0C7A1F2D4E5B6A7C8', 'This message was deleted'].filter(holdsValue), []);
   assert.ok(holdsValue('need 2 by dec'));
+  const chat = ['how much is this', 'Hi, please share the price', 'pls send more pics', 'I am interested', 'will let you know', 'Hello I will get back to you',
+    'So pretty 😍', 'Beautiful design', 'Customer asked about the price', 'what is the delivery time'];
+  assert.deepEqual(chat.filter(holdsValue), [], 'chit-chat');
+  assert.deepEqual(['Please add pockets in the kurta', 'can you make it in red', 'what about 2 pieces', 'Customer wants pockets'].filter(holdsValue).length, 4, 'values and requests stay');
 });
 
 test('unmapped: a value with a field goes to it, chit-chat and the brand\'s lines are dropped; a whole re-read replaces older entries', async () => {
@@ -129,6 +133,37 @@ test('unmapped: a value with a field goes to it, chit-chat and the brand\'s line
   // chit-chat an old read kept counts for nothing in the queue and the audit
   await Extraction.updateOne({ _id: run.id }, { $push: { exceptions: { code: 'unmapped', value: 'thank you so much', reason: 'x', status: 'open' } } });
   assert.ok(!openEntries([await Extraction.findById(run.id).lean()]).some((e) => e.value === 'thank you so much'));
+});
+
+test('the automatic pass\'s mistakes are fixed after the audit: a field the brand does not use is cleared and queued, the brand\'s own text is cleared', async () => {
+  const chat = await upload('+91 98333 50011', ['Kurta set', 'thigh 22', 'S: All sets are with bottoms']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Kurta set', quantity: 1, message: 0, confidence: 0.95, evidence: 'Kurta set' }], suggestions: [] }));
+  const run = ok(await t.api('POST', `/conversations/${chat}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
+  const lead = await Lead.findById(run.lead.id).lean();
+  const [m1, staff] = [await Message.findOne({ conversation_id: chat, text: 'thigh 22' }).lean(), await Message.findOne({ conversation_id: chat, role: 'staff' }).lean()];
+  // as old runs left them: "thigh 22" saved as knee (Noor Atelier does not measure thigh) and the brand's own line saved as notes
+  await Extraction.updateOne({ _id: run.id }, { $push: { suggestions: { $each: [
+    { scope: 'item', field: 'knee', label: 'Knee', type: 'number', item_id: lead.items[0]._id, value: 22, evidence: 'thigh 22', evidence_type: 'quote', confidence: 0.9, status: 'accepted', auto: true, source_message_id: m1._id },
+    { scope: 'lead', field: 'notes', label: 'Notes', type: 'text', value: 'All sets are with bottoms', evidence: 'All sets are with bottoms', evidence_type: 'quote', confidence: 0.9, status: 'accepted', auto: true, source_message_id: staff._id },
+  ] } } });
+  await Lead.updateOne({ _id: lead._id }, { $set: { 'items.0.fields.knee': 22, 'fields.notes': 'All sets are with bottoms' } });
+
+  const qa = ok(await t.api('POST', '/qa/run', {}, o.admin), 201);
+  const mine = qa.auto_fixed.filter((f) => f.lead_no === lead.lead_no).map((f) => [f.field, f.action, f.moved]).sort();
+  assert.deepEqual(mine, [['knee', 'cleared', true], ['notes', 'cleared', true]]);
+  const after = await Lead.findById(lead._id).lean();
+  assert.deepEqual([after.items[0].fields.knee ?? null, after.fields.notes ?? null], [null, null]);
+  const queued = (await Extraction.findById(run.id).lean()).exceptions.find((e) => e.code === 'not_used');
+  assert.deepEqual([queued?.field, queued?.value], ['thigh', 22], 'the number is kept for a person');
+  assert.ok(!qa.review.some((r) => r.lead_no === lead.lead_no), 'fixed rows leave the list');
+
+  // and the automatic pass never saves the brand's own text into a customer field, or a visit city, whatever read made it
+  const min = acceptThresholds();
+  const source = new Map([[String(staff._id), { role: 'staff', text: staff.text }], [String(m1._id), { role: 'customer', text: 'I am in Delhi today' }]]);
+  const base = { evidence_type: 'quote', derived: false, previous: null, confidence: 0.99, type: 'text', scope: 'lead' };
+  assert.equal(autoAcceptable({ ...base, field: 'notes', value: 'x', evidence: 'All sets are with bottoms', source_message_id: staff._id }, min, { source }), false);
+  assert.equal(autoAcceptable({ ...base, scope: 'client', field: 'city', value: 'Delhi', evidence: 'I am in Delhi today', source_message_id: m1._id }, min, { source }), false);
+  assert.equal(autoAcceptable({ ...base, field: 'notes', value: 'x', evidence: 'thigh 22', source_message_id: m1._id }, min, { source }), true);
 });
 
 test('auto-accept never saves a measurement on a field other than the one the chat names', async () => {

@@ -3,7 +3,7 @@
 // first, so message numbers never clash. Unknown numbers stay "unmatched" for a retry. Messages are deduped by wamid.
 import crypto from 'node:crypto';
 import { Brand, Client, Conversation, Extraction, Lead, Message, QaRun, User, WaInbound, WhatsappAccount } from '../models/index.js';
-import { decide, extractFromChat, fieldKey, fieldNamed, measuresOf, NEVER_AUTO_ACCEPT, readRound, trustOf } from './extraction.js';
+import { CUSTOMER_ONLY, decide, extractFromChat, fieldKey, fieldNamed, isVisit, measuresOf, NEVER_AUTO_ACCEPT, readRound, trustOf } from './extraction.js';
 import { NO_KEY, llmReady, primaryModel } from './llm.js';
 import { openEntries } from './attention.js';
 import { loadBrandRules } from './rules.js';
@@ -400,20 +400,21 @@ export async function fillCustomerTimes() {
 const ROUND = readRound;
 // open entries today's code reads differently (unmapped words now go to their field; "I am in Delhi today" is not a city)
 const REREAD_CODES = ['unmapped', 'visit_location'];
-const RANK = ['unmeasured', 'review', 'stale', 'truncated', 'exceptions', 'old_model'];   // the order backfillReason checks in
+const RANK = ['unmeasured', 'stale', 'truncated', 'review', 'exceptions', 'old_model'];   // the order backfillReason checks in
 /** The running (or last) re-read, for the AI quality page; a deploy restarts it where it stopped (done chats carry the round) */
 // phase: waiting (before its first run) | finding (checking every chat; checked) | reading | done | off; sweep: the unread sweep runs first
 export const backfillProgress = { round: null, phase: 'waiting', sweep: false, running: false, checked: 0, candidates: 0, read: 0, skipped: 0, failed: 0, reasons: {}, stopped: null, started_at: null, finished_at: null };
-/** Why a chat's latest read should be redone, or null: drops not counted (a read from before that check), on the AI quality
- * review list (its values are checked again), stale, cut short, open entries today's code reads differently, or another model
- * than today's. A re-read never overwrites: a changed value waits for a person as "was X". review: Set(conversation id) */
-export function backfillReason(conv, ex, review = new Set(), model = primaryModel()) {
+/** Why a chat's latest read should be redone, or null: drops not counted (a read from before that check), stale, cut short,
+ * on the AI quality review list or with open entries today's code reads differently (both only while the latest read was not
+ * of the whole chat: one that was already used today's code), or another model than today's. A re-read never overwrites: a
+ * changed value waits for a person as "was X". review: Set(conversation id); open: the chat's open entries (all its reads) */
+export function backfillReason(conv, ex, { review = new Set(), open = [], model = primaryModel() } = {}) {
   if (!ex) return null;                                                            // never read: the sweep reads it
   if (ex.stats?.dropped == null) return 'unmeasured';
-  if (review.has(String(conv._id))) return 'review';
   if (conv.last_customer_msg_at && conv.last_customer_msg_at > ex.created_at && !(conv.ai_read_at > conv.last_customer_msg_at)) return 'stale';
   if (ex.stats?.truncated) return 'truncated';
-  if ((ex.exceptions ?? []).some((e) => REREAD_CODES.includes(e.code) && (e.status ?? 'open') === 'open')) return 'exceptions';
+  if (!ex.stats?.full && review.has(String(conv._id))) return 'review';
+  if (!ex.stats?.full && open.some((e) => REREAD_CODES.includes(e.code))) return 'exceptions';
   if (model && ex.model && ex.model !== model && ex.model !== 'mock') return 'old_model';
   return null;
 }
@@ -442,8 +443,8 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
     const todo = [];
     for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: ROUND() } }).lean()) {
       out.checked++;
-      const ex = await Extraction.findOne({ tenant_id: conv.tenant_id, conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
-      const why = backfillReason(conv, ex, review);
+      const runs = await Extraction.find({ tenant_id: conv.tenant_id, conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
+      const why = backfillReason(conv, runs[0], { review, open: openEntries(runs) });
       if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
     }
     todo.sort((a, b) => RANK.indexOf(a.why) - RANK.indexOf(b.why));
@@ -528,13 +529,17 @@ export const money = (s) => s.type === 'currency' || NEVER_AUTO_ACCEPT.has(s.fie
  *   measures  a measurement is saved only when the words before its number name that very field ("bust 38" is never
  *             saved as chest), checked against every measurement field, not only the brand's
  *   open      fields with an open exception or conflict on the lead ("scope|field|item_id"): a person decides
+ *   source    message id -> { role, text }: a customer-only field (notes, city ...) quoting the brand's own message, or a city
+ *             where the customer is today, waits. Judged now, so a suggestion from a read made before those checks is too.
  * A new product carrying measurements always waits: its values have no quote of their own.
  */
-export const autoAcceptable = (s, min, { measures = null, open = null } = {}) => s.evidence_type === 'quote' && !s.derived && !s.note && !money(s) && s.previous == null
+export const autoAcceptable = (s, min, { measures = null, open = null, source = null } = {}) => s.evidence_type === 'quote' && !s.derived && !s.note && !money(s) && s.previous == null
   && (s.confidence ?? 0) >= (typeof min === 'number' ? min : min[s.type ?? 'new_item'] ?? min.default)
   && !(s.scope === 'new_item' && Object.keys(s.value?.fields ?? {}).length)
   && !(measures?.some((d) => d.key === s.field) && fieldNamed(s.evidence, [s.value], measures)?.def.key !== s.field)
-  && !open?.has(fieldKey(s.scope, s.field, s.item_id)) && !open?.has(fieldKey(s.scope, s.field));
+  && !open?.has(fieldKey(s.scope, s.field, s.item_id)) && !open?.has(fieldKey(s.scope, s.field))
+  && !(CUSTOMER_ONLY.includes(s.field) && source?.get(String(s.source_message_id))?.role === 'staff')
+  && !(s.field === 'city' && isVisit(s.evidence, source?.get(String(s.source_message_id))?.text));
 
 // "scope|field|item_id": one field of a lead; without item_id it stands for that field on every product
 /** fieldKey of every open exception on a lead (the queue), for autoAcceptable. An entry with no scope but an item is an item field */
@@ -568,8 +573,8 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
       if (auto) {
         const b = String(r.brand_id);
         if (!measures.has(b)) measures.set(b, measuresOf(await loadBrandRules(r.tenant_id, r.brand_id)));
-        const ctx = { measures: measures.get(b), open: await openFields(r.tenant_id, r.lead_id) };
-        const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text').lean();
+        const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text role').lean();
+        const ctx = { measures: measures.get(b), open: await openFields(r.tenant_id, r.lead_id), source: new Map(msgs.map((m) => [String(m._id), m])) };
         const ok = r.suggestions.filter((s) => s.status === 'pending' && autoAcceptable(s, minConfidence, ctx) && verify(s, msgs).ok).map((s) => String(s._id));
         if (!ok.length) continue;
         want = { suggestion_ids: ok };

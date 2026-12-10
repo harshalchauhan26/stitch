@@ -67,13 +67,14 @@ const filledKeys = (leads) => {
  * address), ai_summary (words in no message: the AI's own summary), other_line (the customer's words, another line),
  * reference_number, visit_location (a city where the customer is today). -> { why: [sentence], kinds: [kind], move_to }
  */
-function doubts(s, def, source, measures, msgs) {
+function doubts(s, def, source, measures, msgs, uses = () => true) {
   const why = [], kinds = [];
   const say = (k, w) => { kinds.push(k); why.push(w); };
   // flags set at read time saw the model's own value ("76 cm"); only values accepted before then are checked again
   const t = s.evidence_type ? s : trustOf(def ?? { type: s.type, key: s.field }, s.value, s.evidence, source?.text);
   const named = measures.some((d) => d.key === s.field) && namedField(s.evidence, [s.value], measures, def);
-  if (named) say('wrong_field', `the chat says "${named.alias}": that is ${named.def.label}`);
+  const usable = named && uses(named.def.key);                       // a field the brand does not use cannot take it
+  if (named) say('wrong_field', `the chat says "${named.alias}": that is ${named.def.label}${usable ? '' : ', which this brand does not use'}`);
   if (t.derived) say('derived', 'worked out: the number is not in the chat line');
   if (s.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? ''))) say('reference_number', 'the line is about a tracking or order number');
   if (s.field === 'city' && isVisit(s.evidence, source?.text)) say('visit_location', 'where the customer is today (a visit), not where they live');
@@ -85,7 +86,8 @@ function doubts(s, def, source, measures, msgs) {
     else if (from.role === 'staff') say('staff_text', 'the evidence is the brand\'s own words');
     else say('other_line', 'the customer\'s words, but another line than the one cited');
   }
-  return { why, kinds, move_to: named ? { key: named.def.key, label: named.def.label } : null };
+  const to = named ? { key: named.def.key, label: named.def.label } : null;
+  return { why, kinds, move_to: usable ? to : null, not_used: named && !usable ? to : null };
 }
 
 // what the lead (or its client / item) holds now for an accepted suggestion's field
@@ -165,7 +167,7 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
         if (!s.evidence_type) add('flags_missing');
         if (s.derived) add('derived');
         if (money(s)) add('money_suggestions');
-        if (s.status === 'pending' && autoAcceptable(s, min, { measures, open })) add('auto_candidates');
+        if (s.status === 'pending' && autoAcceptable(s, min, { measures, open, source: msgOf })) add('auto_candidates');
         if (s.status === 'pending' && measures.some((d) => d.key === s.field) && namedField(s.evidence, [s.value], measures, rb.defs.get(s.field))) { add('wrong_field'); add('wrong_field_pending'); }
       }
       for (const e of x.exceptions ?? []) {
@@ -217,14 +219,14 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
       for (const s of r.suggestions) {
         if (s.status !== 'accepted' || s.scope === 'new_item' || s.reviewed_at || !sameValue(heldNow(s, lead, client), s.value)) continue;
         if (s.auto && (money(s) || s.derived)) add('auto_money_or_derived');
-        const { why, kinds, move_to } = doubts(s, rb.defs.get(s.field), msgOf.get(String(s.source_message_id)), measures, msgs);
-        if (move_to) { add('wrong_field'); add(s.auto ? 'wrong_field_auto' : 'wrong_field_person'); if (s.auto) add('auto_wrong_field'); }
+        const { why, kinds, move_to, not_used } = doubts(s, rb.defs.get(s.field), msgOf.get(String(s.source_message_id)), measures, msgs, (k) => rb.visible.lead.has(k));
+        if (move_to || not_used) { add('wrong_field'); add(s.auto ? 'wrong_field_auto' : 'wrong_field_person'); if (s.auto) add('auto_wrong_field'); }
         for (const k of new Set(kinds)) bump('review_by_kind', k);
         if (why.length && review.length < 500) {
           review.push({
             conversation_id: String(conv._id), lead_id: String(r.lead_id), lead_no: lead?.lead_no ?? null, brand: brandNames.get(b) ?? b,
             scope: s.scope, item_id: s.item_id ? String(s.item_id) : null, field: s.field, label: s.label, type: s.type, value: s.value, evidence: s.evidence,
-            why, kinds: [...new Set(kinds)], move_to, accepted_by: s.auto ? 'auto' : 'person', auto: !!s.auto, accepted_at: s.decided_at,
+            why, kinds: [...new Set(kinds)], move_to, not_used, accepted_by: s.auto ? 'auto' : 'person', auto: !!s.auto, accepted_at: s.decided_at,
             run_id: String(r._id), suggestion_id: String(s._id), now: newestSays(s, r, runs),
           });
         }
@@ -243,29 +245,43 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
   return { totals: t, by_brand: [...brands.values()].map(finish), by_model: [...models.values()].map(finish), pass, review, unmapped_top, learned_words };
 }
 
+// kinds of words the automatic pass saved that are not the customer's value for that field
+const CLEAR_KINDS = ['staff_text', 'ai_summary', 'visit_location'];
 /**
- * Values the automatic pass saved on the wrong field (the chat names another one) move there, as the first admin, when that
- * field is empty; a person's values and a filled target stay on the list. -> { auto_fixed: [{ lead_no, field, to, value, moved,
- * why }], review: the list without the moved rows }
+ * Values the automatic pass saved wrongly (never a person's), fixed as the first admin while the field still holds them: on
+ * the wrong field -> moved to the field the chat names when it is empty; named a field the brand does not use -> cleared, the
+ * number kept in the lead's queue ("not used"); the brand's own text, an AI summary, a visit city -> cleared.
+ * -> { auto_fixed: [{ lead_no, field, value, to, action, wrong_field, moved, why }], review: the list without the fixed rows }
  */
-async function fixAutoWrongField(tenantId, review) {
-  const rows = review.filter((r) => r.auto && r.move_to);
+async function fixAutoValues(tenantId, review) {
+  const rows = review.filter((r) => r.auto && (r.move_to || r.not_used || r.kinds.some((k) => CLEAR_KINDS.includes(k))));
   const admin = rows.length ? await User.findOne({ tenant_id: tenantId, role: 'admin', active: true }).sort({ created_at: 1 }) : null;
   if (!admin) return { auto_fixed: [], review };
   const scope = await loadScope(admin);
-  const auto_fixed = [], moved = new Set();
+  const auto_fixed = [], fixed = new Set();
   for (const r of rows) {
-    const row = { lead_no: r.lead_no, field: r.field, to: r.move_to.key, value: r.value };
-    try { await moveValue(scope, { lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }); auto_fixed.push({ ...row, moved: true }); moved.add(r); }
-    catch (e) { auto_fixed.push({ ...row, moved: false, why: e.message }); }
+    const row = { lead_no: r.lead_no, field: r.field, value: r.value, to: r.move_to?.key ?? null, action: r.move_to ? 'moved' : 'cleared', wrong_field: !!(r.move_to || r.not_used) };
+    try {
+      await moveValue(scope, { lead_id: r.lead_id, item_id: r.item_id, from: r.field, ...(r.move_to ? { to: r.move_to.key } : {}), value: r.value });
+      if (r.not_used) {
+        await Extraction.updateOne({ _id: r.run_id }, { $push: { exceptions: { code: 'not_used', scope: r.scope, field: r.not_used.key, label: r.not_used.label, type: r.type, item_id: r.item_id,
+          value: r.value, evidence: r.evidence, status: 'open', reason: `This brand does not use ${r.not_used.label}; the automatic pass had saved it as ${r.label}` } } });
+      }
+      auto_fixed.push({ ...row, moved: true }); fixed.add(r);
+    } catch (e) { auto_fixed.push({ ...row, moved: false, why: e.message }); }
   }
-  return { auto_fixed, review: review.filter((r) => !moved.has(r)) };
+  return { auto_fixed, review: review.filter((r) => !fixed.has(r)) };
 }
 
-/** One tenant: the audit, then the automatic fixes (its counts stay as measured; moved rows leave the list), stored. -> the QaRun */
+/**
+ * One tenant: the audit, then the automatic fixes, stored. Counts stay as measured (auto_wrong_field: how often the automatic
+ * pass got the field wrong); auto_wrong_field_left and the pass check count what is still on leads after the fixes.
+ */
 export async function auditAndStore(tenantId, { now = Date.now() } = {}) {
   const r = await auditTenant(tenantId, { now });
-  return QaRun.create({ tenant_id: tenantId, ...r, ...(await fixAutoWrongField(tenantId, r.review)) });
+  const fix = await fixAutoValues(tenantId, r.review);
+  const left = r.totals.auto_wrong_field - fix.auto_fixed.filter((f) => f.moved && f.wrong_field).length;
+  return QaRun.create({ tenant_id: tenantId, ...r, ...fix, totals: { ...r.totals, auto_wrong_field_left: left }, pass: { ...r.pass, no_auto_wrong_field: left === 0 } });
 }
 
 /** Audits every tenant and stores one QaRun each. */

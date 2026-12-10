@@ -70,6 +70,16 @@ export default function Quality() {
   const move = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }), `Moved to ${r.move_to.label}`);
   const clear = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, value: r.value }), `${r.label ?? r.field} cleared`);
   const useNew = (r) => act(r, () => api.acceptExtraction(r.now.run_id, [r.now.suggestion_id]), `${r.label ?? r.field} set to the new value`);
+  // one click for every person-accepted value on a field the chat does not name (each through the same checked Move)
+  const moveAll = async (rows) => {
+    setBusy(true);
+    let n = 0;
+    for (const r of rows) {
+      try { await api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }); n++; setMoved((m) => new Set(m).add(r.key)); }
+      catch (e) { say(`${r.lead_no ?? 'lead'} ${r.label ?? r.field}: ${e.message}`); }
+    }
+    setBusy(false); say(`Moved ${n} of ${rows.length}`);
+  };
   const keep = (r) => act(r, () => api.keepQa({ run_id: r.run_id, suggestion_id: r.suggestion_id, new_run_id: r.now?.run_id, new_suggestion_id: r.now?.suggestion_id }), 'Kept');
   const [added, setAdded] = useState(() => new Set());
   const addWord = (w) => {
@@ -95,7 +105,8 @@ export default function Quality() {
             : bf.phase === 'done' ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}`
               : 'starts a minute after a deploy';
   const reasons = Object.entries(bf?.reasons ?? {}).map(([k, n]) => `${k} ${n}`).join(', ');
-  const fixed = (x?.auto_fixed ?? []).filter((f) => f.moved).length, unfixed = (x?.auto_fixed ?? []).length - fixed;
+  const fixedRows = (x?.auto_fixed ?? []).filter((f) => f.moved), unfixedRows = (x?.auto_fixed ?? []).filter((f) => !f.moved);
+  const fixed = fixedRows.length, unfixed = unfixedRows.length;
   return (
     <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>
@@ -115,8 +126,9 @@ export default function Quality() {
           {bfStatus && <span className="mut" style={{ fontSize: 12 }}>Re-read of old chats{bf.round ? ` (${bf.round})` : ''}: {bfStatus}{reasons ? ` · ${reasons}` : ''}</span>}
           {fixed + unfixed > 0 && (
             <span className="mut" style={{ fontSize: 12 }}>
-              Saved on the wrong field by the automatic pass: {fixed} moved to the field the chat named after this audit
-              {unfixed ? `, ${unfixed} left for you (the field the chat named already has a value)` : ''}.
+              Fixed after this audit (values the automatic pass saved wrongly): {fixedRows.filter((f) => f.action === 'moved').length} moved to the field the chat named,
+              {' '}{fixedRows.filter((f) => f.action === 'cleared').length} cleared (the brand's own text, a visit city, or a field the brand does not use: kept in the lead's queue)
+              {unfixed ? `; left for you: ${unfixedRows.map((f) => `${f.lead_no ?? 'lead'} ${f.field} (${f.why})`).join('; ')}` : ''}.
             </span>
           )}
           <Table name="Total" rows={[x.totals]} />
@@ -155,6 +167,11 @@ export default function Quality() {
               <button type="button" className={`chip ${!kind ? 'blu' : ''}`} onClick={() => setKind(null)}>All {all.length}</button>
               {Object.entries(KINDS).filter(([k]) => counts[k]).map(([k, l]) => <button key={k} type="button" className={`chip ${kind === k ? 'blu' : ''}`} onClick={() => setKind(k)}>{l} {counts[k]}</button>)}
             </div>
+            {all.some((r) => r.move_to && !r.auto) && (
+              <button type="button" className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => moveAll(all.filter((r) => r.move_to && !r.auto))}>
+                Move all {all.filter((r) => r.move_to && !r.auto).length} to the field the chat names
+              </button>
+            )}
             {review.length > 0 && (
               <div className="tbl">
                 <div className="r h" style={{ gridTemplateColumns: RG }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>Newest read</span><span>Accepted</span><span /></div>

@@ -24,16 +24,24 @@ export const CUSTOMER_ONLY = ['notes', 'city', 'delivery_address', 'client_name'
 const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
 export const isVisit = (...texts) => texts.some((t) => VISITING.test(String(t ?? '')));
 // the re-read round (whatsappInbound.backfillReads); a read of the whole chat by today's code carries it, so it is not read again
-export const readRound = () => process.env.READ_BACKFILL_ROUND || '2026-12-10b';
+export const readRound = () => process.env.READ_BACKFILL_ROUND || '2026-12-10c';
 /** The key of one value on a lead: "scope|field|item id" */
 export const fieldKey = (scope, field, itemId = null) => `${scope ?? ''}|${field}|${itemId ?? ''}`;
 // unmapped words that hold no value: questions, greetings and chit-chat, emoji, media markers and file / image ids, a deleted
 // message, a bare phone number
+const GREET = "(?:(?:hi+|hello|hey|dear|sir|ma'?am|ji)\\b[\\s,!.]*)*";
 const NO_VALUE = [/\?\s*$/, /^\s*(?:hi|hello|hey|hii+|thanks?|thank you|thnx|ty|ok(?:ay)?|okk+|k|sure|great|cool|nice|lovely|beautiful|wow|noted|yes|yeah|yep|no|nope|done|fine|perfect|alright|welcome|bye|haan|ha|ji|theek hai|thik hai|accha|acha|good (?:morning|afternoon|evening|night))\b(?:\s+(?:so|much|a|lot|very|noted|dear|ji|sir|maam|ma'am|madam|you|again|all|hai|thanks?|thank you))*[\s!.,🙏👍❤️😊]*$/iu,
   /^[\p{Extended_Pictographic}\p{P}\s\u200d\ufe0f]+$/u,
   /^\s*<?(?:image|audio|video|sticker|document|media|voice|gif|photo)[^>]*>?\s*(?:omitted)?\s*$/i, /\b(?:omitted|attached|this message was deleted|deleted this message|missed (?:voice|video) call)\b/i,
   /\.(?:jpe?g|png|webp|heic|gif|opus|ogg|mp3|m4a|mp4|mov|pdf|docx?)\b/i, /^\s*(?:IMG|VID|AUD|PTT|STK|DOC|PHOTO|VIDEO|AUDIO|WA)[-_]/i,
-  /^\s*[0-9a-f-]{16,}\s*$/i, /^\s*[\w-]{24,}\s*$/, /^\s*\+?[\d\s()-]{8,}\s*$/];
+  /^\s*[0-9a-f-]{16,}\s*$/i, /^\s*[\w-]{24,}\s*$/, /^\s*\+?[\d\s()-]{8,}\s*$/,
+  // with no number in them: a question even without "?"; asking the brand to share or call; interest, acknowledgement,
+  // sign-off; a compliment; the AI describing the chat instead of quoting it
+  new RegExp(`^\\s*${GREET}(?:what|when|where|which|why|how|who)\\b\\D*$`, 'i'),
+  new RegExp(`^\\s*${GREET}(?:(?:pl(?:ea)?se?|pls|plz|kindly|can you|could you|will you|can u)\\s+)?(?:(?:share|send|tell|show)\\s+(?:me\\s+|us\\s+)?(?:the\\s+|your\\s+|more\\s+|some\\s+|all\\s+)?(?:details?|price|prices|pricing|rates?|cost|pics?|pictures?|photos?|images?|videos?|catalog(?:ue)?|designs?|options?|collection|size chart|link|number|address|location|quote|bill|invoice)|call|let me know|update|revert|reply|guide|help)\\b\\D*$`, 'i'),
+  new RegExp(`^\\s*${GREET}(?:i am |i'm |im |we are |i |we )?(?:interested|intrested|noted|received|got it|understood|will do|will (?:check|confirm|let you know|share|send|get back|revert|update|pay|inform)|let me (?:check|know|see|think|confirm|discuss)|i'?ll (?:check|confirm|let you know|get back|revert|discuss)|no problem|no worries|take care|have a (?:good|nice|great) (?:day|evening|night)|see you)\\b\\D*$`, 'i'),
+  /^\s*(?:so |very |too |really |looks? )?(?:pretty|lovely|beautiful|gorgeous|stunning|nice|awesome|amazing|super|cute|elegant)\b(?:\s+(?:design|designs|outfit|dress|collection|work|one|it is|ji|colou?r))*[\s!.,\p{Extended_Pictographic}\u200d\ufe0f]*$/iu,
+  /^\s*(?:the\s+)?(?:customer|client|user|buyer)\s+(?:asked|asks|enquired|inquired|greeted|thanked|confirmed|agreed|acknowledged|said (?:ok|yes|thanks)|shared|sent|replied|responded|is interested|was interested|showed interest)\b\D*$/i];
 export const holdsValue = (text) => !NO_VALUE.some((re) => re.test(String(text ?? '')));
 
 // ---------------------------------------------------------------- unmapped words that do have a field
@@ -422,9 +430,15 @@ export function validateOutput(out, ctx) {
   const loose = [];
   let ignored = 0, routed = 0;
   const fillDefs = [...fill.values()].map((x) => x.def);
+  const said = [...(ctx.texts ?? [])].map(([i, t]) => [i, quoteNorm(t)]);
+  const staffOnly = (u) => {
+    if (ctx.roles?.get(Number(u.message)) === 'staff') return true;
+    const q = quoteNorm(u.text), at = said.filter(([, t]) => q.length >= 6 && t.includes(q));
+    return at.length > 0 && at.every(([i]) => ctx.roles?.get(i) === 'staff');
+  };
   for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
     if (!String(u?.text ?? '').trim()) continue;
-    if (!holdsValue(u.text) || ctx.roles?.get(Number(u.message)) === 'staff') { ignored++; continue; }
+    if (!holdsValue(u.text) || staffOnly(u)) { ignored++; continue; }
     const r = routeUnmapped(u.text, fillDefs);
     if (!r) { loose.push(u); continue; }
     suggestions0.push({ ...r, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200), from_unmapped: u });
@@ -707,13 +721,13 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
       suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
       found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
       exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length, unmapped_ignored: v.ignored, unmapped_routed: v.routed,
-      full: !!full, confirmed: v.confirmed,
+      full: readUpTo == null, confirmed: v.confirmed,                                         // full: the whole chat was read
       not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
     };
     // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)
     await Extraction.updateMany({ tenant_id: scope.tenantId, lead_id: lead._id }, { $set: { 'suggestions.$[s].status': 'dismissed' } }, { arrayFilters: [{ 's.status': 'pending' }] });
-    // a full read went over the whole chat again: its open entries replace the older reads' (they no longer pile up)
-    if (full) await Extraction.updateMany({ tenant_id: scope.tenantId, conversation_id: conv._id }, { $set: { 'exceptions.$[e].status': 'reprocessed' } }, { arrayFilters: [{ 'e.status': { $in: ['open', null] } }] });
+    // a read of the whole chat: its open entries replace the older reads' (they no longer pile up)
+    if (readUpTo == null) await Extraction.updateMany({ tenant_id: scope.tenantId, conversation_id: conv._id }, { $set: { 'exceptions.$[e].status': 'reprocessed' } }, { arrayFilters: [{ 'e.status': { $in: ['open', null] } }] });
     // a long chat with nothing found: keep what the model said, to tell "nothing to find" from a broken answer
     const empty = !v.suggestions.length && messages.length >= 20;
     if (empty) console.log(`extraction: nothing found in a ${messages.length}-message chat (${conv._id}); model said: ${String(text).slice(0, 300)}`);
