@@ -6,7 +6,8 @@ import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { requirePhone } from '../lib/normalise.js';
 import { bool, id, ids, oneOf, str } from '../lib/validate.js';
 import { Brand, QaRun, RequiredRule, Team, User, WhatsappAccount } from '../models/index.js';
-import { addWord, auditTenant, moveValue } from '../services/qa.js';
+import { addWord, auditAndStore, keepValue, moveValue } from '../services/qa.js';
+import { backfillProgress } from '../services/whatsappInbound.js';
 import { addWhatsappAccount, brandDto, checkBrand, createBrand, setBrandStatus, updateBrand } from '../services/brands.js';
 import { requireBrand, requireRole } from '../services/scope.js';
 
@@ -233,12 +234,12 @@ orgRouter.patch('/users/:id', async (req, res) => {
 orgRouter.get('/qa', async (req, res) => {
   admin(req);
   const runs = await QaRun.find({ tenant_id: req.scope.tenantId }).sort({ created_at: -1 }).limit(30).lean();
-  res.json({ latest: runs[0] ?? null, history: runs.map(({ created_at, totals, pass }) => ({ created_at, totals, pass })) });
+  res.json({ latest: runs[0] ?? null, history: runs.map(({ created_at, totals, pass }) => ({ created_at, totals, pass })), backfill: backfillProgress });
 });
 orgRouter.post('/qa/run', async (req, res) => {
   admin(req);
-  const r = await auditTenant(req.scope.tenantId);
-  res.status(201).json((await QaRun.create({ tenant_id: req.scope.tenantId, ...r })).toObject());
+  res.status(201).json((await auditAndStore(req.scope.tenantId)).toObject());
 });
 orgRouter.post('/qa/move', async (req, res) => { admin(req); res.json(await moveValue(req.scope, req.body)); });
 orgRouter.post('/qa/add-word', async (req, res) => { admin(req); res.json(await addWord(req.scope, req.body)); });
+orgRouter.post('/qa/keep', async (req, res) => { admin(req); res.json(await keepValue(req.scope, req.body)); });

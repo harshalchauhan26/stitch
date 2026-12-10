@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 import { audit } from '../scripts/audit-api.js';
 import { Client, Conversation, Extraction, FieldDef, Lead, Message, RequiredRule, Tenant } from '../src/models/index.js';
 import { reprocessExceptions } from '../src/services/attention.js';
-import { seedCatalogue } from '../src/services/bootstrap.js';
+import { mergeChestIntoBust, seedCatalogue } from '../src/services/bootstrap.js';
 import { trustOf } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
 import { acceptPending, acceptThresholds, autoAcceptable, backfillReads, backfillTrust, fillCustomerTimes, sweepUnread } from '../src/services/whatsappInbound.js';
@@ -241,6 +241,31 @@ test('the words in the quote decide the field; ranges and fractions are read; wh
   assert.deepEqual(run.exceptions.map((e) => [e.code, e.value]), [['unmapped', 'lower back 14']]);
 });
 
+test('chest and bust are one field: values, rules and pending suggestions move to bust; two different values stay for a person', async () => {
+  const tenant = await Tenant.findOne({ slug: 'test' }).lean();
+  // a tenant from before the merge: an active chest field, a menswear brand measuring chest, a womenswear brand with both
+  await FieldDef.updateOne({ tenant_id: tenant._id, key: 'chest' }, { $set: { label: 'Chest', scope: 'item', type: 'number', unit: 'in', min: 24, max: 70, aliases: ['chest'], active: true, brand_id: null } }, { upsert: true });
+  await RequiredRule.updateMany({ tenant_id: tenant._id, brand_id: o.vm.id, field: 'bust' }, { $set: { field: 'chest' } });
+  await RequiredRule.create({ tenant_id: tenant._id, brand_id: o.na.id, record_type: 'lead', stage: 'Qualifying', field: 'chest', level: 'optional' });
+  const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98111 30020' }, items: [{ product: 'Kurta' }, { product: 'Sherwani' }], confirm_new_purchase: true }, o.tokens.priya), 201);
+  await Lead.updateOne({ _id: lead.id }, { $set: { 'items.0.fields.chest': 40, 'items.1.fields.chest': 38, 'items.1.fields.bust': 36 } });
+  const pending = await Extraction.create({ tenant_id: tenant._id, brand_id: o.na.id, lead_id: lead.id, conversation_id: new mongoose.Types.ObjectId(), model: 'x',
+    suggestions: [{ scope: 'item', field: 'chest', label: 'Chest', type: 'number', value: 40, status: 'pending' }] });
+
+  assert.deepEqual(await mergeChestIntoBust(tenant._id), { moved: 1, conflicts: 1 });
+  const def = async (k) => FieldDef.findOne({ tenant_id: tenant._id, key: k }).lean();
+  assert.equal((await def('chest')).active, false);
+  assert.ok((await def('bust')).aliases.includes('chest'));
+  assert.ok(await RequiredRule.exists({ tenant_id: tenant._id, brand_id: o.vm.id, field: 'bust' }), 'the menswear chest rule is now bust');
+  assert.equal(await RequiredRule.countDocuments({ tenant_id: tenant._id, field: 'chest' }), 0, 'a brand with a bust rule drops its chest rule');
+  const items = (await Lead.findById(lead.id).lean()).items;
+  assert.deepEqual([items[0].fields.bust, 'chest' in items[0].fields], [40, false]);
+  assert.deepEqual([items[1].fields.chest, items[1].fields.bust], [38, 36], 'two different values: never overwritten');
+  assert.equal((await Extraction.findById(pending._id).lean()).suggestions[0].field, 'bust');
+  assert.deepEqual(await mergeChestIntoBust(tenant._id), { moved: 0, conflicts: 1 }, 'once');
+  await Lead.updateOne({ _id: lead.id }, { $unset: { 'items.1.fields.chest': 1 } });
+});
+
 test('the words table: seeded once for existing fields, editable by an admin, shared fields only by an admin', async () => {
   const tenant = await Tenant.findOne({ slug: 'test' }).lean();
   await FieldDef.updateOne({ tenant_id: tenant._id, key: 'tummy' }, { $unset: { aliases: 1 } });
@@ -249,9 +274,11 @@ test('the words table: seeded once for existing fields, editable by an admin, sh
   // the 10 Dec word fixes reach tenants seeded with the old words
   await FieldDef.updateOne({ tenant_id: tenant._id, key: 'bust' }, { $set: { aliases: ['bust', 'full bust', 'chest'] } });
   await FieldDef.updateOne({ tenant_id: tenant._id, key: 'dress_length' }, { $set: { aliases: ['dress length', 'gown length'] } });
+  await FieldDef.updateOne({ tenant_id: tenant._id, key: 'occasion_type' }, { $set: { options: ['Wedding', 'Engagement', 'Sangeet', 'Reception', 'Festive', 'Other'] } });
   await seedCatalogue(tenant._id);
   const word = async (k) => (await FieldDef.findOne({ tenant_id: tenant._id, key: k }).lean()).aliases;
-  assert.deepEqual([await word('bust'), await word('dress_length')], [['bust', 'full bust'], ['gown length', 'maxi length']]);
+  assert.deepEqual([await word('bust'), await word('dress_length')], [['bust', 'full bust', 'chest'], ['gown length', 'maxi length']]);
+  assert.deepEqual((await FieldDef.findOne({ tenant_id: tenant._id, key: 'occasion_type' }).lean()).options, ['Wedding', 'Engagement', 'Sangeet', 'Mehendi', 'Haldi', 'Reception', 'Festive', 'Other']);
   assert.ok((await word('kurta_length')).includes('dress length'));
   const saved = ok(await t.api('PATCH', `/brands/${o.na.id}/fields/hip`, { aliases: ['hip', 'Seat', 'lower hip'] }, o.admin));
   assert.deepEqual(saved.fields.find((f) => f.key === 'hip').aliases, ['hip', 'seat', 'lower hip']);

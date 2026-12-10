@@ -7,6 +7,7 @@ const ORDER = { record_types: ['order'] };
 const IN = (min, max) => ({ unit: 'in', min, max });
 // the words customers use for a field: the AI is told them and the server re-routes a value whose quote names another field
 const said = (...aliases) => ({ aliases });
+export const OCCASIONS = ['Wedding', 'Engagement', 'Sangeet', 'Mehendi', 'Haldi', 'Reception', 'Festive', 'Other'];
 const SIZE_WORDS = { value_aliases: { 'extra small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', xlarge: 'XL', '2xl': 'XXL', 'xx large': 'XXL', 'double xl': 'XXL', 'free size': 'Custom', 'custom size': 'Custom', 'made to measure': 'Custom' } };
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Custom'];
 const linkSent = { field: 'payment_link_sent', scope: 'lead', op: 'eq', value: 'Yes' };
@@ -26,9 +27,9 @@ export const FIELD_DEFS = [
   f('lead_source', 'Lead source', 'lead', 'select', { ...LEAD, options: ['Instagram', 'WhatsApp', 'Website', 'Shopify store', 'Referral', 'Walk-in', 'Other'],
     value_aliases: { online: 'Website', web: 'Website', site: 'Website', 'web site': 'Website', google: 'Website', insta: 'Instagram', ig: 'Instagram', 'instagram reel': 'Instagram', shopify: 'Shopify store', friend: 'Referral', referred: 'Referral' } }),
   f('next_followup_date', 'Next follow-up date', 'lead', 'date', LEAD),
-  f('occasion_type', 'Occasion type', 'lead', 'select', { ...LEAD, options: ['Wedding', 'Engagement', 'Sangeet', 'Reception', 'Festive', 'Other'] }),
+  f('occasion_type', 'Occasion type', 'lead', 'select', { ...LEAD, options: OCCASIONS, value_aliases: { shaadi: 'Wedding', mehndi: 'Mehendi', roka: 'Engagement', diwali: 'Festive', eid: 'Festive' } }),
   f('budget_min', 'Budget from', 'lead', 'currency', LEAD),
-  f('budget_max', 'Budget to', 'lead', 'currency', LEAD),
+  f('budget_max', 'Budget to', 'lead', 'currency', { ...LEAD, ...said('budget') }),
   f('reference_images', 'Reference images', 'lead', 'longtext', { ...LEAD, hint: 'One link per line' }),
   f('priority', 'Priority', 'lead', 'select', { ...LEAD, options: ['Low', 'Medium', 'High'] }),
   f('tags', 'Tags', 'lead', 'text', LEAD),
@@ -41,7 +42,7 @@ export const FIELD_DEFS = [
   // ---- lead: Quoted ----
   f('delivery_address', 'Delivery address', 'lead', 'longtext', LEAD),
   f('promised_ship_date', 'Promised ship date', 'lead', 'date', LEAD),
-  f('quote_amount', 'Quote amount', 'lead', 'currency', LEAD),
+  f('quote_amount', 'Quote amount', 'lead', 'currency', { ...LEAD, ...said('price', 'quoted') }),
   f('currency', 'Currency', 'lead', 'select', { ...LEAD, options: ['INR', 'USD', 'GBP', 'AED', 'EUR'] }),
   f('quote_validity', 'Quote validity', 'lead', 'date', LEAD),
   f('quote_status', 'Quote status', 'lead', 'select', { ...LEAD, options: ['Draft', 'Sent', 'Accepted', 'Expired', 'Rejected'], done_values: ['Accepted'] }),
@@ -85,14 +86,13 @@ export const FIELD_DEFS = [
   f('design_approval_status', 'Design approval status', 'item', 'select', { ...LEAD, options: ['Not sent', 'Sent', 'Changes requested', 'Approved'], done_values: ['Approved'] }),
   f('customisation_notes', 'Customisation notes', 'item', 'longtext', LEAD),
   // measurements (inches, indicative on the lead; verified on the order)
-  f('bust', 'Bust', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('bust', 'full bust') }),
+  f('bust', 'Bust / chest', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('bust', 'full bust', 'chest') }),   // one field since 10 Dec 2026 (chest was its own)
   f('waist', 'Waist', 'item', 'number', { ...LEAD, ...IN(18, 70), ...said('waist', 'kamar') }),
   f('hip', 'Hip', 'item', 'number', { ...LEAD, ...IN(20, 80), ...said('hip', 'hips', 'seat') }),
   f('shoulder', 'Shoulder', 'item', 'number', { ...LEAD, ...IN(10, 30), ...said('shoulder', 'shoulders') }),
   f('armhole', 'Armhole', 'item', 'number', { ...LEAD, ...IN(10, 30), ...said('armhole', 'arm hole') }),
   f('sleeve_length', 'Sleeve length', 'item', 'number', { ...LEAD, ...IN(2, 40), ...said('sleeve length', 'sleeve', 'sleeves') }),
   f('blouse_length', 'Blouse length', 'item', 'number', { ...LEAD, ...IN(8, 30), ...said('blouse length'), overflow_to: ['kurta_length', 'dress_length'] }),
-  f('chest', 'Chest', 'item', 'number', { ...LEAD, ...IN(24, 70), ...said('chest') }),
   f('neck', 'Neck', 'item', 'number', { ...LEAD, ...IN(10, 25), ...said('neck', 'collar') }),
   f('garment_length', 'Garment length', 'item', 'number', { ...LEAD, ...IN(15, 60), ...said('garment length', 'sherwani length', 'jacket length'), overflow_to: ['dress_length'] }),
   f('trouser_length', 'Trouser length', 'item', 'number', { ...LEAD, ...IN(20, 50), ...said('trouser length', 'pant length', 'pajama length') }),
@@ -193,7 +193,7 @@ export const TEMPLATES = [
       ...commonLeadRules,
       ...r('Customising', 'needed', ['collar_style', 'garment_size', 'closure_type', 'fit_type', 'lining_colour', 'embroidery_colour', 'surcharge', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['add_ons', 'customisation_notes']),
-      ...r('Quoted', 'needed', ['waist', 'chest']),
+      ...r('Quoted', 'needed', ['waist', 'bust']),
       ...r('Quoted', 'optional', ['hip', 'kurta_length', 'bottom_length', 'bottom_waist', 'arm_round', 'sleeve_opening']),
       ...r('Quoted', 'needed', ['neck', 'shoulder', 'garment_length', 'trouser_length', 'thigh'], when('garment_size', 'Custom')),
       ...orderRules,

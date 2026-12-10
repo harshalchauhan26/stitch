@@ -4,7 +4,7 @@
 // same entry from several runs is shown once, and deciding it decides every copy.
 import { badRequest, notFound } from '../lib/errors.js';
 import { Client, Conversation, Extraction, Lead, Message } from '../models/index.js';
-import { editFor, readContext, validateOutput } from './extraction.js';
+import { editFor, holdsValue, readContext, validateOutput } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 
@@ -38,6 +38,22 @@ const mark = (refs, set) => Promise.all(refs.map((ref) => {
   const [run, i] = ref.split('.');
   return Extraction.updateOne({ _id: run }, { $set: Object.fromEntries(Object.entries(set).map(([k, v]) => [`exceptions.${i}.${k}`, v])) });
 }));
+
+/**
+ * Old unmapped entries that hold no value (chit-chat, image ids: today's filter) or quote the brand's own message are closed
+ * ('reprocessed': they count for nothing), without the AI. -> how many
+ */
+export async function tidyUnmapped(tenantId = null) {
+  const open = { code: 'unmapped', status: { $in: ['open', null] } };
+  const runs = await Extraction.find({ ...(tenantId ? { tenant_id: tenantId } : {}), exceptions: { $elemMatch: open } }).select('exceptions').lean();
+  const ids = runs.flatMap((r) => r.exceptions.filter((e) => e.code === 'unmapped' && e.message_id).map((e) => e.message_id));
+  const staff = new Set((await Message.find({ _id: { $in: ids }, role: 'staff' }).select('_id').lean()).map((m) => String(m._id)));
+  const refs = runs.flatMap((r) => r.exceptions.map((e, i) => [e, `${r._id}.${i}`]))
+    .filter(([e]) => e.code === 'unmapped' && (e.status ?? 'open') === 'open' && (!holdsValue(e.value) || staff.has(String(e.message_id))))
+    .map(([, ref]) => ref);
+  await mark(refs, { status: 'reprocessed' });
+  return refs.length;
+}
 
 export async function attentionFor(scope, leadId) {
   const lead = await getLead(scope, leadId);

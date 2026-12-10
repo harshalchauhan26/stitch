@@ -181,6 +181,8 @@ const SuggestionSchema = new Schema({
   decided_by: { type: ObjectId, ref: 'User', default: null },
   decided_at: { type: Date, default: null },
   auto: { type: Boolean, default: false },                // accepted by the automatic pass, not a person
+  reviewed_at: { type: Date, default: null },             // "Keep" on the AI quality review list: a person checked it
+  reviewed_by: { type: ObjectId, ref: 'User', default: null },
 });
 const ExtractionSchema = new Schema({
   tenant_id: tenantRef,
@@ -213,7 +215,8 @@ const QaRunSchema = new Schema({
   by_model: { type: [Mixed], default: [] },
   pass: { type: Mixed, default: null },
   unmapped_top: { type: [Mixed], default: [] },
-  learned_words: { type: [Mixed], default: [] },          // words people taught by putting unmapped values into fields by hand           // the most frequent unmapped phrases: candidates for a field or a word
+  learned_words: { type: [Mixed], default: [] },          // words people taught by putting unmapped values into fields by hand
+  auto_fixed: { type: [Mixed], default: [] },             // values the automatic pass saved on the wrong field, moved (or not) before this audit
   review: { type: [Mixed], default: [] },                 // accepted values that look derived, paraphrased or on the wrong field
 }, baseOptions('qa_runs'));
 QaRunSchema.index({ tenant_id: 1, created_at: -1 });

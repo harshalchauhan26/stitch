@@ -21,11 +21,85 @@ export const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|shi
 // fields only the customer's own messages fill: a staff line there is a template (store address, bank details, greeting)
 export const CUSTOMER_ONLY = ['notes', 'city', 'delivery_address', 'client_name', 'email', 'country'];
 // "I am in Delhi today", "visiting Mumbai this week": where the customer is now, not where they live
-const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
-// unmapped words that hold no value: questions, greetings, media markers, a bare phone number
-const NO_VALUE = [/\?\s*$/, /^\s*(?:hi|hello|hey|thanks?|thank you|ok(?:ay)?|sure|great|noted|yes|no|done|fine|perfect|good (?:morning|evening|night))\b(?:\s+(?:so|much|a|lot|very|noted|dear|ji|sir|maam|ma'am|madam|you|again|all))*[\s!.🙏👍]*$/iu,
-  /^\s*<?(?:image|audio|video|sticker|document|media|voice)[^>]*>?\s*$/i, /\.(?:jpe?g|png|webp|opus|ogg|mp4|pdf)\b/i, /^\s*(?:IMG|VID|AUD|PTT|STK)-/i, /^\s*\+?[\d\s()-]{8,}\s*$/];
+export const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
+// unmapped words that hold no value: questions, greetings and chit-chat, emoji, media markers and file / image ids, a deleted
+// message, a bare phone number
+const NO_VALUE = [/\?\s*$/, /^\s*(?:hi|hello|hey|hii+|thanks?|thank you|thnx|ty|ok(?:ay)?|okk+|k|sure|great|cool|nice|lovely|beautiful|wow|noted|yes|yeah|yep|no|nope|done|fine|perfect|alright|welcome|bye|haan|ha|ji|theek hai|thik hai|accha|acha|good (?:morning|afternoon|evening|night))\b(?:\s+(?:so|much|a|lot|very|noted|dear|ji|sir|maam|ma'am|madam|you|again|all|hai|thanks?|thank you))*[\s!.,🙏👍❤️😊]*$/iu,
+  /^[\p{Extended_Pictographic}\p{P}\s\u200d\ufe0f]+$/u,
+  /^\s*<?(?:image|audio|video|sticker|document|media|voice|gif|photo)[^>]*>?\s*(?:omitted)?\s*$/i, /\b(?:omitted|attached|this message was deleted|deleted this message|missed (?:voice|video) call)\b/i,
+  /\.(?:jpe?g|png|webp|heic|gif|opus|ogg|mp3|m4a|mp4|mov|pdf|docx?)\b/i, /^\s*(?:IMG|VID|AUD|PTT|STK|DOC|PHOTO|VIDEO|AUDIO|WA)[-_]/i,
+  /^\s*[0-9a-f-]{16,}\s*$/i, /^\s*[\w-]{24,}\s*$/, /^\s*\+?[\d\s()-]{8,}\s*$/];
 export const holdsValue = (text) => !NO_VALUE.some((re) => re.test(String(text ?? '')));
+
+// ---------------------------------------------------------------- unmapped words that do have a field
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+const HOLIDAY_MONTH = { christmas: 12, xmas: 12, 'new year': 1 };
+const DEADLINE_WORDS = /\b(?:arriv\w*|deliver\w*|reach\w*|need (?:it|them|this|these|the \w+)|by|before|latest|deadline|ship\w*|dispatch\w*|in hand)\b/i;
+const EVENT_WORDS = /\b(?:wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|mehndi|haldi|engagement|roka)\b/i;
+// select fields about the brand's own process, not what the customer describes: never set from loose words
+const PROCESS_SELECT = /status|priority|source|currency|payment|consent|visit|qc_|customer_type/;
+const VAGUE_OPTIONS = new Set(['other', 'none', 'full', 'regular', 'standard', 'custom', 'band', 'plus', 'yes', 'no', 'unknown']);
+const NOT_ROUTED = new Set(['notes', 'tags', 'phone', 'client_name', 'email', 'product', 'reference_images', 'quantity']);
+
+/** "15th Dec", "Dec 15", "15/12", "15th, before Christmas" -> that day, the next one on or after today, as ISO; else null */
+export function dateIn(text, today = todayIso()) {
+  const t = String(text ?? '').toLowerCase();
+  const a = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MON}`));
+  const b = t.match(new RegExp(`\\b${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
+  const c = t.match(/\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b/);
+  const e = t.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/);
+  let d, m, year = null;
+  if (a) [d, m] = [Number(a[1]), MONTHS.indexOf(a[2]) + 1];
+  else if (b) [d, m] = [Number(b[2]), MONTHS.indexOf(b[1]) + 1];
+  else if (c) { [d, m] = [Number(c[1]), Number(c[2])]; if (c[3]) year = Number(c[3]) < 100 ? 2000 + Number(c[3]) : Number(c[3]); }   // day first
+  else if (e) { const h = Object.keys(HOLIDAY_MONTH).find((k) => t.includes(k)); if (h) [d, m] = [Number(e[1]), HOLIDAY_MONTH[h]]; }
+  if (!d || !m || m > 12) return null;
+  const y0 = Number(today.slice(0, 4));
+  for (const y of year ? [year] : [y0, y0 + 1]) {
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (new Date(`${iso}T00:00:00Z`).getUTCDate() === d && (year || iso >= today)) return iso;
+  }
+  return null;
+}
+
+/**
+ * An unmapped line that has a field after all -> { field, value } for the suggestion path (its checks decide), else null:
+ * "6 pieces" -> quantity; a measurement word and its number; a date with delivery words -> delivery_deadline, with event
+ * words -> event_date; an option of a select field the customer describes ("mehendi function" -> occasion); a field's
+ * label or word ("dupatta colour pink" -> colour, the whole line; "budget 50k" -> the one amount). defs: the brand's fields.
+ */
+export function routeUnmapped(text, defs, today = todayIso()) {
+  const t = String(text ?? ''), low = t.toLowerCase();
+  const has = (w) => w.length >= 3 && new RegExp(`(^|[^a-z])${esc(w.toLowerCase())}([^a-z]|$)`).test(low);
+  const usable = defs.filter((d) => ['lead', 'item'].includes(d.scope) && !d.computed && !NOT_ROUTED.has(d.key));
+  const keyed = (k) => usable.some((d) => d.key === k);
+  const pieces = low.match(/\b(\d{1,2})\s*(?:pieces?|pcs|sets?|nos|units|outfits)\b/) ?? low.match(/\b(?:qty|quantity)\s*[:=-]?\s*(\d{1,2})\b/);
+  if (pieces) return { field: 'quantity', value: pieces[1] };
+  const nums = numbersIn(t);
+  const measure = nums.length ? fieldNamed(t, nums, usable.filter((d) => d.unit === 'in' && d.aliases?.length)) : null;
+  if (measure) return { field: measure.def.key, value: String(nums[0]) };
+  const day = dateIn(t, today);
+  if (day && DEADLINE_WORDS.test(low) && keyed('delivery_deadline')) return { field: 'delivery_deadline', value: day };
+  if (day && EVENT_WORDS.test(low) && keyed('event_date')) return { field: 'event_date', value: day };
+  // a select option (or a word for one), longest first; only when one field matches
+  const picks = usable.filter((d) => d.type === 'select' && !PROCESS_SELECT.test(d.key)).flatMap((d) => [
+    ...(d.options ?? []).map((o) => [o, o]), ...Object.entries(d.value_aliases ?? {}).map(([w, o]) => [w, o]),
+  ].filter(([w, o]) => d.options?.includes(o) && w.length >= 4 && !VAGUE_OPTIONS.has(w.toLowerCase()) && has(w)).map(([w, o]) => ({ d, w, o })));
+  const top = picks.filter((p) => p.w.length === Math.max(0, ...picks.map((x) => x.w.length)));
+  if (top.length && new Set(top.map((p) => p.d.key)).size === 1) return { field: top[0].d.key, value: top[0].o };
+  // a field's label or one of its words, longest first
+  const named = usable.filter((d) => ['text', 'number', 'currency', 'date'].includes(d.type) && !d.unit)
+    .flatMap((d) => [d.label, ...(d.aliases ?? [])].filter((w) => w && w.length >= 4 && has(w)).map((w) => ({ d, n: w.length })))
+    .sort((x, y) => y.n - x.n);
+  const d = named[0]?.d;
+  if (!d || named.filter((x) => x.n === named[0].n).some((x) => x.d.key !== d.key)) return null;
+  if (d.type === 'text') return { field: d.key, value: t.trim().slice(0, 300) };
+  if (d.type === 'date') return day ? { field: d.key, value: day } : null;
+  if (d.type === 'number') return nums.length === 1 ? { field: d.key, value: String(nums[0]) } : null;
+  const amounts = [...t.matchAll(/(?:[₹$£€]\s?|\b(?:rs\.?|inr|usd|aed|gbp)\s?)?\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?)?\b/gi)].map((x) => x[0].trim());
+  return amounts.length === 1 ? { field: d.key, value: amounts[0] } : null;
+}
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
@@ -338,7 +412,22 @@ export function validateOutput(out, ctx) {
   if (first && !asked.some((s) => String(s?.field).trim() === 'currency')) {
     suggestions0.push({ field: 'currency', value: main, message: first.s.message, confidence: first.s.confidence, evidence: first.s.evidence });
   }
-  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push({ code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s), status: 'open', ...extra });
+  // what the customer said that the AI could not place: chit-chat and the brand's own lines are dropped (counted in ignored);
+  // a line that names a field after all is tried as a suggestion for it (routed); the rest stays unmapped for a person
+  const unmappedOf = (u) => ({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120), status: 'open' });
+  const routed = new Map(), loose = [];
+  let ignored = 0;
+  const fillDefs = [...fill.values()].map((x) => x.def);
+  for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
+    if (!String(u?.text ?? '').trim()) continue;
+    if (!holdsValue(u.text) || ctx.roles?.get(Number(u.message)) === 'staff') { ignored++; continue; }
+    const r = routeUnmapped(u.text, fillDefs);
+    if (!r) { loose.push(u); continue; }
+    const s = { ...r, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200) };
+    routed.set(s, u); suggestions0.push(s);
+  }
+  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push(routed.has(s) ? unmappedOf(routed.get(s))
+    : { code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s), status: 'open', ...extra });
 
   // products proposed for an existing lead; item numbers past the lead's own items point at them (model numbering continues)
   const adding = (ctx.addItems ?? []).map((n) => ({ ...n, existing: items.find((i) => i.product.toLowerCase() === n.product.toLowerCase()) ?? null, fields: {}, attrs: {}, derived: false }));
@@ -353,6 +442,7 @@ export function validateOutput(out, ctx) {
   // every value the model gave ends in exactly one place: a suggestion, an exception, already on the lead, merged into the same
   // value, or carried on an "Add product" suggestion. dropped counts the rest (the audit job checks it stays 0).
   const sum = { seen: 0, same: 0, merged: 0, rode: 0, ex0: exceptions.length };
+  const confirmed = [];                                              // values the lead already holds: the chat confirms them
   for (const s of suggestions0) {
     if (s?.value === null || s?.value === undefined || String(s.value).trim() === '') continue;        // nothing found is not an error
     sum.seen++;
@@ -363,10 +453,10 @@ export function validateOutput(out, ctx) {
     if (def?.type === 'currency' && REFERENCE_WORDS.test(String(s.evidence ?? '')) && !CURRENCY_MARK.test(String(s.evidence ?? ''))) { raise(s, 'not_a_price', 'The chat line is about a tracking, order or invoice number, not a price'); continue; }
     if (!def) { raise(s, 'unknown_field', `Stitch has no field called "${key}"`); continue; }
     // a measurement whose quote names another measurement field goes there (the model's nearest guess is not trusted)
-    let note = null;
+    let note = routed.has(s) ? `Found among the words the AI could not place: "${String(routed.get(s).text).slice(0, 80)}"` : null;   // a person checks
     if (def.type === 'number' && def.unit) {
       const named = namedField(s.evidence, [s.value], [...fill.values()].map((x) => x.def).filter((d) => d.scope === def.scope && d.type === 'number' && d.unit), def);
-      if (named) { note = `The AI chose ${def.label}; the chat says "${named.alias}"`; key = named.def.key; def = named.def; }
+      if (named && !routed.has(s)) { note = `The AI chose ${def.label}; the chat says "${named.alias}"`; key = named.def.key; def = named.def; }
     }
     if (def.computed) { raise(s, 'computed', `${def.label} is filled in by Stitch from payments and cannot be set from a chat`); continue; }
     if (key === 'phone') { raise(s, 'not_allowed', 'The phone number identifies the customer and is not changed from a chat'); continue; }
@@ -417,7 +507,7 @@ export function validateOutput(out, ctx) {
     }
     current = scope === 'client' ? client?.[CLIENT_PATHS[key]] : attr ? item?.[key] : scope === 'item' ? item?.fields?.[key] : lead.fields?.[key];
     if (value === null) { raise(s, 'invalid_value', `"${String(s.value).slice(0, 60)}" could not be read as ${def.label}`, scope); continue; }
-    if (same(value, current)) { sum.same++; continue; }
+    if (same(value, current)) { sum.same++; confirmed.push(`${scope}|${key}|${item?._id ?? ''}`); continue; }
 
     const evidence = evidenceOf(s);
     const { evidence_type, derived } = trustOf(def, value, evidence, texts.get(Number(s.message)), String(s.value));
@@ -458,13 +548,7 @@ export function validateOutput(out, ctx) {
     kept.set(k, entry);
   }
   const dropped = sum.seen - kept.size - (exceptions.length - sum.ex0) - sum.same - sum.merged - sum.rode;
-  // what the customer said that has no field: kept, with their words, for a person
-  let ignored = 0;
-  for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
-    if (!String(u?.text ?? '').trim()) continue;
-    if (!holdsValue(u.text)) { ignored++; continue; }                                                   // no value in it: chit-chat
-    exceptions.push({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120), status: 'open' });
-  }
+  exceptions.push(...loose.map(unmappedOf));
 
   // products the chat adds to a lead that already exists wait for a person (with the values the chat gave for them);
   // a new lead gets them at creation
@@ -476,7 +560,7 @@ export function validateOutput(out, ctx) {
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
       confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, note: n.note ?? null, source_message_id: n.source_message_id });
   }
-  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped, ignored };
+  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped, ignored, routed: routed.size, confirmed };
 }
 
 /**
@@ -618,11 +702,14 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
       parts: prompts.length, last_idx: messages.at(-1)?.idx ?? null, fields_offered: rows.length,
       suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
       found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
-      exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length, unmapped_ignored: v.ignored,
+      exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length, unmapped_ignored: v.ignored, unmapped_routed: v.routed,
+      full: !!full, confirmed: v.confirmed,
       not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
     };
     // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)
     await Extraction.updateMany({ tenant_id: scope.tenantId, lead_id: lead._id }, { $set: { 'suggestions.$[s].status': 'dismissed' } }, { arrayFilters: [{ 's.status': 'pending' }] });
+    // a full read went over the whole chat again: its open entries replace the older reads' (they no longer pile up)
+    if (full) await Extraction.updateMany({ tenant_id: scope.tenantId, conversation_id: conv._id }, { $set: { 'exceptions.$[e].status': 'reprocessed' } }, { arrayFilters: [{ 'e.status': { $in: ['open', null] } }] });
     // a long chat with nothing found: keep what the model said, to tell "nothing to find" from a broken answer
     const empty = !v.suggestions.length && messages.length >= 20;
     if (empty) console.log(`extraction: nothing found in a ${messages.length}-message chat (${conv._id}); model said: ${String(text).slice(0, 300)}`);

@@ -2,7 +2,7 @@
 // Safe to run on every start: it only adds what is missing and never overwrites edits made in Settings.
 import { FIELD_DEFS, NEW_LEAD_FIELDS, NEW_MEASUREMENTS, TEMPLATES } from '../catalogue.js';
 import { hashPassword, initialsOf } from '../lib/auth.js';
-import { Brand, BrandTemplate, FieldDef, RequiredRule, Tenant, User } from '../models/index.js';
+import { Brand, BrandTemplate, Extraction, FieldDef, Lead, RequiredRule, Tenant, User } from '../models/index.js';
 
 export async function seedCatalogue(tenantId) {
   const res = await FieldDef.bulkWrite(FIELD_DEFS.map((d) => ({
@@ -15,12 +15,12 @@ export async function seedCatalogue(tenantId) {
   await FieldDef.bulkWrite(words.map((d) => ({
     updateOne: { filter: { tenant_id: tenantId, key: d.key, aliases: { $exists: false }, value_aliases: { $exists: false } }, update: { $set: { aliases: d.aliases ?? [], ...(d.value_aliases ? { value_aliases: d.value_aliases } : {}), ...(d.overflow_to ? { overflow_to: d.overflow_to } : {}) } } },
   })));
-  // word fixes of 10 Dec 2026 for tenants seeded earlier: "chest" is the chest field's word only; dress length is kurta/dress
-  // length, a gown is dress/gown length. Pulls are always right; ponytail: re-adds a word an admin removed by hand, add a
-  // one-time marker if that ever matters. Shared-field hints are not tenant-editable, so they follow the catalogue.
+  // word fixes of 10 Dec 2026 for tenants seeded earlier: dress length is kurta/dress length, a gown is dress/gown length;
+  // occasions gain Mehendi and Haldi. ponytail: re-adds a word an admin removed by hand, add a one-time marker if that ever
+  // matters. Shared-field hints are not tenant-editable, so they follow the catalogue.
   const def = (k) => FIELD_DEFS.find((d) => d.key === k);
   await FieldDef.bulkWrite([
-    { updateOne: { filter: { tenant_id: tenantId, key: 'bust', brand_id: null }, update: { $pull: { aliases: 'chest' } } } },
+    { updateOne: { filter: { tenant_id: tenantId, key: 'occasion_type', brand_id: null, options: { $ne: 'Mehendi' } }, update: { $push: { options: { $each: ['Mehendi', 'Haldi'], $position: 3 } } } } },
     { updateOne: { filter: { tenant_id: tenantId, key: 'dress_length', brand_id: null }, update: { $pull: { aliases: 'dress length' } } } },
     { updateOne: { filter: { tenant_id: tenantId, key: 'dress_length', brand_id: null }, update: { $addToSet: { aliases: 'maxi length' }, $set: { hint: def('dress_length').hint } } } },
     { updateOne: { filter: { tenant_id: tenantId, key: 'kurta_length', brand_id: null }, update: { $addToSet: { aliases: { $each: ['kaftan length', 'dress length'] } }, $set: { hint: def('kurta_length').hint } } } },
@@ -28,12 +28,46 @@ export async function seedCatalogue(tenantId) {
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));
+  await BrandTemplate.updateMany({ tenant_id: tenantId, 'rules.field': 'chest' }, { $set: { 'rules.$[r].field': 'bust' } }, { arrayFilters: [{ 'r.field': 'chest' }] });
+  await mergeChestIntoBust(tenantId);
+}
+
+/**
+ * Chest and bust are one measurement: bust ("Bust / chest") with chest as its word. Each start (does nothing once done):
+ * the chest field is switched off; a brand's chest rule becomes its bust rule (dropped if it has one); a chest value on a lead
+ * product moves to bust when bust is empty (dropped when the same); a pending chest suggestion becomes a bust one. A product
+ * with two different values keeps both and is listed by the audit (review kind two_values): never overwritten.
+ * Orders are left alone (their measurements are versioned records). -> { moved, conflicts }
+ */
+export async function mergeChestIntoBust(tenantId) {
+  await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null }, { $addToSet: { aliases: 'chest' } });
+  await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null, label: 'Bust' }, { $set: { label: 'Bust / chest' } });
+  await FieldDef.updateMany({ tenant_id: tenantId, key: 'chest', active: true }, { $set: { active: false } });
+  for (const r of await RequiredRule.find({ tenant_id: tenantId, field: 'chest' }).lean()) {
+    const bust = await RequiredRule.exists({ tenant_id: tenantId, brand_id: r.brand_id, record_type: r.record_type, field: 'bust' });
+    await (bust ? RequiredRule.deleteOne({ _id: r._id }) : RequiredRule.updateOne({ _id: r._id }, { $set: { field: 'bust' } }));
+  }
+  let moved = 0, conflicts = 0;
+  const empty = (v) => v == null || String(v).trim() === '';
+  for (const lead of await Lead.find({ tenant_id: tenantId, 'items.fields.chest': { $exists: true } }).select('items').lean()) {
+    let changed = false;
+    for (const it of lead.items) {
+      const f = it.fields ?? {};
+      if (!('chest' in f)) continue;
+      if (empty(f.bust) || Number(f.bust) === Number(f.chest)) { if (empty(f.bust) && !empty(f.chest)) { f.bust = f.chest; moved++; } delete f.chest; changed = true; }
+      else conflicts++;
+    }
+    if (changed) await Lead.updateOne({ _id: lead._id }, { $set: { items: lead.items }, $inc: { version: 1 } });
+  }
+  await Extraction.updateMany({ tenant_id: tenantId, 'suggestions.field': 'chest' }, { $set: { 'suggestions.$[s].field': 'bust', 'suggestions.$[s].label': 'Bust / chest' } }, { arrayFilters: [{ 's.field': 'chest', 's.status': 'pending' }] });
+  if (moved || conflicts) console.log(`chest -> bust: ${moved} values moved, ${conflicts} products keep both (different values: see the AI quality page)`);
+  return { moved, conflicts };
 }
 
 /**
  * A field added to the catalogue after brands exist is offered to them as optional, once (when its definition is first
  * inserted), so an admin who later removes it is not overruled. Measurements go to the stage that holds the brand's bust /
- * waist / chest rule (brands without measurements are skipped); order_number to the stage of the quote.
+ * waist rule (brands without measurements are skipped); order_number to the stage of the quote.
  */
 async function addFieldsToBrands(tenantId, keys) {
   const brands = await Brand.find({ tenant_id: tenantId }).select('_id').lean();
@@ -41,7 +75,7 @@ async function addFieldsToBrands(tenantId, keys) {
     const rules = await RequiredRule.find({ tenant_id: tenantId, brand_id: b._id, record_type: 'lead' }).select('field stage').lean();
     const stageOf = (...fields) => rules.find((r) => fields.includes(r.field))?.stage;
     const ops = keys.map((key) => {
-      const stage = NEW_MEASUREMENTS.includes(key) ? stageOf('bust', 'waist', 'chest') : NEW_LEAD_FIELDS[key] ? stageOf(NEW_LEAD_FIELDS[key], 'event_date') : key === 'order_number' ? stageOf('quote_amount') : null;
+      const stage = NEW_MEASUREMENTS.includes(key) ? stageOf('bust', 'waist') : NEW_LEAD_FIELDS[key] ? stageOf(NEW_LEAD_FIELDS[key], 'event_date') : key === 'order_number' ? stageOf('quote_amount') : null;
       return stage && !rules.some((r) => r.field === key)
         ? { updateOne: { filter: { tenant_id: tenantId, brand_id: b._id, record_type: 'lead', stage, field: key }, update: { $setOnInsert: { level: 'optional' } }, upsert: true } }
         : null;

@@ -28,7 +28,9 @@ const COLS = [
   ['Deadline recall', (r) => share(r.deadline_found_read, r.deadline_chats_read)],
   ['Auto-save ready', (r) => r.auto_candidates],
 ];
-const KINDS = { wrong_field: 'Wrong field', derived: 'Worked out', staff_text: 'Staff text', ai_summary: 'AI summary', other_line: 'Another line', reference_number: 'Tracking number' };
+const KINDS = { wrong_field: 'Wrong field', derived: 'Worked out', staff_text: 'Staff text', ai_summary: 'AI summary', other_line: 'Another line', reference_number: 'Tracking number', visit_location: 'Visit city', two_values: 'Two values' };
+// what the newest read of the chat says about the accepted value
+const NOW = { confirmed: ['grn', 'Same value'], changed: ['amb', 'New value'], flagged: ['red', 'Flagged'], not_found: ['red', 'Not in the chat'], not_reread: ['', 'Not re-read yet'] };
 const valueOf = (r) => (r.type === 'currency' ? `₹${(Number(r.value) / 100).toLocaleString('en-IN')}` : typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value));
 const shown = (v) => (v === null || v === undefined ? '—' : v);
 
@@ -57,13 +59,13 @@ export default function Quality() {
   const load = useCallback(() => api.qa().then(setD).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
   const run = () => { setBusy(true); setMoved(new Set()); api.runQa().then(load).catch((e) => say(e.message)).finally(() => setBusy(false)); };
-  // a person's click: the value goes to the field the chat named (only while the old field still holds it and the new one is empty)
-  const move = (r) => {
-    setBusy(true);
-    api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value })
-      .then(() => { setMoved((m) => new Set(m).add(r.key)); say(`Moved to ${r.move_to.label}`); })
-      .catch((e) => say(e.message)).finally(() => setBusy(false));
-  };
+  // a person's click; the row leaves the list. Move: to the field the chat named; Clear: off the lead; Use new: the newest
+  // read's value; Keep: checked, stays as it is (only while the field still holds the value: the server checks)
+  const act = (r, call, done) => { setBusy(true); call().then(() => { setMoved((m) => new Set(m).add(r.key)); say(done); }).catch((e) => say(e.message)).finally(() => setBusy(false)); };
+  const move = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, to: r.move_to.key, value: r.value }), `Moved to ${r.move_to.label}`);
+  const clear = (r) => act(r, () => api.moveQa({ lead_id: r.lead_id, item_id: r.item_id, from: r.field, value: r.value }), `${r.label ?? r.field} cleared`);
+  const useNew = (r) => act(r, () => api.acceptExtraction(r.now.run_id, [r.now.suggestion_id]), `${r.label ?? r.field} set to the new value`);
+  const keep = (r) => act(r, () => api.keepQa({ run_id: r.run_id, suggestion_id: r.suggestion_id, new_run_id: r.now?.run_id, new_suggestion_id: r.now?.suggestion_id }), 'Kept');
   const [added, setAdded] = useState(() => new Set());
   const addWord = (w) => {
     setBusy(true);
@@ -77,7 +79,8 @@ export default function Quality() {
   const all = (x?.review ?? []).map((r, i) => ({ ...r, key: i, kinds: r.kinds ?? [] })).filter((r) => !moved.has(r.key));
   const review = all.filter((r) => !kind || r.kinds.includes(kind)).sort((a, b) => rank(b) - rank(a));
   const counts = Object.fromEntries(Object.keys(KINDS).map((k) => [k, all.filter((r) => r.kinds.includes(k)).length]));
-  const RG = '80px 90px 120px 90px 1.3fr 1.5fr 120px 150px';
+  const RG = '80px 90px 110px 90px 1.2fr 1.3fr 1.1fr 110px 150px';
+  const bf = d.backfill;
   return (
     <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>
@@ -94,6 +97,18 @@ export default function Quality() {
             {x.totals.measurement_mentions_no_lead || x.totals.deadline_chats_no_lead ? ` (they hold ${x.totals.measurement_mentions_no_lead} measurement(s) and ${x.totals.deadline_chats_no_lead} deadline(s) the customer wrote)` : ''}.
             A share under 20 shows counts only.
           </span>
+          {bf?.round && (
+            <span className="mut" style={{ fontSize: 12 }}>
+              Re-read of old chats ({bf.round}): {bf.running ? `running, ${bf.done} of ${bf.candidates} done` : bf.finished_at ? `last pass ${ago(bf.finished_at)}: ${bf.read} read, ${bf.skipped} skipped (no open lead), ${bf.failed} failed${bf.stopped ? ` · stopped: ${bf.stopped}, resumes on its own` : ''}` : 'starts a minute after a deploy'}
+              {Object.keys(bf.reasons ?? {}).length ? ` · ${Object.entries(bf.reasons).map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}{bf.tidied ? ` · ${bf.tidied} chit-chat entries closed` : ''}
+            </span>
+          )}
+          {(x.auto_fixed ?? []).length > 0 && (
+            <span className="mut" style={{ fontSize: 12 }}>
+              Saved on the wrong field by the automatic pass: {x.auto_fixed.filter((f) => f.moved).length} moved to the field the chat named before this audit
+              {x.auto_fixed.some((f) => !f.moved) ? `, ${x.auto_fixed.filter((f) => !f.moved).length} left for you (the field the chat named already has a value)` : ''}.
+            </span>
+          )}
           <Table name="Total" rows={[x.totals]} />
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><div className="lbl">By brand</div><Table name="Brand" rows={x.by_brand} /></section>
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><div className="lbl">By model (of the latest read)</div><Table name="Model" rows={x.by_model} /></section>
@@ -125,21 +140,31 @@ export default function Quality() {
             </section>
           )}
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="lbl">Accepted values to check · {all.length} (Stitch never changes them: fix on the lead, or Move a value to the field the chat named)</div>
+            <div className="lbl">Accepted values to check · {all.length} (Stitch never changes a person's value: Move it, Clear it, take the newest read's value, or Keep it)</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className={`chip ${!kind ? 'blu' : ''}`} onClick={() => setKind(null)}>All {all.length}</button>
               {Object.entries(KINDS).filter(([k]) => counts[k]).map(([k, l]) => <button key={k} type="button" className={`chip ${kind === k ? 'blu' : ''}`} onClick={() => setKind(k)}>{l} {counts[k]}</button>)}
             </div>
             {review.length > 0 && (
               <div className="tbl">
-                <div className="r h" style={{ gridTemplateColumns: RG }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>Accepted</span><span /></div>
+                <div className="r h" style={{ gridTemplateColumns: RG }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>Newest read</span><span>Accepted</span><span /></div>
                 {review.map((r) => (
                   <div key={r.key} className="r" style={{ gridTemplateColumns: RG }}>
                     <Link to={`/leads/${r.lead_id}`} className="m" style={{ fontSize: 12 }}>{r.lead_no ?? 'lead'}</Link><span>{r.brand}</span><span>{r.label ?? r.field}</span>
                     <span className="m">{valueOf(r)}</span><Link to={`/chats/${r.conversation_id}`} style={{ fontSize: 12 }}>{r.evidence ?? '—'}</Link>
                     <span style={{ fontSize: 12, color: 'var(--amb)' }}>{r.why.join('; ')}</span>
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12 }}>
+                      <span className={`chip ${NOW[r.now?.state]?.[0] ?? ''}`} style={{ alignSelf: 'flex-start' }}>{NOW[r.now?.state]?.[1] ?? '—'}</span>
+                      {r.now?.state === 'changed' && <span className="m">{valueOf({ type: r.type, value: r.now.value })}</span>}
+                      {r.now?.state === 'flagged' && <span className="mut">{r.now.reason}</span>}
+                    </span>
                     <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span className={r.auto ? 'chip red' : 'chip'} style={{ alignSelf: 'flex-start' }}>{r.auto ? 'auto' : 'person'}</span><span className="mut" style={{ fontSize: 11 }}>{r.accepted_at ? fullDate(r.accepted_at) : ''}</span></span>
-                    {r.move_to ? <button type="button" className="btn sm" disabled={busy} onClick={() => move(r)}>Move to {r.move_to.label}</button> : <span />}
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {r.move_to && <button type="button" className="btn sm" disabled={busy} onClick={() => move(r)}>Move to {r.move_to.label}</button>}
+                      {r.now?.state === 'changed' && <button type="button" className="btn sm" disabled={busy} onClick={() => useNew(r)}>Use new value</button>}
+                      {!r.move_to && r.run_id && ['flagged', 'not_found'].includes(r.now?.state) && <button type="button" className="btn sm" disabled={busy} onClick={() => clear(r)}>Clear value</button>}
+                      {r.run_id && <button type="button" className="btn sm" disabled={busy} onClick={() => keep(r)}>Keep</button>}
+                    </span>
                   </div>
                 ))}
               </div>

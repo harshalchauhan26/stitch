@@ -144,4 +144,7 @@ Reply with ONE JSON object and nothing else:
 - `unmapped`: every value the customer states that no field fits (a measurement with no field, a request with no
   field). Nothing the customer states is left out silently. Only text that holds a value (a number, date, place, name,
   link or a request): never greetings, thanks, questions with no value in them, media markers or phone numbers.
+  Never the brand's own messages (price lists, store address, templates). Before putting a value in `unmapped`, check the
+  fields again: an occasion ("mehendi function") is `occasion_type`, "arrive by 15th" is `delivery_deadline`, "6 pieces"
+  is the item's `quantity`, a colour is the item's colour field, a price the customer accepts or asks about is a price field.
 - If nothing can be filled, answer `{"suggestions": [], "new_items": [], "unmapped": []}`.
