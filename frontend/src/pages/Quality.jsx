@@ -64,6 +64,12 @@ export default function Quality() {
       .then(() => { setMoved((m) => new Set(m).add(r.key)); say(`Moved to ${r.move_to.label}`); })
       .catch((e) => say(e.message)).finally(() => setBusy(false));
   };
+  const [added, setAdded] = useState(() => new Set());
+  const addWord = (w) => {
+    setBusy(true);
+    api.addQaWord(w.field, w.word).then(() => { setAdded((a) => new Set(a).add(`${w.field}|${w.word}`)); say(`"${w.word}" is now a word for ${w.label}`); })
+      .catch((e) => say(e.message)).finally(() => setBusy(false));
+  };
   if (!d) return <div className="ph mut">Loading…</div>;
   const x = d.latest;
   // wrong-field values saved by the automatic pass first, then other wrong fields, then the rest
@@ -104,6 +110,20 @@ export default function Quality() {
               </details>
             )}
           </section>
+          {(x.learned_words ?? []).some((w) => !added.has(`${w.field}|${w.word}`)) && (
+            <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="lbl">Words learned from your corrections · add one and the AI uses it for every chat</div>
+              <div className="tbl">
+                {x.learned_words.filter((w) => !added.has(`${w.field}|${w.word}`)).map((w) => (
+                  <div key={`${w.field}|${w.word}`} className="r" style={{ gridTemplateColumns: '1fr 1fr 60px 2fr 120px' }}>
+                    <span className="bd" style={{ justifySelf: 'start' }}>"{w.word}"</span><span>→ {w.label}</span><span className="m">{w.n}×</span>
+                    <span className="mut" style={{ fontSize: 12 }}>{w.example}</span>
+                    <button type="button" className="btn sm" disabled={busy} onClick={() => addWord(w)}>Add word</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="lbl">Accepted values to check · {all.length} (Stitch never changes them: fix on the lead, or Move a value to the field the chat named)</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

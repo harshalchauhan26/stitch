@@ -2,7 +2,7 @@
 // Stored as a QaRun per tenant; the admin "AI quality" page shows the latest one and the history. Read-only on leads, except the review list's "Move" a person clicks.
 import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict } from '../lib/errors.js';
-import { Brand, Client, Conversation, Extraction, Lead, Message, QaRun, Tenant } from '../models/index.js';
+import { Brand, Client, Conversation, Extraction, FieldDef, Lead, Message, QaRun, Tenant } from '../models/index.js';
 import { ATTENTION, openEntries } from './attention.js';
 import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, measuresOf, namedField, trustOf } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
@@ -91,11 +91,13 @@ const heldNow = (s, lead, client) => (s.scope === 'client' ? client?.[CLIENT_PAT
 const sameValue = (a, b) => (typeof a === 'number' || typeof b === 'number' ? Number(a) === Number(b) : String(a ?? '') === String(b ?? ''));
 // "Mr. Chen Feiyu wearer, return 25 Dec" -> "mr chen feiyu wearer": the words of an unmapped entry, numbers left out
 const labelOf = (text) => norm(text).replace(/\b\d+\w*\b/g, ' ').split(/\s+/).filter(Boolean).slice(0, 4).join(' ') || '(numbers only)';
+// "lower back 14" -> "lower back": the (up to 3) words right before the first number, the way a customer names a value
+const wordBefore = (text) => { const m = String(text ?? '').toLowerCase().match(/([a-z][a-z ]{1,40}?)\s*[:=-]?\s*\d/); return m ? m[1].trim().split(/\s+/).slice(-3).join(' ') : null; };
 
-/** The audit of one tenant. -> { totals, by_brand, by_model, pass, review, unmapped_top } */
+/** The audit of one tenant. -> { totals, by_brand, by_model, pass, review, unmapped_top, learned_words } */
 export async function auditTenant(tenantId, { now = Date.now() } = {}) {
   const min = acceptThresholds();
-  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map();
+  const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map(), learned = new Map();
   const brandNames = new Map((await Brand.find({ tenant_id: tenantId }).select('name').lean()).map((b) => [String(b._id), b.name]));
   const group = (map, key, extra) => { if (!map.has(key)) map.set(key, { ...extra, ...zero() }); return map.get(key); };
 
@@ -148,6 +150,17 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
       }
       for (const e of x.exceptions ?? []) {
         if ((e.status ?? 'open') === 'open' && !ATTENTION.includes(e.code) && !IGNORED.includes(e.code)) add('hidden_exceptions');
+      }
+    }
+    // words people taught by putting an unmapped value into a field by hand, not yet a word of that field
+    for (const r of runs) {
+      for (const e of r.exceptions ?? []) {
+        const def = e.code === 'unmapped' && e.status === 'resolved' && e.applied_field ? rb.defs.get(e.applied_field) : null;
+        const word = def && wordBefore(e.value);
+        if (!word || (def.aliases ?? []).includes(word) || word === def.label.toLowerCase()) continue;
+        const k = `${def.key}|${word}`;
+        const l = learned.get(k) ?? { field: def.key, label: def.label, word, n: 0, example: String(e.value).slice(0, 120) };
+        l.n++; learned.set(k, l);
       }
     }
     for (const e of openEntries(runs)) {
@@ -205,7 +218,8 @@ export async function auditTenant(tenantId, { now = Date.now() } = {}) {
     measurement_recall: t.measurement_recall === null || t.measurement_recall >= 90, deadline_recall: t.deadline_recall === null || t.deadline_recall >= 95,
   };
   const unmapped_top = [...unmapped.values()].sort((a, b) => b.n - a.n).slice(0, 40);
-  return { totals: t, by_brand: [...brands.values()].map(finish), by_model: [...models.values()].map(finish), pass, review, unmapped_top };
+  const learned_words = [...learned.values()].sort((a, b) => b.n - a.n).slice(0, 40);
+  return { totals: t, by_brand: [...brands.values()].map(finish), by_model: [...models.values()].map(finish), pass, review, unmapped_top, learned_words };
 }
 
 /** Audits every tenant and stores one QaRun each. */
@@ -248,3 +262,12 @@ export async function moveValue(scope, body = {}) {
   });
 }
 const blankValue = (v) => v == null || String(v).trim() === '';
+
+/** "Add word" on a learned word: the AI reads it, and a value whose chat words name the field is moved there, for every chat */
+export async function addWord(scope, body = {}) {
+  const word = String(body.word ?? '').trim().toLowerCase();
+  if (!word || word.length > 40) throw badRequest('word: 1 to 40 characters');
+  const r = await FieldDef.updateMany({ tenant_id: scope.tenantId, key: String(body.field ?? '') }, { $addToSet: { aliases: word } });
+  if (!r.matchedCount) throw badRequest('field: a field of this organisation');
+  return { field: body.field, word };
+}

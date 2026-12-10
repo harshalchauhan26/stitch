@@ -68,7 +68,8 @@ export async function resolveAttention(scope, leadId, ref, body = {}) {
       source: 'chat', source_message_id: e.message_id ? String(e.message_id) : undefined, reason: 'From the chat (needs attention)',
     });
   }
-  await mark(e.refs, { status: body.action === 'apply' ? 'resolved' : 'dismissed', decided_by: scope.user._id, decided_at: new Date() });
+  // applied_field: where a person put it; the audit learns the chat's words for that field from it (qa.js learned_words)
+  await mark(e.refs, { status: body.action === 'apply' ? 'resolved' : 'dismissed', decided_by: scope.user._id, decided_at: new Date(), ...(body.action === 'apply' ? { applied_field: String(body.field ?? e.field ?? '') } : {}) });
   return attentionFor(scope, lead._id);
 }
 

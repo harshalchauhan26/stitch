@@ -96,3 +96,22 @@ test('auto-accept never saves a measurement on a field other than the one the ch
   const after = (await Extraction.findById(run.id).lean()).suggestions;
   assert.deepEqual([after.find((x) => x.field === 'chest').status, after.find((x) => x.field === 'waist').status], ['pending', 'accepted']);
 });
+
+test('words people teach by hand are offered once and become a rule for every chat with one click', async () => {
+  const chat = await upload('+91 98333 50004', ['Blouse', 'lower back 9']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Blouse', quantity: 1, message: 0, confidence: 0.95, evidence: 'Blouse' }], suggestions: [],
+    unmapped: [{ text: 'lower back 9', message: 1, item: 1 }] }));
+  const run = ok(await t.api('POST', `/conversations/${chat}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
+  const lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.priya));
+  const entry = ok(await t.api('GET', `/leads/${run.lead.id}/attention`, undefined, o.tokens.priya)).find((e) => e.code === 'unmapped');
+  // a person puts it in a field (here waist, a field this brand uses): the audit learns "lower back" for that field
+  ok(await t.api('POST', `/leads/${run.lead.id}/attention/${entry.id}`, { action: 'apply', field: 'waist', item_id: lead.items[0].id, value: 30 }, o.tokens.priya));
+  const qa = ok(await t.api('POST', '/qa/run', {}, o.admin), 201);
+  const w = qa.learned_words.find((x) => x.word === 'lower back');
+  assert.deepEqual([w.field, w.n], ['waist', 1]);
+  assert.equal((await t.api('POST', '/qa/add-word', { field: 'waist', word: 'lower back' }, o.tokens.priya)).status, 403);
+  ok(await t.api('POST', '/qa/add-word', { field: 'waist', word: 'Lower back' }, o.admin));
+  const after = ok(await t.api('POST', '/qa/run', {}, o.admin), 201);
+  assert.ok(!after.learned_words.some((x) => x.word === 'lower back'), 'once it is a word, it is no longer offered');
+  assert.equal((await t.api('POST', '/qa/add-word', { field: 'nope', word: 'x' }, o.admin)).status, 400);
+});
