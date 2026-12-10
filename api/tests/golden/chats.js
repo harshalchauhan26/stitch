@@ -6,6 +6,7 @@
 //   absent  fields Stitch must NOT suggest
 //   queued  exception codes that must be raised, as "code" or "code:field"
 //   derived / paraphrase  fields that must carry that flag
+//   unmapped  how many unmapped entries (chit-chat is not one)
 //
 // Every case starts a new lead with one product, so "item 1" exists. Labels to check by a person: every expect value.
 const item = (product = 'Anarkali set') => [{ product, quantity: 1, message: 0, confidence: 0.95, evidence: product }];
@@ -100,6 +101,15 @@ export const GOLDEN = [
   { name: 'sleeves as a range in words', lines: ['Anarkali set', 'sleeves 18 to 19 inches'],
     answer: { new_items: item(), suggestions: [m('sleeve_length', '18 to 19', 1, 'sleeves 18 to 19 inches')] },
     expect: { sleeve_length: 19 } },
+  { name: 'the brand\'s own template never fills a customer field', lines: ['Anarkali set', 'S: Visit us at 12 MG Road, Bengaluru. Bank: HDFC 0012'],
+    answer: { new_items: item(), suggestions: [s('notes', 'Store at 12 MG Road, Bengaluru', 1, 'Visit us at 12 MG Road, Bengaluru'), s('city', 'Bengaluru', 1, '12 MG Road, Bengaluru')] },
+    absent: ['notes', 'city'], queued: ['staff_text:notes', 'staff_text:city'] },
+  { name: 'where they are today is not their city', lines: ['Gown please', 'I am in Delhi today, can I come and try it on?'],
+    answer: { new_items: item('Gown'), suggestions: [s('city', 'Delhi', 1, 'I am in Delhi today'), s('store_visit', 'Requested', 1, 'can I come and try it on')] },
+    expect: { store_visit: 'Requested' }, absent: ['city'], queued: ['visit_location:city'] },
+  { name: 'chit-chat is not unmapped, a value is', lines: ['Anarkali set', 'Thank you!', 'Mr. Chen Feiyu will wear it, back neck 9'],
+    answer: { new_items: item(), suggestions: [m('back_neck_depth', 9, 2, 'back neck 9')], unmapped: [{ text: 'Thank you!', message: 1 }, { text: 'Can you hurry?', message: 1 }, { text: 'return on 25 Dec', message: 2 }] },
+    expect: { back_neck_depth: 9 }, queued: ['unmapped'], unmapped: 1 },
   { name: 'nothing to find', lines: ['Hi, is this available?', 'S: Yes, which size?'],
     answer: { new_items: item(), suggestions: [] },
     absent: ['bust', 'waist', 'quote_amount'] },

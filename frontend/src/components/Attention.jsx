@@ -4,7 +4,7 @@ import { toRupees } from '../lib/format.js';
 
 const WHY = {
   unmapped: 'No field for this', unassigned: 'Which product?', conflict: 'A second value', bad_item: 'Product not on the lead',
-  invalid_value: 'Outside the field\'s limits', unknown_field: 'Unknown field', not_used: 'This brand does not ask for it', mixed_currency: 'Another currency',
+  invalid_value: 'Outside the field\'s limits', unknown_field: 'Unknown field', not_used: 'This brand does not ask for it', mixed_currency: 'Another currency', visit_location: 'Where they are now',
 };
 
 /**

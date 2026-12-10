@@ -8,8 +8,8 @@ import { editFor, readContext, validateOutput } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 
-// codes a person must look at; the others (computed, not_allowed, not_a_price) are the server rightly refusing a wrong value
-export const ATTENTION = ['bad_item', 'invalid_value', 'unmapped', 'unassigned', 'unknown_field', 'not_used', 'conflict', 'mixed_currency'];
+// codes a person must look at; the others (computed, not_allowed, not_a_price, staff_text) are the server rightly refusing a wrong value
+export const ATTENTION = ['bad_item', 'invalid_value', 'unmapped', 'unassigned', 'unknown_field', 'not_used', 'conflict', 'mixed_currency', 'visit_location'];
 const ITEM_ATTRS = ['quantity', 'wearer', 'unit_price'];
 const keyOf = (e) => `${e.code}|${e.field ?? ''}|${JSON.stringify(e.value ?? null)}|${e.message_id ?? ''}`;
 

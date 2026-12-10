@@ -21,14 +21,22 @@ value before it is saved, so be thorough, but never invent anything.
 
 - `delivery_deadline`: any need-by date, even asked as a question: "need it by 15th", "can it be delivered by 15th dec?",
   "before the wedding on ...", "I fly on the 20th". `event_date` is the occasion itself; give both when the chat has both.
-- `city` (and `country`) from an address, a pin code with a town, or "I'm in Guntur". An address is never left out: if no
-  field holds it, give the city and put the full address in `unmapped`.
+- `city` (and `country`) from a delivery address, a pin code with a town, "I live in Guntur", "ship / deliver to Guntur".
+  "I am in Delhi today", "visiting Mumbai this week" is where they are now, not their city: leave `city` out (a wish to
+  visit or try on is `store_visit`). An address is never left out: if no field holds it, give the city and put the full
+  address in `unmapped`.
+- `store_visit`: "can I come and see it", "I want to try it on" = Requested; a day and time agreed = Booked, with
+  `appointment_date`. `return_date`: when a loaned or rented outfit comes back.
+- `wearer` (item): who will wear it when it is not the customer: "for my mother", "Mr. Chen will wear it".
+- `notes`, `city`, `delivery_address`, `client_name`, `email`: only from the CUSTOMER's lines. Never copy the brand's own
+  templates (store address, bank or UPI details, greetings, policies) into any field.
 - Size: `blouse_size` / `garment_size` / `size_category` ("XXL", "medium", "custom").
 - `order_number`: staff post it after payment ("Order 50210", "#50163"). It is never an amount.
 - Neckline and other dislikes: "no deep V neck" goes in `neckline` (or `customisation_notes`) as the customer said it.
 - Every measurement the customer lists (see below), one field each, or `unmapped` when no field fits. Before you answer,
   go through the customer's messages once more: every value they state must be in `suggestions` or in `unmapped`.
-- `reference_images`: when the customer sends images (`<image>`), write "Customer sent images: messages [12], [13]".
+- `reference_images`: when the customer sends images (`<image>`) or links to a design, write "Customer sent images: messages
+  [12], [13]" (and the links).
 
 ## What you are given
 
@@ -134,5 +142,6 @@ Reply with ONE JSON object and nothing else:
   `new_items`.
 - One entry per field (per item for item fields). Use the strongest, latest evidence.
 - `unmapped`: every value the customer states that no field fits (a measurement with no field, a request with no
-  field). Nothing the customer states is left out silently.
+  field). Nothing the customer states is left out silently. Only text that holds a value (a number, date, place, name,
+  link or a request): never greetings, thanks, questions with no value in them, media markers or phone numbers.
 - If nothing can be filled, answer `{"suggestions": [], "new_items": [], "unmapped": []}`.

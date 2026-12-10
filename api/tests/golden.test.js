@@ -46,6 +46,7 @@ test(`golden set (${LIVE ? 'live model' : 'recorded answers'}): field accuracy â
     }
     for (const f of c.derived ?? []) check(c, sug(f)?.derived === true, `${f} should be flagged worked out`);
     for (const f of c.paraphrase ?? []) check(c, sug(f)?.evidence_type === 'paraphrase', `${f} should be marked a paraphrase`);
+    if (c.unmapped != null) check(c, run.exceptions.filter((e) => e.code === 'unmapped').length === c.unmapped, `${c.unmapped} unmapped entry(ies) expected, got ${run.exceptions.filter((e) => e.code === 'unmapped').length}`);
   }
   const accuracy = (checks - misses.length) / checks;
   console.log(`golden set: ${GOLDEN.length} chats, ${checks} checks, accuracy ${(accuracy * 100).toFixed(1)} %${misses.length ? `\n  ${misses.join('\n  ')}` : ''}`);

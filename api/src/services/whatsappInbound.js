@@ -397,13 +397,15 @@ export async function fillCustomerTimes() {
   return times.length;
 }
 
-const ROUND = () => process.env.READ_BACKFILL_ROUND || '2026-12-09';
-/** Why a chat's latest read should be redone, or null: stale, cut short, open exceptions, or another model than today's */
+const ROUND = () => process.env.READ_BACKFILL_ROUND || '2026-12-10';
+/** Why a chat's latest read should be redone, or null: stale, cut short, open exceptions, drops not counted (a read from before
+ * that check), or another model than today's. A re-read never overwrites: a changed value waits for a person as "was X". */
 export function backfillReason(conv, ex, model = primaryModel()) {
   if (!ex) return null;                                                            // never read: the sweep reads it
   if (conv.last_customer_msg_at && conv.last_customer_msg_at > ex.created_at && !(conv.ai_read_at > conv.last_customer_msg_at)) return 'stale';
   if (ex.stats?.truncated) return 'truncated';
   if ((ex.exceptions ?? []).some((e) => ATTENTION.includes(e.code) && (e.status ?? 'open') === 'open')) return 'exceptions';
+  if (ex.stats?.dropped == null) return 'unmeasured';
   if (model && ex.model && ex.model !== model && ex.model !== 'mock') return 'old_model';
   return null;
 }

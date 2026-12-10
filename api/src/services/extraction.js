@@ -18,6 +18,14 @@ import { loadBrandRules } from './rules.js';
 
 // An amount whose evidence mentions a tracking / order / invoice number and shows no currency is a reference number, not a price.
 export const REFERENCE_WORDS = /track|awb|consignment|waybill|airway|courier|ship global|\border\s*(no|number|id|#)|invoice|\bref(erence)?\b/i;
+// fields only the customer's own messages fill: a staff line there is a template (store address, bank details, greeting)
+export const CUSTOMER_ONLY = ['notes', 'city', 'delivery_address', 'client_name', 'email', 'country'];
+// "I am in Delhi today", "visiting Mumbai this week": where the customer is now, not where they live
+const VISITING = /\b(?:i am|i'm|im|we are|we're)\s+(?:in|at)\s+[a-z][\w .]{1,30}?\s+(?:today|tonight|tomorrow|now|right now|currently|this week|this weekend|for (?:a|\d+) days?)\b|\b(?:visiting|travell?ing to|coming to)\s+[a-z]/i;
+// unmapped words that hold no value: questions, greetings, media markers, a bare phone number
+const NO_VALUE = [/\?\s*$/, /^\s*(?:hi|hello|hey|thanks?|thank you|ok(?:ay)?|sure|great|noted|yes|no|done|fine|perfect|good (?:morning|evening|night))\b(?:\s+(?:so|much|a|lot|very|noted|dear|ji|sir|maam|ma'am|madam|you|again|all))*[\s!.🙏👍]*$/iu,
+  /^\s*<?(?:image|audio|video|sticker|document|media|voice)[^>]*>?\s*$/i, /\.(?:jpe?g|png|webp|opus|ogg|mp4|pdf)\b/i, /^\s*(?:IMG|VID|AUD|PTT|STK)-/i, /^\s*\+?[\d\s()-]{8,}\s*$/];
+export const holdsValue = (text) => !NO_VALUE.some((re) => re.test(String(text ?? '')));
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
@@ -364,6 +372,10 @@ export function validateOutput(out, ctx) {
     if (key === 'phone') { raise(s, 'not_allowed', 'The phone number identifies the customer and is not changed from a chat'); continue; }
     if (key === 'product') { raise(s, 'not_allowed', 'Products are added as items, not as a field'); continue; }
     if (!attr && !fill.has(key)) { raise(s, 'not_used', `This brand does not use "${def.label}"`); continue; }
+    if (CUSTOMER_ONLY.includes(key) && ctx.roles?.get(Number(s.message)) === 'staff') { raise(s, 'staff_text', `${def.label} comes from the customer; this is the brand's own message`); continue; }
+    if (key === 'city' && (VISITING.test(String(s.evidence ?? '')) || VISITING.test(texts.get(Number(s.message)) ?? ''))) {
+      raise(s, 'visit_location', 'Where the customer is now, not where they live: a store visit or appointment? Put it where it belongs'); continue;
+    }
 
     const scope = def.scope;
     // which product: a lead item, a product being added, or else the draft to assign. One product on the lead and no
@@ -447,8 +459,10 @@ export function validateOutput(out, ctx) {
   }
   const dropped = sum.seen - kept.size - (exceptions.length - sum.ex0) - sum.same - sum.merged - sum.rode;
   // what the customer said that has no field: kept, with their words, for a person
+  let ignored = 0;
   for (const u of Array.isArray(out?.unmapped) ? out.unmapped : []) {
     if (!String(u?.text ?? '').trim()) continue;
+    if (!holdsValue(u.text)) { ignored++; continue; }                                                   // no value in it: chit-chat
     exceptions.push({ code: 'unmapped', scope: null, field: null, item: u.item ?? null, value: String(u.text).slice(0, 300), reason: 'Stitch has no field for this: note it by hand, or ask an admin to add a field (or a word for one)', message_id: msg.get(Number(u.message)) ?? null, evidence: String(u.text).slice(0, 120), status: 'open' });
   }
 
@@ -462,7 +476,7 @@ export function validateOutput(out, ctx) {
       value: { product: n.product, product_id: n.product_id ? String(n.product_id) : null, quantity: n.attrs.quantity ?? n.quantity, ...(n.attrs.wearer ? { wearer: n.attrs.wearer } : {}), ...(n.attrs.unit_price != null ? { unit_price: n.attrs.unit_price } : {}), ...(Object.keys(n.fields).length ? { fields: n.fields } : {}) },
       confidence: n.derived ? Math.min(n.confidence ?? 1, DERIVED_MAX_CONFIDENCE) : n.confidence, evidence: n.evidence, evidence_type: trustOf({}, null, n.evidence, textOf(n.source_message_id)).evidence_type, derived: n.derived, note: n.note ?? null, source_message_id: n.source_message_id });
   }
-  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped };
+  return { suggestions, exceptions, keys: new Set([...kept.keys()]), dropped, ignored };
 }
 
 /**
@@ -509,6 +523,7 @@ export async function readContext(tenantId, conv) {
     products: new Map(productList.map((p) => [p.sku, p])),
     msg: new Map(messages.map((m) => [m.idx, m._id])),               // chat line number -> message id
     texts: new Map(messages.map((m) => [m.idx, m.text ?? ''])),
+    roles: new Map(messages.map((m) => [m.idx, m.role])),            // customer / staff, for the fields only the customer fills
     draftName: link ? (linked.find((p) => String(p.handle).toLowerCase() === link.handle)?.name ?? link.name) : null,   // the product the chat links to
   };
 }
@@ -536,7 +551,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     if (open) throw conflict(`${client.name || client.phone_e164} already has open lead ${open.lead_no}. Fill that one, or send confirm_new_purchase: true if this chat is a separate purchase.`, { code: 'open_lead_exists', lead_id: open._id, lead_no: open.lead_no });
   }
 
-  const { rb, fill, messages, products, msg, texts, shown, linked, link, draftName } = await readContext(scope.tenantId, conv);
+  const { rb, fill, messages, products, msg, texts, roles, shown, linked, link, draftName } = await readContext(scope.tenantId, conv);
   // where the last read of this chat stopped: later lines are marked NEW in the prompt
   const prev = await Extraction.findOne({ tenant_id: scope.tenantId, conversation_id: conv._id }).sort({ created_at: -1 }).select('stats created_at').lean();
   const readUpTo = prev && !full ? (prev.stats?.last_idx ?? messages.filter((m) => m.ts <= prev.created_at).at(-1)?.idx ?? null) : null;
@@ -594,7 +609,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     }
 
     // validated against the lead as it is now, so a new lead's "item 1" exists
-    const ctx = { rb, fill, client, lead, products, msg, texts, addItems, draftName };
+    const ctx = { rb, fill, client, lead, products, msg, texts, roles, addItems, draftName };
     const v = validateOutput(out, ctx);
     const rows = coverage(fill, { rb, client, lead, keys: v.keys, exceptions: [...extra, ...v.exceptions] });
     // fields_offered counts the same rows as found + already_filled + not_found (item fields once per product)
@@ -603,7 +618,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
       parts: prompts.length, last_idx: messages.at(-1)?.idx ?? null, fields_offered: rows.length,
       suggested: v.suggestions.length, exceptions: v.exceptions.length + extra.length,
       found: rows.filter((r) => r.state === 'suggested').length, already_filled: rows.filter((r) => r.state === 'filled').length,
-      exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length,
+      exception_fields: rows.filter((r) => r.state === 'exception').length, dropped: v.dropped, unmapped: v.exceptions.filter((e) => e.code === 'unmapped').length, unmapped_ignored: v.ignored,
       not_found: rows.filter((r) => r.state === 'not_found').map(({ field, label, item_id }) => ({ field, label, item_id })),
     };
     // a new run replaces the pending suggestions of earlier runs for this lead (they are marked dismissed, not deleted)

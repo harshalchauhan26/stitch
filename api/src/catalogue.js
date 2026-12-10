@@ -35,6 +35,9 @@ export const FIELD_DEFS = [
   f('notes', 'Notes', 'lead', 'longtext', LEAD),
   // ---- lead: Qualifying ----
   f('delivery_deadline', 'Delivery deadline', 'lead', 'date', { ...LEAD, hint: 'When the customer needs the outfit in hand' }),
+  f('return_date', 'Return date', 'lead', 'date', { ...LEAD, hint: 'When a loaned or rented outfit comes back' }),
+  f('store_visit', 'Store visit', 'lead', 'select', { ...LEAD, options: ['Requested', 'Booked', 'Visited'], hint: 'The customer asks to visit the store or try on: Requested. A time agreed: Booked' }),
+  f('appointment_date', 'Appointment date', 'lead', 'date', { ...LEAD, hint: 'The agreed store visit or try-on date' }),
   // ---- lead: Quoted ----
   f('delivery_address', 'Delivery address', 'lead', 'longtext', LEAD),
   f('promised_ship_date', 'Promised ship date', 'lead', 'date', LEAD),
@@ -104,6 +107,9 @@ export const FIELD_DEFS = [
   f('under_bust', 'Under bust', 'item', 'number', { ...LEAD, ...IN(20, 60), ...said('under bust', 'underbust', 'under') }),
   f('tummy', 'Tummy', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('tummy', 'belly', 'stomach', 'abdomen', 'fullest tummy'), hint: 'Round of the tummy at its fullest. Not the waist' }),
   f('sleeve_opening', 'Sleeve opening', 'item', 'number', { ...LEAD, ...IN(4, 20), ...said('sleeve opening', 'sleeve round', 'wrist'), hint: 'Round of the sleeve at its end' }),
+  f('back_neck_depth', 'Back neck depth', 'item', 'number', { ...LEAD, ...IN(2, 15), ...said('back neck', 'back neck depth', 'back depth'), hint: 'Depth of the back neckline' }),
+  f('knee', 'Knee', 'item', 'number', { ...LEAD, ...IN(8, 30), ...said('knee', 'knee round') }),
+  f('ankle', 'Ankle', 'item', 'number', { ...LEAD, ...IN(6, 20), ...said('ankle', 'ankle round') }),
 
   // ---- order ----
   f('final_spec_sheet', 'Final spec sheet/version', 'order', 'text', ORDER),
@@ -135,7 +141,9 @@ export const CORE_FIELDS = ['client_name', 'phone', 'product'];
 export const GATE_FIELDS = ['advance_amount', 'payment_link_sent', 'customer_sign_off', 'customer_approval', 'balance_payment', 'address_confirmed'];
 
 // Measurements added after launch (Dec 2026 audit): existing brands get them as optional on first start (services/bootstrap.js)
-export const NEW_MEASUREMENTS = ['kurta_length', 'dress_length', 'bottom_length', 'bottom_waist', 'front_neck_depth', 'arm_round', 'under_bust', 'sleeve_opening', 'tummy'];
+export const NEW_MEASUREMENTS = ['kurta_length', 'dress_length', 'bottom_length', 'bottom_waist', 'front_neck_depth', 'arm_round', 'under_bust', 'sleeve_opening', 'tummy', 'back_neck_depth', 'knee', 'ankle'];
+// lead fields added later, offered to existing brands next to these (as optional)
+export const NEW_LEAD_FIELDS = { return_date: 'delivery_deadline', store_visit: 'event_date', appointment_date: 'event_date' };
 
 // ---- templates ----
 const r = (stage, level, fields, extra = {}) => fields.map((field) => ({ record_type: 'lead', stage, field, level, ...extra }));

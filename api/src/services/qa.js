@@ -4,19 +4,17 @@ import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict } from '../lib/errors.js';
 import { Brand, Client, Conversation, Extraction, Lead, Message, QaRun, Tenant } from '../models/index.js';
 import { ATTENTION, openEntries } from './attention.js';
-import { REFERENCE_WORDS, measuresOf, namedField, trustOf } from './extraction.js';
+import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, measuresOf, namedField, trustOf } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 import { acceptThresholds, autoAcceptable, money, openFields } from './whatsappInbound.js';
 
 const STALE_MS = 4.25 * 3_600_000;                       // the sweep reads within 4 hours; 15 minutes of slack
-const IGNORED = ['computed', 'not_allowed', 'not_a_price'];  // deliberate refusals (not something the customer gave): not queued
+const IGNORED = ['computed', 'not_allowed', 'not_a_price', 'staff_text'];  // deliberate refusals (not something the customer gave): not queued
 const DEADLINES = ['event_date', 'delivery_deadline'];
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
 const DATE = new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?\\b)`, 'i');
 const NEED = /\b(need|needed|by|before|wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|haldi|engagement|deliver|delivery|reach|latest|required)\b/i;
-// fields that must come from the customer, never from the brand's own messages (store address, payment templates)
-const CUSTOMER_FIELDS = ['notes', 'city', 'delivery_address', 'client_name', 'lead_source', 'reference_images', 'country', 'email'];
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const norm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
 const blank = (v) => v === null || v === undefined || v === '';
