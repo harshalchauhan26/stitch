@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { strFromU8, unzipSync } from 'fflate';
 import Suggestions from '../components/Suggestions.jsx';
+import Icon from '../lib/Icon.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, phone, plural } from '../lib/format.js';
@@ -46,7 +47,7 @@ function Upload({ onUploaded }) {
   };
 
   return (
-    <section className="tbl" style={{ padding: 16, display: 'grid', gridTemplateColumns: '170px 1fr', gap: '10px 14px', alignItems: 'center' }}>
+    <section className="tbl" style={{ padding: 14, display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 6 }}>
       <span className="lbl" style={{ gridColumn: '1 / -1' }}>Upload a WhatsApp chat export</span>
       <span className="mut">Brand WhatsApp number</span>
       <select className="inp" value={account} onChange={(e) => setAccount(e.target.value)}>
@@ -65,40 +66,31 @@ function Upload({ onUploaded }) {
   );
 }
 
-// The conversation as WhatsApp shows it: customer on the left, brand team on the right, newest at the bottom.
-function Thread({ conv, brand, acct, client }) {
-  const ref = useRef(null);
-  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [conv.id, conv.messages.length]);
+// Avatar colour per brand and initials (the last two digits for a bare phone number), as a messenger list shows them.
+const TINTS = ['#C76A48', '#6F8466', '#A9844F', '#56698A', '#8E5A6E', '#4F7C78'];
+const tint = (key = '') => TINTS[[...String(key)].reduce((a, c) => a + c.charCodeAt(0), 0) % TINTS.length];
+const initials = (s) => (/[a-z]/i.test(s) ? s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).map((w) => w[0]).join('').slice(0, 2).toUpperCase() : s.replace(/\D/g, '').slice(-2));
+
+// The conversation as a messenger shows it: customer on the left, brand team on the right, newest at the bottom.
+function Thread({ conv }) {
   let day = null;
-  const team = conv.message_count - conv.customer_message_count;
-  const number = acct ? `${acct.display_name && acct.display_name !== brand?.name ? `${acct.display_name} · ` : ''}${phone(acct.phone)}` : '';
   return (
     <>
-      <div className="th-head">
-        {brand && <><span className="bd">{brand.code}</span><b style={{ fontWeight: 600 }}>{brand.name}</b></>}
-        {number && <span className="m mut" style={{ fontSize: 12 }}>{number}</span>}
-        <span className="th-arrow">⇄</span>
-        <b style={{ fontWeight: 600 }}>{client?.name || phone(client?.phone) || 'Customer'}</b>
-        {client?.name && <span className="m mut" style={{ fontSize: 12 }}>{phone(client.phone)}</span>}
-      </div>
-      <span className="mut" style={{ fontSize: 12 }}>{plural(conv.message_count, 'message')} · {conv.customer_message_count} from the customer · {team} from the team</span>
-      <div className="th" ref={ref}>
-        {conv.messages.map((m) => {
-          const d = new Date(m.ts), key = d.toDateString(), out = m.role === 'staff';
-          const sep = key !== day ? (day = key, <div className="th-d">{d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>) : null;
-          return (
-            <Fragment key={m.id}>
-              {sep}
-              <div className={`th-b ${out ? 'th-out' : 'th-in'}`}>
-                {out && <span className="th-who">{m.sender}</span>}
-                <span style={{ overflowWrap: 'anywhere' }}>{m.text || <i>‹{m.media}›</i>}</span>
-                <span className="th-t">{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
-              </div>
-            </Fragment>
-          );
-        })}
-        {conv.message_count > conv.messages.length && <span className="mut" style={{ fontSize: 12, textAlign: 'center' }}>… {conv.message_count - conv.messages.length} more messages not shown</span>}
-      </div>
+      {conv.messages.map((m) => {
+        const d = new Date(m.ts), key = d.toDateString(), out = m.role === 'staff';
+        const sep = key !== day ? (day = key, <div className="mc-day">{d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>) : null;
+        return (
+          <Fragment key={m.id}>
+            {sep}
+            <div className={`mb ${out ? 'out' : 'in'}`}>
+              {out && <span className="mb-who">{m.sender}</span>}
+              <span style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{m.text || <i className="mut">‹{m.media}›</i>}</span>
+              <span className="mb-time">{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+          </Fragment>
+        );
+      })}
+      {conv.message_count > conv.messages.length && <div className="mc-day">… {conv.message_count - conv.messages.length} more messages not shown</div>}
     </>
   );
 }
@@ -117,6 +109,9 @@ function ChatPanel({ id, clients }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [showChat, setShowChat] = useState(true);
+  const body = useRef(null);
+  // like a messenger, open at the newest message, and jump to the result when one arrives
+  useEffect(() => { if (body.current) body.current.scrollTop = body.current.scrollHeight; }, [conv?.id, conv?.messages.length, run?.id, showChat]);
 
   // the latest earlier run is shown straight away, so a review can be resumed after a refresh
   useEffect(() => {
@@ -147,20 +142,42 @@ function ChatPanel({ id, clients }) {
     } catch (e) { say(e.message); } finally { setBusy(false); }
   };
 
-  if (!conv) return <div className="mut">Loading…</div>;
+  if (!conv) return <div className="mc-empty mut">Loading…</div>;
+  const brand = brandById(conv.brand_id);
+  const acct = brand?.whatsapp_accounts?.find((a) => a.id === conv.whatsapp_account_id);
+  const client = clients?.get(conv.client_id);
+  const name = client?.name || phone(client?.phone) || 'Customer';
+  const number = acct ? `${acct.display_name && acct.display_name !== brand?.name ? `${acct.display_name} · ` : ''}${phone(acct.phone)}` : '';
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <b style={{ fontWeight: 600 }}>{conv.file_name || 'Live WhatsApp chat'}</b>
-          <span className="mut">{plural(conv.message_count, 'message')} · {conv.customer_message_count} from the customer</span>
-          <span style={{ flexGrow: 1 }} />
-          <button type="button" className="btn gh sm" onClick={() => setShowChat((s) => !s)}>{showChat ? 'Hide chat' : 'Show chat'}</button>
+    <>
+      <header className="mc-head">
+        <span className="mav" style={{ '--c': tint(conv.brand_id) }}>{initials(name)}</span>
+        <div className="mc-who">
+          <b>{name}</b>
+          <span>{[client?.name && phone(client.phone), brand?.name, number].filter(Boolean).join(' · ')}</span>
         </div>
-        {showChat && <Thread conv={conv} brand={brandById(conv.brand_id)} acct={brandById(conv.brand_id)?.whatsapp_accounts?.find((a) => a.id === conv.whatsapp_account_id)} client={clients?.get(conv.client_id)} />}
-      </section>
+        <span className="mc-stat">{plural(conv.message_count, 'message')} · {conv.customer_message_count} from the customer · {conv.message_count - conv.customer_message_count} from the team</span>
+        <button type="button" className="btn gh sm" onClick={() => setShowChat((s) => !s)}>{showChat ? 'Hide chat' : 'Show chat'}</button>
+      </header>
 
-      <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="mc-body" ref={body}>
+        {showChat ? <Thread conv={conv} /> : <div className="mc-day">Chat hidden · {conv.file_name || 'Live WhatsApp chat'}</div>}
+        {run && (
+          <section className="mc-result">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="mav stitch" aria-hidden="true">S</span>
+              <span className="lbl">Result</span>
+              <span className="mut" style={{ fontSize: 12 }}>{ago(run.created_at)}</span>
+              <span style={{ flexGrow: 1 }} />
+              <Link className="btn sm" to={`/leads/${run.lead_id}`}>Open {run.lead?.lead_no ?? 'the lead'}</Link>
+            </div>
+            {run.warnings?.map((w, i) => <span key={i} className="chip amb" style={{ height: 'auto', padding: 8, whiteSpace: 'normal' }}>{w}</span>)}
+            <Suggestions run={run} items={items} busy={busy} onDecide={decide} />
+          </section>
+        )}
+      </div>
+
+      <footer className="mc-compose">
         <div className="lbl">Fill from this chat</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <select className="inp" aria-label="Which lead" value={target} onChange={(e) => setTarget(e.target.value)}>
@@ -185,21 +202,8 @@ function ChatPanel({ id, clients }) {
             </span>}
           </div>
         )}
-      </section>
-
-      {run && (
-        <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="lbl">Result</span>
-            <span className="mut" style={{ fontSize: 12 }}>{ago(run.created_at)}</span>
-            <span style={{ flexGrow: 1 }} />
-            <Link className="btn sm" to={`/leads/${run.lead_id}`}>Open {run.lead?.lead_no ?? 'the lead'}</Link>
-          </div>
-          {run.warnings?.map((w, i) => <span key={i} className="chip amb" style={{ height: 'auto', padding: 8, whiteSpace: 'normal' }}>{w}</span>)}
-          <Suggestions run={run} items={items} busy={busy} onDecide={decide} />
-        </section>
-      )}
-    </div>
+      </footer>
+    </>
   );
 }
 
@@ -236,51 +240,58 @@ export default function Chats() {
     try { const r = await api.acceptAll(); say(r.runs ? `${plural(r.applied, 'value')} saved from ${plural(r.runs, 'chat')}${r.failed ? `, ${r.failed} could not be applied` : ''}` : 'Nothing pending'); }
     catch (e) { say(e.message); } finally { setAccepting(false); }
   };
-  const GRID ='minmax(0,1.4fr) 60px 90px 110px 110px';
+  const [up, setUp] = useState(false);
+  const admin = user?.role === 'admin';
 
   return (
-    <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <h1 className="ttl">Chats</h1>
-          <span style={{ color: 'var(--ink2)' }}>Upload a WhatsApp export and let the model fill a lead from it. You review every value.</span>
-        </div>
-        <span style={{ flexGrow: 1 }} />
-        {user?.role === 'admin' && (
-          <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-            <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : unread == null ? 'Read all unread chats now' : unread ? `Read ${plural(unread, 'unread chat')} now` : 'Every chat is read'}</button>
-            <span className="mut" style={{ fontSize: 11 }}>Otherwise the AI reads new chats by itself every 4 hours</span>
-          </span>
-        )}
-        {user?.role === 'admin' && (
-          <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-            <button type="button" className="btn" disabled={accepting} onClick={acceptAll}>{accepting ? 'Saving…' : 'Accept all AI changes'}</button>
-            <span className="mut" style={{ fontSize: 11 }}>After 3 hours, suggestions the AI was 80%+ sure of are accepted automatically; the rest wait for you</span>
-          </span>
-        )}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.2fr)', gap: 24, alignItems: 'start' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <Upload onUploaded={(cid) => { load(); nav(`/chats/${cid}`); }} />
-          <div className="tbl">
-            <div className="r h" style={{ gridTemplateColumns: GRID }}><span>Customer</span><span>Brand</span><span>Messages</span><span>Last message</span><span>Leads</span></div>
-            {(convs ?? []).map((c) => {
-              const cl = clients.get(c.client_id);
-              return (
-                <div key={c.id} className="r" onClick={() => nav(`/chats/${c.id}`)} style={{ gridTemplateColumns: GRID, cursor: 'pointer', background: c.id === id ? 'var(--goldS)' : undefined }}>
-                  <span style={{ display: 'flex', flexDirection: 'column' }}><b style={{ fontWeight: 500 }}>{cl?.name || phone(cl?.phone) || 'Customer'}</b><span className="m mut" style={{ fontSize: 11 }}>{phone(cl?.phone)}</span></span>
-                  <span className="bd" style={{ justifySelf: 'start' }}>{brandById(c.brand_id)?.code ?? '—'}</span>
-                  <span className="m">{c.message_count}</span>
-                  <span className="mut" style={{ fontSize: 12 }}>{c.last_msg_at ? ago(c.last_msg_at) : '—'}</span>
-                  <span className={`chip ${c.lead_ids.length ? 'grn' : ''}`} style={{ justifySelf: 'start' }}>{c.lead_ids.length ? plural(c.lead_ids.length, 'lead') : 'not linked'}</span>
-                </div>
-              );
-            })}
-            {convs && convs.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>No chats yet. Upload an export above.</div>}
+    <div className="msgr">
+      <aside className="ml" aria-label="Chats">
+        <div className="ml-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h1 className="ttl">Chats</h1>
+            <span style={{ flexGrow: 1 }} />
+            <button type="button" className={`btn ${up ? '' : 'gh'} ic`} aria-label="Upload a WhatsApp chat export" title="Upload a WhatsApp chat export" aria-expanded={up} onClick={() => setUp((u) => !u)}><Icon name={up ? 'x' : 'plus'} /></button>
           </div>
+          <span className="mut" style={{ fontSize: 12 }}>Upload a WhatsApp export and let the model fill a lead from it. You review every value.</span>
+          {admin && (
+            <div className="ml-acts">
+              <button type="button" className="btn pri" disabled={reading} onClick={readAll}>{reading ? 'Starting…' : unread == null ? 'Read all unread chats now' : unread ? `Read ${plural(unread, 'unread chat')} now` : 'Every chat is read'}</button>
+              <span className="mut">Otherwise the AI reads new chats by itself every 4 hours</span>
+              <button type="button" className="btn" disabled={accepting} onClick={acceptAll}>{accepting ? 'Saving…' : 'Accept all AI changes'}</button>
+              <span className="mut">After 3 hours, suggestions the AI was 80%+ sure of are accepted automatically; the rest wait for you</span>
+            </div>
+          )}
+          {(up || (convs && convs.length === 0)) && <Upload onUploaded={(cid) => { setUp(false); load(); nav(`/chats/${cid}`); }} />}
         </div>
-        <div>{id ? <ChatPanel key={id} id={id} clients={clients} /> : <p className="mut">Pick a chat to read it into a lead.</p>}</div>
-      </div>
+        <div className="ml-list">
+          {(convs ?? []).map((c) => {
+            const cl = clients.get(c.client_id);
+            const name = cl?.name || phone(cl?.phone) || 'Customer';
+            return (
+              <button key={c.id} type="button" className="mrow" aria-current={c.id === id} onClick={() => nav(`/chats/${c.id}`)}>
+                <span className="mav" style={{ '--c': tint(c.brand_id) }}>{initials(name)}</span>
+                <span className="mrow-main">
+                  <span className="mrow-top"><b>{name}</b><span>{c.last_msg_at ? ago(c.last_msg_at) : '—'}</span></span>
+                  <span className="mrow-sub">
+                    <span className="bd">{brandById(c.brand_id)?.code ?? '—'}</span>
+                    <span>{plural(c.message_count, 'message')}</span>
+                    <span className={`chip ${c.lead_ids.length ? 'grn' : ''}`}>{c.lead_ids.length ? plural(c.lead_ids.length, 'lead') : 'not linked'}</span>
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+          {convs && convs.length === 0 && <p className="mut" style={{ padding: 16 }}>No chats yet. Upload an export above.</p>}
+        </div>
+      </aside>
+      <section className="mc" aria-label="Conversation">
+        {id ? <ChatPanel key={id} id={id} clients={clients} /> : (
+          <div className="mc-empty">
+            <span className="mav stitch" aria-hidden="true">S</span>
+            <p>Pick a chat to read it into a lead.</p>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

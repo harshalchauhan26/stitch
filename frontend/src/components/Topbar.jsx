@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import Icon from '../lib/Icon.jsx';
+import Icon, { Logo } from '../lib/Icon.jsx';
 import Menu from './Menu.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { ago, phone } from '../lib/format.js';
+import { ROLE_LABEL, ago, phone } from '../lib/format.js';
 
 export default function Topbar({ searchRef }) {
-  const { brand, setBrand, toggleTheme, brands } = useApp();
+  const { brand, setBrand, toggleTheme, brands, dark, user, me, logout } = useApp();
+  const [acct, setAcct] = useState(false);
   const BRANDS = [{ value: 'ALL', label: 'All brands', code: 'ALL' }, ...brands.map((b) => ({ value: b.id, label: b.name, code: b.code }))];
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
@@ -34,7 +35,8 @@ export default function Topbar({ searchRef }) {
   };
 
   return (
-    <header style={{ height: 56, flexShrink: 0, borderBottom: '1px solid var(--ln)', display: 'flex', alignItems: 'center', gap: 12, padding: '0 24px', position: 'relative' }}>
+    <header className="topbar">
+      <Logo height={30} />
       <Menu options={BRANDS} value={brand} onChange={setBrand} trigger={<><span className="bd">{cur.code}</span>{cur.label}<Icon name="chevDown" small /></>} />
       <div style={{ flex: '0 1 420px', position: 'relative', display: 'flex', alignItems: 'center' }}>
         <Icon name="search" className="mut" style={{ position: 'absolute', left: 10 }} />
@@ -54,7 +56,7 @@ export default function Topbar({ searchRef }) {
         )}
       </div>
       <div style={{ flexGrow: 1 }} />
-      <button className="btn gh ic" type="button" aria-label="Toggle dark theme" onClick={toggleTheme}><Icon name="moon" /></button>
+      <button className="btn gh ic" type="button" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'} onClick={toggleTheme}><Icon name={dark ? 'sun' : 'moon'} /></button>
       <div style={{ position: 'relative' }}>
         <button className="btn gh ic" type="button" aria-label="Notifications" onClick={openBell}>
           <Icon name="bell" />{unread > 0 && <span className="rd" style={{ position: 'absolute', top: 6, right: 6 }} />}
@@ -75,6 +77,19 @@ export default function Topbar({ searchRef }) {
       <Link className="btn pri" to="/leads/new">
         <Icon name="plus" />Add lead<span className="kbd" style={{ color: 'inherit', borderColor: 'currentColor', opacity: 0.7 }}>N</span>
       </Link>
+      {/* who is signed in, and Sign out (these sat at the bottom of the old sidebar) */}
+      <div style={{ position: 'relative' }}>
+        <button type="button" className="av acct" aria-label="Account" aria-expanded={acct} onClick={() => setAcct((o) => !o)}>{user?.initials ?? '··'}</button>
+        {acct && (
+          <div className="menu" style={{ left: 'auto', right: 0, width: 240, padding: 8 }}>
+            <div style={{ padding: '6px 10px 10px', lineHeight: 1.3 }}>
+              <div style={{ fontWeight: 600 }}>{user?.name ?? 'Loading…'}</div>
+              <div className="mut" style={{ fontSize: 12 }}>{user ? [ROLE_LABEL[user.role], ...(me?.teams ?? []).map((t) => t.name)].join(' · ') : ''}</div>
+            </div>
+            <button type="button" onClick={logout}><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="out" />Sign out</span></button>
+          </div>
+        )}
+      </div>
     </header>
   );
 }

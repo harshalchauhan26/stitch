@@ -152,7 +152,7 @@ export async function addSampleBook() {
   const arjunK = await lead('arjun', 'VM', { phone: '+91 98100 66234', name: 'Arjun Khanna', city: 'Gurugram', customer_type: 'New' },
     { event_date: day(46), occasion_type: 'Wedding', country: 'India', lead_source: 'Website', next_followup_date: day(2), delivery_deadline: day(38), fabric_swatches_sent: 'Yes',
       delivery_address: 'Tower 5, DLF Park Place, Gurugram 122002', promised_ship_date: day(32), quote_amount: rupees(142000), currency: 'INR', quote_validity: day(10), quote_status: 'Sent', shipping_cost: rupees(0) },
-    [{ product_id: await product('VM', 'VM-SHW-007'), fields: { collar_style: 'Mandarin', garment_size: 'Custom', closure_type: 'Buttons', fit_type: 'Slim', monogram: 'A.K.', chest: 40, waist: 34, neck: 15.5 } }]);
+    [{ product_id: await product('VM', 'VM-SHW-007'), fields: { collar_style: 'Mandarin', garment_size: 'Custom', closure_type: 'Buttons', fit_type: 'Slim', monogram: 'A.K.', bust: 40, waist: 34, neck: 15.5 } }]);
   await walk('arjun', arjunK, ['Qualifying', 'Customising', 'Quoted']);
 
   await lead('arjun', 'VM', { phone: '+91 98111 90457', name: 'Rohan Gupta', city: 'Jaipur' },
@@ -161,7 +161,7 @@ export async function addSampleBook() {
   // won, ready to ship, balance still due: the balance gate stops the shipment
   const vikram = await lead('arjun', 'VM', { phone: '+91 98290 33718', name: 'Vikram Singh Rathore', city: 'Udaipur' },
     { event_date: day(15), occasion_type: 'Wedding', country: 'India', lead_source: 'Referral', fabric_swatches_sent: 'Yes', delivery_address: 'Haveli 9, Lake Pichola Road, Udaipur 313001', promised_ship_date: day(6), quote_amount: rupees(135000), currency: 'INR', quote_status: 'Accepted' },
-    [{ product_id: await product('VM', 'VM-ACH-003'), fields: { collar_style: 'Band', garment_size: 'L', fit_type: 'Regular', chest: 42, waist: 36 } }]);
+    [{ product_id: await product('VM', 'VM-ACH-003'), fields: { collar_style: 'Band', garment_size: 'L', fit_type: 'Regular', bust: 42, waist: 36 } }]);
   const vikramOrder = await win('arjun', vikram, 'Won', 50000, 'UPI-RATHORE-0730');
   await readyToShip('arjun', vikramOrder, 'Haveli 9, Lake Pichola Road, Udaipur 313001');
 

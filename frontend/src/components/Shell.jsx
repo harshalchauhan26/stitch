@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Sidebar from './Sidebar.jsx';
+import Dock from './Dock.jsx';
 import Topbar from './Topbar.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
@@ -30,11 +30,11 @@ export default function Shell({ children }) {
   useShortcuts(searchRef);
   return (
     <div className={`app st${dark ? ' dark' : ''}`}>
-      <Sidebar />
-      <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <div className="main" style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar searchRef={searchRef} />
         {children}
       </div>
+      <Dock />
     </div>
   );
 }

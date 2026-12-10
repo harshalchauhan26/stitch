@@ -1,4 +1,3 @@
-import logoUrl from '../assets/logo.png';
 // All icons from the design file, keyed by name. <Icon name="lock" small /> -> 12px variant.
 const P = {
   home: <><path d="M3 8.5 10 3l7 5.5V17H3z" /><path d="M8 17v-5h4v5" /></>,
@@ -20,6 +19,9 @@ const P = {
   x: <path d="M5 5l10 10M15 5 5 15" />,
   up: <path d="m6 12 4-4 4 4" />,
   down: <path d="m6 8 4 4 4-4" />,
+  sun: <><circle cx="10" cy="10" r="3.5" /><path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1 1M14.3 14.3l1 1M4.7 15.3l1-1M14.3 5.7l1-1" /></>,
+  live: <><circle cx="10" cy="10" r="2" /><path d="M6.5 6.5a5 5 0 0 0 0 7M13.5 6.5a5 5 0 0 1 0 7M4 4a8.5 8.5 0 0 0 0 12M16 4a8.5 8.5 0 0 1 0 12" /></>,
+  out: <><path d="M8 4H4.5v12H8" /><path d="M12 6.5 15.5 10 12 13.5M15.5 10H8" /></>,
 };
 
 export default function Icon({ name, small, className = '', style, ...rest }) {
@@ -30,6 +32,16 @@ export default function Icon({ name, small, className = '', style, ...rest }) {
   );
 }
 
+// Wordmark: a stitched arc in terracotta and the name in the display serif. The old green logo.png stays in assets.
 export function Logo({ height = 34 }) {
-  return <img src={logoUrl} alt="Stitch" style={{ height, width: 'auto', display: 'block' }} />;
+  return (
+    <span className="mark" style={{ fontSize: height * 0.86 }}>
+      <svg viewBox="0 0 40 40" aria-hidden="true" style={{ width: height, height }}>
+        <circle cx="20" cy="20" r="17" fill="none" stroke="#C76A48" strokeWidth="1.4" />
+        <path d="M8 24c6-10 18-10 24-2" fill="none" stroke="#C76A48" strokeWidth="1.6" strokeDasharray="1 4" strokeLinecap="round" />
+        <circle cx="31" cy="21" r="2.4" fill="#C76A48" />
+      </svg>
+      Stitch
+    </span>
+  );
 }
