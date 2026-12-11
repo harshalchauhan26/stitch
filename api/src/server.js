@@ -2,7 +2,7 @@ import './env.js';
 import { createApp } from './app.js';
 import { firstAdmin, loadConfig, productionProblems } from './config.js';
 import { connect } from './db.js';
-import { ensureSchema, Tenant } from './models/index.js';
+import { ensureCollections, ensureIndexes, Tenant } from './models/index.js';
 import { bootstrap } from './services/bootstrap.js';
 import { startMailWorker } from './services/mail.js';
 import { startWebhookWorker } from './services/webhooks.js';
@@ -16,7 +16,12 @@ const refuse = (problems) => { console.error(`Stitch API will not start:\n- ${pr
 if (productionProblems().length) refuse(productionProblems());
 
 await connect(config.mongoUri);
-await ensureSchema();
+await ensureCollections();
+// answer health checks first: an index build on a big collection must not keep the port closed (Render gives up after 15 min)
+createApp(config).listen(config.port, () => console.log(`Stitch API on http://localhost:${config.port}/api`));
+const t0 = Date.now();
+ensureIndexes(console.log).then(() => console.log(`indexes ready in ${Math.round((Date.now() - t0) / 1000)}s`))
+  .catch((e) => console.error('indexes:', e?.message ?? e));
 const first = firstAdmin();
 // ADMIN_EMAIL / ADMIN_PASSWORD only matter on the very first start, when there is no company yet
 if (first.problems.length && !await Tenant.exists({ slug: first.tenant.slug })) refuse(first.problems);
@@ -34,4 +39,3 @@ backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
 startAutoAccept();                                // every 15 min: save AI suggestions nobody reviewed within 3 hours
 startDailyAudit();                                 // every day: the AI quality audit over every chat (the admin "AI quality" page)
 startAutoReadSweep();                              // every 4 hours: read the chats the AI has not read yet, place waiting phone replies
-createApp(config).listen(config.port, () => console.log(`Stitch API on http://localhost:${config.port}/api`));
