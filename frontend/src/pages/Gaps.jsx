@@ -5,7 +5,7 @@ import { BrandSwitch } from '../components/PageHeader.jsx';
 import { Avatar, GlassPanel } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dueText } from '../lib/format.js';
+import { dueText, phone } from '../lib/format.js';
 import { BRAND_SIDE, openWhatsApp, who } from '../lib/inbox.js';
 
 const TABS = [['soon', 'Due soonest'], ['blocking', 'Blocking the next stage'], ['all', 'All']];
@@ -85,7 +85,7 @@ export default function Gaps() {
             <div className="fu-main">
               <Avatar name={w.name} label={w.label} size={40} />
               <span className="fu-who">
-                <span><b>{w.name}</b><span className="mut"> · {l.no} · {l.brand}</span></span>
+                <span><b>{w.name}</b><span className="mut"> · {[w.generic && phone(l.client?.phone), l.no, l.brand].filter(Boolean).join(' · ')}</span></span>
                 <span className={soon || gate ? 'od-soon' : 'mut'}>
                   {l.neededBy ? `Needed by ${dueText(l.neededBy)}` : 'No date yet'}{gate?.blocks ? ` · blocks moving to ${gate.blocks}` : ''}
                 </span>

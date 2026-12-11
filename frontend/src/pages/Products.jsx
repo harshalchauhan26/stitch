@@ -133,18 +133,27 @@ export default function Products() {
         </div>
       </header>
 
-      <div className="lbar">
+      {empty && (
+        <GlassPanel className="pr-empty">
+          <Icon name="tag" />
+          <b>Connect a brand website to import products</b>
+          <span className="mut">Stitch matches what customers ask about against this catalogue. Sync each brand's store, or add products by hand.</span>
+          {canEdit && <div className="pr-acts"><Button variant="primary" disabled={syncing} onClick={sync}>{syncing ? 'Syncing…' : 'Sync from website'}</Button><Button onClick={openAdd}>Add by hand</Button></div>}
+        </GlassPanel>
+      )}
+
+      {!empty && <div className="lbar">
         <div className="seg gp" role="tablist" aria-label="Brand">
           {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}
         </div>
-        {canEdit && <button type="button" className={`chip${inactive ? ' blu' : ''}`} onClick={() => setInactive((x) => !x)}>Switched off</button>}
+        {canEdit && <button type="button" className={`chip${inactive ? ' blu' : ''}`} aria-pressed={inactive} title="Switched-off products are kept but Stitch no longer matches chats against them" onClick={() => setInactive((x) => !x)}>{inactive ? 'Showing switched-off' : 'Show switched-off'}</button>}
         <span style={{ flexGrow: 1 }} />
         {cats.length > 0 && (
           <div className="bpills" role="group" aria-label="Type">
             {[null, ...cats].map((c) => <button key={c ?? 'all'} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c ? label(c) : 'All'}</button>)}
           </div>
         )}
-      </div>
+      </div>}
 
       {result && (
         <GlassPanel className="pr-box">
@@ -182,21 +191,14 @@ export default function Products() {
         </GlassPanel>
       )}
 
-      {empty ? (
-        <GlassPanel className="pr-empty">
-          <Icon name="tag" />
-          <b>Connect a brand website to import products</b>
-          <span className="mut">Stitch matches what customers ask about against this catalogue. Sync each brand's store, or add products by hand.</span>
-          {canEdit && <div className="pr-acts"><Button variant="primary" disabled={syncing} onClick={sync}>{syncing ? 'Syncing…' : 'Sync from website'}</Button><Button onClick={openAdd}>Add by hand</Button></div>}
-        </GlassPanel>
-      ) : (
+      {!empty && (
         <div className="pr-grid">
           {visible.map((p) => (
             <button key={p.id} type="button" className={`gp pr-card${p.active ? '' : ' off'}`} onClick={() => setOpen(p.id)}>
               <Photo p={p} />
               <b className="pr-name">{p.name}</b>
               <span className="pr-line"><span className="mut">{brandById(p.brand_id)?.name ?? '—'}</span><b>{p.base_price != null ? inr(p.base_price) : ''}</b></span>
-              <span className="pr-asked">{p.active ? asked(p.asked) : 'Switched off'}</span>
+              <span className="pr-asked" title={p.active ? undefined : 'Not matched against chats'}>{p.active ? asked(p.asked) : 'Switched off · not matched'}</span>
             </button>
           ))}
           {rows && visible.length === 0 && <span className="mut">No products match.</span>}

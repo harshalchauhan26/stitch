@@ -12,7 +12,6 @@ export function AppProvider({ children }) {
   const [me, setMe] = useState(null);                    // { user, teams, brands }
   const [brands, setBrands] = useState([]);              // full brand records (with lead_pipeline)
   const [auth, setAuth] = useState(getToken() ? 'checking' : 'out');
-  const [summary, setSummary] = useState({ leads: 0, orders: 0, gaps: 0 });
   const [toast, setToast] = useState(null);
   const timer = useRef();
 
@@ -26,15 +25,6 @@ export function AppProvider({ children }) {
   }, []);
   useEffect(() => { if (getToken()) loadMe(); }, [loadMe]);
 
-  const refreshSummary = useCallback(async () => {
-    if (auth !== 'in') return;
-    const b = brand === 'ALL' ? undefined : brand;
-    try {
-      const [l, o, g] = await Promise.all([api.leads({ brand: b, stage_type: 'open', limit: 1 }), api.orders({ brand: b, limit: 1 }), api.gaps({ brand: b })]);
-      setSummary({ leads: l.total, orders: o.total, gaps: g.length });
-    } catch { /* the badges just stay as they were */ }
-  }, [brand, auth]);
-  useEffect(() => { refreshSummary(); }, [refreshSummary]);
   useEffect(() => { localStorage.setItem('stitch.dark', dark ? '1' : '0'); }, [dark]);
 
   const login = async (email, password) => { await api.login(email, password); setBrand('ALL'); await loadMe(); };
@@ -43,8 +33,8 @@ export function AppProvider({ children }) {
 
   const value = useMemo(() => ({
     dark, toggleTheme: () => setDark((d) => !d), brand, setBrand, me, user: me?.user, brands, brandById, auth, login, logout,
-    summary, refreshSummary, reloadMe: loadMe, say,
-  }), [dark, brand, me, brands, brandById, auth, summary, refreshSummary, loadMe, say]); // eslint-disable-line react-hooks/exhaustive-deps
+    reloadMe: loadMe, say,
+  }), [dark, brand, me, brands, brandById, auth, loadMe, say]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Ctx.Provider value={value}>
       {children}

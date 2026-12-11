@@ -125,10 +125,10 @@ function BrandSetup({ brand, onSaved }) {
               {here.map((f) => (
                 <div key={f.key} style={{ display: 'grid', gridTemplateColumns: '1fr 120px 150px 190px 70px', gap: 8, alignItems: 'center', fontSize: 12, padding: '4px 0', borderTop: '1px solid var(--ln2)' }}>
                   <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    {f.label}{f.custom && <span className="chip blu" style={{ fontSize: 10, height: 18 }}>brand</span>}
-                    {f.computed && <span className="chip" style={{ fontSize: 10, height: 18 }} title="Filled in from payments, not typed">filled by Stitch</span>}
+                    {f.label}{f.custom && <span className="chip blu" style={{ fontSize: 11, height: 18 }}>brand</span>}
+                    {f.computed && <span className="chip" style={{ fontSize: 11, height: 18 }} title="Filled in from payments, not typed">filled by Stitch</span>}
                     {(admin || f.custom) && !f.computed && (
-                      <button type="button" className="btn gh sm" style={{ fontSize: 10, height: 18 }}
+                      <button type="button" className="btn gh sm" style={{ fontSize: 11, height: 18 }}
                         title={`Words customers use for ${f.label}. The AI reads them, and a value whose chat words name this field is moved here.${f.custom ? '' : ' Shared field: applies to every brand.'}`}
                         onClick={() => { const v = window.prompt(`Words customers use for ${f.label} (comma separated)`, (f.aliases ?? []).join(', ')); if (v != null) update(f.key, { aliases: v.split(',').map((x) => x.trim()).filter(Boolean) }, `Words for ${f.label} saved`); }}>
                         AI words{f.aliases?.length ? ` · ${f.aliases.length}` : ''}

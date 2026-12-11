@@ -29,7 +29,7 @@ function Entry({ e, fields, items, busy, onResolve }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, padding: 8, border: '1px solid var(--ln2)', borderRadius: 8 }}>
       <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span className="chip amb" style={{ fontSize: 10, height: 18 }}>{WHY[e.code] ?? e.code}</span>
+        <span className="chip amb" style={{ fontSize: 11, height: 18 }}>{WHY[e.code] ?? e.code}</span>
         {e.label && <b style={{ fontWeight: 600 }}>{e.label}</b>}
         {e.value != null && <span>{e.type === 'currency' && typeof e.value === 'number' ? `₹${toRupees(e.value)}` : String(e.value)}</span>}
       </span>

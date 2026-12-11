@@ -122,7 +122,7 @@ function ShipmentPanel({ s, o, openOrder }) {
 
 /** Dispatch: what is ready to pack, what is on the way and what arrived this week; the selected one on the right. */
 export default function Dispatches() {
-  const { brand, refreshSummary, say } = useApp();
+  const { brand, say } = useApp();
   const [orders, setOrders] = useState(null);
   const [ships, setShips] = useState([]);
   const [sel, setSel] = useState(null);
@@ -154,7 +154,7 @@ export default function Dispatches() {
   };
   const labels = rows.filter((r) => r.kind === 'pack' || r.kind === 'due');
   const newShipment = () => (cur?.o && ['Ready to ship', 'Dispatched'].includes(cur.o.stage) ? openOrder(cur.o.id) : say('Select an order that is Ready to ship'));
-  const changed = () => { load(); refreshSummary(); };
+  const changed = () => load();
 
   return (
     <div className="leads dsp">
@@ -169,6 +169,13 @@ export default function Dispatches() {
         </div>
       </header>
 
+      {orders && rows.length === 0 ? (
+        <GlassPanel className="empty-card">
+          <b>Nothing to ship yet</b>
+          <span className="mut">Orders show up here when they reach Ready to ship.</span>
+          <Button variant="primary" to="/orders">Go to orders</Button>
+        </GlassPanel>
+      ) : (
       <div className="dsp-grid">
         <GlassPanel className="ltbl dsp-tbl">
           <table>
@@ -188,13 +195,13 @@ export default function Dispatches() {
                   </tr>
                 );
               })}
-              {orders && rows.length === 0 && <tr><td colSpan={6} className="mut">Nothing to pack or on the way.</td></tr>}
             </tbody>
           </table>
         </GlassPanel>
         {cur && (cur.s ? <ShipmentPanel s={cur.s} o={cur.o} openOrder={() => openOrder(String(cur.s.order_id))} />
           : <ReadyPanel o={cur.o} onChanged={changed} openOrder={() => openOrder(cur.o.id)} />)}
       </div>
+      )}
 
       <WeekReport />
 
@@ -202,7 +209,7 @@ export default function Dispatches() {
       <div className="labels" aria-hidden="true">
         {labels.map(({ o }) => (
           <div key={o.id} className="label">
-            <b>{o.client.name ?? who(o.client).name}</b><span>{o.client.phone}</span>
+            <b>{who(o.client).name}</b><span>{o.client.phone}</span>
             <span>{o.ship_to ?? place(o)}</span><span>{place(o)}</span>
             <small>{o.order_no} · {o.brand_name} · {o.products.join(' + ')}</small>
           </div>

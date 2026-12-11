@@ -2,17 +2,23 @@ import { fullDate, inr, label as keyLabel, phone } from './format.js';
 
 // Shared by the Inbox and Home: who a customer is, the one status a chat shows, and what to ask for a missing field.
 
-// Country from the phone code, for a customer with no name yet. India is home: those show their number instead.
-const CODES = [['971', 'UAE', 'AE'], ['974', 'Qatar', 'QA'], ['966', 'Saudi Arabia', 'SA'], ['965', 'Kuwait', 'KW'], ['968', 'Oman', 'OM'], ['973', 'Bahrain', 'BH'],
+// Country from the phone code, for a customer with no name yet: "Customer · India" with IN in the avatar. The number
+// itself is never the main line (it goes on the line under it).
+const CODES = [['91', 'India', 'IN'], ['971', 'UAE', 'AE'], ['974', 'Qatar', 'QA'], ['966', 'Saudi Arabia', 'SA'], ['965', 'Kuwait', 'KW'], ['968', 'Oman', 'OM'], ['973', 'Bahrain', 'BH'],
   ['977', 'Nepal', 'NP'], ['880', 'Bangladesh', 'BD'], ['852', 'Hong Kong', 'HK'], ['94', 'Sri Lanka', 'LK'], ['65', 'Singapore', 'SG'], ['61', 'Australia', 'AU'],
   ['64', 'New Zealand', 'NZ'], ['60', 'Malaysia', 'MY'], ['44', 'UK', 'GB'], ['49', 'Germany', 'DE'], ['33', 'France', 'FR'], ['27', 'South Africa', 'ZA'], ['1', 'USA / Canada', 'US']];
-const countryOf = (p = '') => { const d = p.replace(/\D/g, ''); return d.startsWith('91') ? null : CODES.find(([c]) => d.startsWith(c)) ?? null; };
+const countryOf = (p = '') => { const d = String(p ?? '').replace(/\D/g, ''); return d ? CODES.find(([c]) => d.startsWith(c)) ?? null : null; };
+/**
+ * Who a customer is: their name (the client name, else the WhatsApp profile name, which is stored as the name), else
+ * "Customer · <city or country>". generic: no name yet, so show the number on the line under it. A profile with no name
+ * gives the number as the name: that counts as no name.
+ */
 export function who(client) {
-  if (client?.name) return { name: client.name };
+  if (client?.name && !/^[+\d\s()-]+$/.test(client.name)) return { name: client.name, generic: false };
   const c = countryOf(client?.phone);
-  if (client?.city) return { name: `Customer · ${client.city}`, label: c?.[2] };
-  if (c) return { name: `Customer · ${c[1]}`, label: c[2] };
-  return { name: phone(client?.phone) || 'Customer' };
+  if (client?.city) return { name: `Customer · ${client.city}`, label: c?.[2], generic: true };
+  if (c) return { name: `Customer · ${c[1]}`, label: c[2], generic: true };
+  return { name: 'Customer', generic: true };
 }
 
 /** The one status pill a chat shows; any status puts it under "Needs you". */

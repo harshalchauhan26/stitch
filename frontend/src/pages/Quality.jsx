@@ -73,6 +73,11 @@ export default function Quality() {
   const [busy, setBusy] = useState(false);
   const [moved, setMoved] = useState(() => new Set());
   const [kind, setKind] = useState(null);
+  // long lists under "Details for developers" show 10 rows until "Show all"
+  const [whole, setWhole] = useState(() => new Set());
+  const cap = (key, list) => (whole.has(key) ? list : list.slice(0, 10));
+  const more = (key, list) => (list.length > 10 && !whole.has(key)
+    ? <button type="button" className="btn sm gh q-more" onClick={() => setWhole((s) => new Set(s).add(key))}>Show all {list.length}</button> : null);
   const dev = useRef(null);
   const load = useCallback(() => api.qa().then(setD).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
@@ -231,8 +236,9 @@ export default function Quality() {
                   <details>
                     <summary className="mut" style={{ cursor: 'pointer' }}>Most frequent unmapped phrases ({x.unmapped_top.length}): add a field or an AI word in Settings for the frequent ones</summary>
                     <div className="tbl" style={{ marginTop: 6 }}>
-                      {x.unmapped_top.map((u) => <div key={u.label} className="r" style={{ gridTemplateColumns: '50px 1fr 2fr' }}><span className="m">{u.n}</span><span>{u.label}</span><span className="mut" style={{ fontSize: 12 }}>{u.example}</span></div>)}
+                      {cap('unmapped', x.unmapped_top).map((u) => <div key={u.label} className="r" style={{ gridTemplateColumns: '50px 1fr 2fr' }}><span className="m">{u.n}</span><span>{u.label}</span><span className="mut" style={{ fontSize: 12 }}>{u.example}</span></div>)}
                     </div>
+                    {more('unmapped', x.unmapped_top)}
                   </details>
                 )}
               </section>
@@ -240,7 +246,7 @@ export default function Quality() {
                 <section className="q-sec">
                   <div className="lbl">Words learned from your corrections · add one and the AI uses it for every chat</div>
                   <div className="tbl">
-                    {x.learned_words.filter((w) => !added.has(`${w.field}|${w.word}`)).map((w) => (
+                    {cap('words', x.learned_words.filter((w) => !added.has(`${w.field}|${w.word}`))).map((w) => (
                       <div key={`${w.field}|${w.word}`} className="r" style={{ gridTemplateColumns: '1fr 1fr 60px 2fr 120px' }}>
                         <span className="bd" style={{ justifySelf: 'start' }}>"{w.word}"</span><span>→ {w.label}</span><span className="m">{w.n}×</span>
                         <span className="mut" style={{ fontSize: 12 }}>{w.example}</span>
@@ -248,18 +254,19 @@ export default function Quality() {
                       </div>
                     ))}
                   </div>
+                  {more('words', x.learned_words.filter((w) => !added.has(`${w.field}|${w.word}`)))}
                 </section>
               )}
               <section className="q-sec" id="q-review">
                 <div className="lbl">Accepted values to check · {all.length} (Stitch never changes a person's value: Move it, Clear it, take the newest read's value, or Keep it)</div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button type="button" className={`chip ${!kind ? 'blu' : ''}`} onClick={() => setKind(null)}>All {all.length}</button>
-                  {Object.entries(KINDS).filter(([k]) => counts[k]).map(([k, l]) => <button key={k} type="button" className={`chip ${kind === k ? 'blu' : ''}`} onClick={() => setKind(k)}>{l} {counts[k]}</button>)}
+                  <button type="button" className={`chip ${!kind ? 'blu' : ''}`} aria-pressed={!kind} aria-label={`Show all ${all.length} values to check`} onClick={() => setKind(null)}>All {all.length}</button>
+                  {Object.entries(KINDS).filter(([k]) => counts[k]).map(([k, l]) => <button key={k} type="button" className={`chip ${kind === k ? 'blu' : ''}`} aria-pressed={kind === k} aria-label={`Show only ${l.toLowerCase()}: ${counts[k]}`} onClick={() => setKind(k)}>{l} {counts[k]}</button>)}
                 </div>
                 {review.length > 0 && (
                   <div className="tbl" style={{ overflowX: 'auto' }}>
                     <div className="r h" style={{ gridTemplateColumns: RG }}><span>Lead</span><span>Brand</span><span>Field</span><span>Value</span><span>Evidence</span><span>Why</span><span>Newest read</span><span>Accepted</span><span /></div>
-                    {review.map((r) => (
+                    {cap('review', review).map((r) => (
                       <div key={r.key} className="r" style={{ gridTemplateColumns: RG }}>
                         <Link to={`/leads/${r.lead_id}`} className="m" style={{ fontSize: 12 }}>{r.lead_no ?? 'lead'}</Link><span>{r.brand}</span><span>{r.label ?? r.field}</span>
                         <span className="m">{valueOf(r)}</span><Link to={`/chats/${r.conversation_id}`} style={{ fontSize: 12 }}>{r.evidence ?? '—'}</Link>
@@ -280,17 +287,19 @@ export default function Quality() {
                     ))}
                   </div>
                 )}
+                {more('review', review)}
               </section>
               <section className="q-sec">
                 <div className="lbl">History</div>
                 <div className="tbl">
                   <div className="r h" style={{ gridTemplateColumns: '1.4fr repeat(6, 1fr)' }}><span>Day</span><span>Chats</span><span>Stale</span><span>Dropped</span><span>Open exceptions</span><span>Measure recall %</span><span>Deadline recall %</span></div>
-                  {d.history.map((h) => (
+                  {cap('history', d.history).map((h) => (
                     <div key={h.created_at} className="r" style={{ gridTemplateColumns: '1.4fr repeat(6, 1fr)' }}>
                       <span>{fullDate(h.created_at)}</span>{['chats', 'stale', 'silent_drops', 'exceptions_open', 'measurement_recall', 'deadline_recall'].map((k) => <span key={k} className="m">{shown(h.totals?.[k])}</span>)}
                     </div>
                   ))}
                 </div>
+                {more('history', d.history)}
               </section>
             </div>
           </details>

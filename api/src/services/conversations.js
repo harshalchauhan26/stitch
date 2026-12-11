@@ -96,7 +96,9 @@ export async function uploadConversation(scope, body = {}) {
       { $match: { conversation_id: conv._id } },
       { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
     ]).session(session);
+    const m = await Message.findOne({ conversation_id: conv._id }).sort({ idx: -1 }).select('text media role').session(session).lean();
     await Conversation.updateOne({ _id: conv._id }, { $set: {
+      last_message: m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null,
       message_count: all[0]?.n ?? 0, customer_message_count: all[0]?.c ?? 0, first_msg_at: all[0]?.first ?? null, last_msg_at: all[0]?.last ?? null, last_customer_msg_at: all[0]?.lastC ?? null,
       ...(existing ? { file_name: fileName, content_hash: hash } : {}),
     } }, { session });

@@ -27,7 +27,7 @@ conversationsRouter.get('/conversations', async (req, res) => {
 });
 
 // The Inbox list (each chat with its last message, lead and status) and the Home summary; both read only (services/home.js)
-conversationsRouter.get('/inbox', async (req, res) => res.json(await listInbox(req.scope, { brand: req.query.brand, limit: req.query.limit })));
+conversationsRouter.get('/inbox', async (req, res) => res.json(await listInbox(req.scope, { brand: req.query.brand, limit: req.query.limit, skip: req.query.skip })));
 conversationsRouter.get('/home', async (req, res) => res.json(await homeView(req.scope, { brand: req.query.brand })));
 
 /** ?after=<idx>&limit=  pages through the messages in order */

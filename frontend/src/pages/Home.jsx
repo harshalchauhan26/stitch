@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader.jsx';
 import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { greeting, inr, plural } from '../lib/format.js';
+import { greeting, inr, phone, plural, productName, readable } from '../lib/format.js';
 import { ask, openWhatsApp, who } from '../lib/inbox.js';
 
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -21,7 +21,7 @@ const STATE = { at_risk: ['blocking', 'At risk'], on_track: ['ok', 'On track'], 
 
 /** Each needs-you row: the pill, the one-line reason and the one action. */
 function row(n) {
-  if (n.kind === 'reply') return { pill: ['reply', 'Needs a reply'], reason: n.reason, act: 'Reply', to: `/chats/${n.conversation_id}?reply=1` };
+  if (n.kind === 'reply') return { pill: ['reply', 'Needs a reply'], reason: readable(n.reason), act: 'Reply', to: `/chats/${n.conversation_id}?reply=1` };
   if (n.kind === 'details') return { pill: ['details', 'Details to add'], reason: 'New details from the chat to check', act: `Add ${plural(n.count, 'detail')}`, to: `/chats/${n.conversation_id}` };
   if (n.kind === 'payment') return { pill: ['ok', 'Payment'], reason: `Sent payment proof · ${inr(n.amount)}${n.record_no ? ` for ${n.record_no}` : ''}`, act: 'Confirm' };
   if (n.kind === 'visit') return { pill: ['ok', 'Store visit'], reason: 'Asked to visit the store', act: 'Open chat', to: `/chats/${n.conversation_id}` };
@@ -69,13 +69,14 @@ export default function Home() {
       <div className="home-grid">
         <GlassPanel>
           <div className="ph-h"><h2>Needs you now</h2><span style={{ flexGrow: 1 }} /><Button variant="ghost" small to="/chats">See all</Button></div>
+          <div className="home-list">
           {d.needs.map((n) => {
             const r = row(n); const c = who(n.client);
             return (
               <div key={`${n.kind}-${n.payment_id ?? n.conversation_id}`} className="need">
                 <Avatar name={c.name} label={c.label} />
                 <span className="need-t">
-                  <span><b>{c.name}</b> <span className="mut">· {brandName(n.brand_id)}</span></span>
+                  <span><b>{c.name}</b> <span className="mut">· {[c.generic && phone(n.client?.phone), brandName(n.brand_id)].filter(Boolean).join(' · ')}</span></span>
                   <span className="mut need-r">{r.reason}</span>
                 </span>
                 <Pill tone={r.pill[0]}>{r.pill[1]}</Pill>
@@ -84,20 +85,23 @@ export default function Home() {
             );
           })}
           {d.needs.length === 0 && <div className="need"><span /><Pill tone="ok" icon="check">Nothing waiting on you</Pill></div>}
+          </div>
         </GlassPanel>
         <GlassPanel>
           <div className="ph-h"><h2>Due this week</h2></div>
+          <div className="home-list">
           {d.due.map((x, i) => {
             const dt = day(x.date); const [tone, text] = STATE[x.state];
             return (
               <Link key={i} className="due" to={x.link}>
                 <span className="due-d"><small>{MON[dt.getMonth()].toUpperCase()}</small><b>{dt.getDate()}</b></span>
-                <span className="need-t"><b>{x.what}</b><span className="mut need-r">{who(x.client).name} · {brandName(x.brand_id)}</span></span>
+                <span className="need-t"><b className="due-t" title={`${productName(x.what)} · ${who(x.client).name}`}>{productName(x.what)} · {who(x.client).name}</b><span className="mut need-r">{brandName(x.brand_id)}</span></span>
                 <Pill tone={tone}>{text}</Pill>
               </Link>
             );
           })}
           {d.due.length === 0 && <div className="due"><span /><span className="mut">Nothing due in the next 7 days</span></div>}
+          </div>
         </GlassPanel>
       </div>
     </div>

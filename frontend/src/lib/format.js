@@ -24,6 +24,10 @@ export const ago = (ts) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 export const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// a product name the chat reading took from a link ends in "(link)": shown as a small link icon instead
+const LINKED = /\s*\((?:from\s+)?link\)\s*$/i;
+export const productName = (n) => String(n ?? '').replace(LINKED, '');
+export const fromLink = (n) => LINKED.test(String(n ?? ''));
 export const label = (k) => String(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 export const ROLE_LABEL = { admin: 'Admin', pod_lead: 'Pod lead', sales: 'Sales associate', ops: 'Ops', qc: 'QC' };
 
@@ -39,3 +43,15 @@ export const phone = (e164) => {
 export const daysTo = (iso) => { if (!iso) return null; const [y, m, d] = iso.slice(0, 10).split('-').map(Number); const t = new Date(); return Math.round((new Date(y, m - 1, d) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5); };
 export const dueText = (iso) => { const n = daysTo(iso); if (n === null) return ''; if (n === 0) return 'Today'; if (n === 1) return 'Tomorrow'; const [, m, d] = iso.slice(0, 10).split('-').map(Number); return `${d} ${MON[m - 1]}`; };
 export const orderNo = (o) => { const m = String(o.order_no ?? '').match(/(\d+)$/); return m ? `#${m[1]}` : o.order_no; };
+
+// emoji-only messages in words
+const EMOJI = { '👍': 'Thumbs up', '🙏': 'Folded hands', '❤': 'Heart', '😊': 'Smile', '🙂': 'Smile', '😂': 'Laughing', '👌': 'OK hand', '🔥': 'Fire', '😍': 'Heart eyes', '✅': 'Check mark', '👏': 'Clapping', '🎉': 'Party', '😀': 'Grin', '🤩': 'Star eyes', '💯': 'Hundred', '😘': 'Kiss', '🥰': 'Hearts', '👋': 'Wave' };
+const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\uFE0F|\u200D|\s)+$/u;
+/** A message as one readable line: a photo with no caption is "Image", an emoji-only message is in words ("Thumbs up"). */
+export function readable(text, type) {
+  const t = String(text ?? '').trim();
+  if (!t) return type ? type[0].toUpperCase() + type.slice(1) : 'Message';             // a photo, voice note… with no caption
+  if (!ONLY_EMOJI.test(t) || !/\p{Extended_Pictographic}/u.test(t)) return t;
+  const names = [...new Set([...t.replace(/[\uFE0F\u200D\s]|\p{Emoji_Modifier}/gu, '')].map((c) => EMOJI[c] ?? 'Emoji'))];
+  return names.join(', ');
+}

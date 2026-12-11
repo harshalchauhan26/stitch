@@ -73,7 +73,7 @@ leadsRouter.get('/leads', async (req, res) => {
     filter.$or = [{ lead_no: rx }, { client_id: { $in: clients.map((c) => c._id) } }];
   }
   const limit = int(q.limit, 'limit', { min: 1, max: 200 }) ?? 50, skip = int(q.skip, 'skip', { min: 0 }) ?? 0;
-  const [total, leads] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ updated_at: -1 }).skip(skip).limit(limit).lean()]);
+  const [total, leads] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ updated_at: -1, _id: -1 }).skip(skip).limit(limit).lean()]);
   const [clients, users, brands] = await Promise.all([
     Client.find({ _id: { $in: leads.map((l) => l.client_id) } }).select('name phone_e164 city').lean(),
     User.find({ _id: { $in: leads.map((l) => l.owner_id) } }).select('name initials').lean(),

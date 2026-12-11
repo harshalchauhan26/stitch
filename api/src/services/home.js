@@ -18,12 +18,12 @@ function brandFilter(scope, brand) {
  * Each chat with its customer, last message, whether the customer is waiting for a reply, the linked lead (open first)
  * and how many chat details wait to be added.
  */
-export async function listInbox(scope, { brand, limit } = {}) {
+export async function listInbox(scope, { brand, limit, skip } = {}) {
   const { tenantId } = scope;
   const bf = brandFilter(scope, brand);
   if (!bf.ok) return [];
-  const convs = await Conversation.find({ tenant_id: tenantId, ...bf.f }).sort({ last_msg_at: -1 })
-    .limit(int(limit, 'limit', { min: 1, max: 200 }) ?? 100).lean();
+  const convs = await Conversation.find({ tenant_id: tenantId, ...bf.f }).sort({ last_msg_at: -1, _id: -1 })
+    .skip(int(skip, 'skip', { min: 0 }) ?? 0).limit(int(limit, 'limit', { min: 1, max: 200 }) ?? 100).lean();
   const convIds = convs.map((c) => c._id);
   const [clients, leads, pending, lasts] = await Promise.all([
     Client.find({ _id: { $in: convs.map((c) => c.client_id) } }).select('name phone_e164 city country').lean(),
@@ -31,8 +31,14 @@ export async function listInbox(scope, { brand, limit } = {}) {
       .select('lead_no stage stage_type open_gap_count blocking_gap_count fields.store_visit fields.event_date').lean(),
     Extraction.aggregate([{ $match: { tenant_id: tenantId, conversation_id: { $in: convIds } } }, { $unwind: '$suggestions' },
       { $match: { 'suggestions.status': 'pending' } }, { $group: { _id: '$conversation_id', n: { $sum: 1 } } }]),
-    // ponytail: one indexed lookup per chat (100 by default); store the last message on the conversation if the list grows
-    Promise.all(convs.map((c) => Message.findOne({ conversation_id: c._id }).sort({ idx: -1 }).select('text media role').lean())),
+    // the last message is stored on the chat; only chats stored before that are looked up (once: the answer is saved)
+    Promise.all(convs.map(async (c) => {
+      if (c.last_message !== undefined) return c.last_message;
+      const m = await Message.findOne({ conversation_id: c._id }).sort({ idx: -1 }).select('text media role').lean();
+      const last = m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null;
+      await Conversation.updateOne({ _id: c._id, last_message: { $exists: false } }, { $set: { last_message: last } });
+      return last;
+    })),
   ]);
   const client = byId(clients), lead = byId(leads);
   const waiting = new Map(pending.map((p) => [String(p._id), p.n]));
@@ -81,9 +87,9 @@ export async function homeView(scope, { brand } = {}) {
       .sort({ updated_at: 1 }).limit(20).lean(),
     Order.countDocuments({ tenant_id: tenantId, ...bf.f, stage: 'Ready to ship' }),
     Lead.find({ tenant_id: tenantId, ...bf.f, stage_type: 'open', $or: ['event_date', 'appointment_date', 'return_date'].map((f) => ({ [`fields.${f}`]: { $gte: today, $lte: end } })) })
-      .select('lead_no stage brand_id client_id fields items.product items.removed_at').lean(),
+      .select('lead_no stage brand_id client_id fields items.product items.removed_at blocking_gap_count').lean(),
     Order.find({ tenant_id: tenantId, ...bf.f, stage: { $nin: ['Dispatched', 'Delivered'] }, $or: [{ 'dates.promised_ship_date': { $gte: today, $lte: end } }, { 'dates.event_date': { $gte: today, $lte: end } }] })
-      .select('order_no stage brand_id client_id dates fields').lean(),
+      .select('order_no stage brand_id client_id dates fields blocking_gap_count').lean(),
     Dispatch.find({ tenant_id: tenantId, ...bf.f, status: { $in: ['scheduled', 'picked_up', 'in_transit'] }, $or: [{ dispatch_date: { $gte: today, $lte: end } }, { expected_delivery: { $gte: today, $lte: end } }] }).lean(),
     Brand.find({ tenant_id: tenantId }).select('lead_pipeline').lean(),
   ]);
@@ -91,7 +97,7 @@ export async function homeView(scope, { brand } = {}) {
   // ---- needs you now
   const needs = [];
   const at = (r) => new Date(r.last_msg_at ?? 0).getTime();
-  for (const r of [...rows].filter((x) => x.needs_reply).sort((a, b) => at(a) - at(b))) needs.push({ kind: 'reply', ...rowRef(r), reason: r.last?.text || (r.last?.media ? `‹${r.last.media}›` : 'Sent a message') });
+  for (const r of [...rows].filter((x) => x.needs_reply).sort((a, b) => at(a) - at(b))) needs.push({ kind: 'reply', ...rowRef(r), reason: r.last?.text || (r.last?.media ? r.last.media[0].toUpperCase() + r.last.media.slice(1) : 'Sent a message') });
   const payClients = byId(await Client.find({ _id: { $in: payments.map((p) => p.client_id) } }).select('name phone_e164 city country').lean());
   const payOrders = byId(await Order.find({ _id: { $in: payments.map((p) => p.order_id).filter(Boolean) } }).select('order_no').lean());
   const payLeads = byId(await Lead.find({ _id: { $in: payments.map((p) => p.lead_id) } }).select('lead_no').lean());
@@ -130,16 +136,18 @@ export async function homeView(scope, { brand } = {}) {
     if (inWindow(f.appointment_date, today, end)) push(f.appointment_date, f.store_visit ? 'Store try-on' : 'Appointment', l, 'waiting', `/leads/${l._id}`);
     if (inWindow(f.return_date, today, end)) push(f.return_date, 'Garment return pick-up', l, 'waiting', `/leads/${l._id}`);
     if (inWindow(f.event_date, today, end)) {
+      // at risk: 2 days or less AND (not yet at the payment stage OR required details missing); at the payment stage it waits on the customer
       const pipe = pipelines.get(String(l.brand_id))?.lead_pipeline ?? [];
-      const risky = daysTo(f.event_date) <= 2 && pipe.findIndex((s) => s.name === l.stage) < paymentStageIdx(pipe);
-      push(f.event_date, `${f.occasion_type ?? 'Event'}${product ? ` · ${product}` : ''}`, l, risky ? 'at_risk' : 'on_track', `/leads/${l._id}`);
+      const at = pipe.findIndex((s) => s.name === l.stage), pay = paymentStageIdx(pipe);
+      const state = daysTo(f.event_date) <= 2 && (at < pay || l.blocking_gap_count > 0) ? 'at_risk' : at === pay ? 'waiting' : 'on_track';
+      push(f.event_date, product ?? f.occasion_type ?? 'Order', l, state, `/leads/${l._id}`);
     }
   }
   const scheduled = new Set(dispatches.map((d) => String(d.order_id)));
   for (const o of orders) {
     const d = o.dates ?? {};
     if (inWindow(d.promised_ship_date, today, end) && !scheduled.has(String(o._id))) push(d.promised_ship_date, `Ship order ${o.order_no}`, o, daysTo(d.promised_ship_date) <= 2 && before(o.stage, 'Ready to ship') ? 'at_risk' : 'on_track', `/orders/${o._id}`);
-    if (inWindow(d.event_date, today, end)) push(d.event_date, `${o.fields?.occasion_type ?? 'Event'} outfit delivery`, o, daysTo(d.event_date) <= 2 ? 'at_risk' : 'on_track', `/orders/${o._id}`);
+    if (inWindow(d.event_date, today, end)) push(d.event_date, `Deliver order ${o.order_no}`, o, daysTo(d.event_date) <= 2 && (before(o.stage, 'Ready to ship') || o.blocking_gap_count > 0) ? 'at_risk' : 'on_track', `/orders/${o._id}`);
   }
   for (const d of dispatches) {
     const o = dispOrders.get(String(d.order_id));
@@ -151,7 +159,7 @@ export async function homeView(scope, { brand } = {}) {
   return {
     counts: { reply: rows.filter((r) => r.needs_reply).length, details: rows.reduce((n, r) => n + r.pending, 0), due: due.length, ready },
     needs: needs.slice(0, 6),
-    due: due.slice(0, 8),
+    due: due.slice(0, 20),
   };
 }
 

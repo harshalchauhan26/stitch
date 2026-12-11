@@ -5,6 +5,7 @@ import Menu from './Menu.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { phone } from '../lib/format.js';
+import { who } from '../lib/inbox.js';
 
 export function BrandSwitch() {
   const { brand, setBrand, brands } = useApp();
@@ -35,7 +36,7 @@ export function SearchBox() {
         <div className="sres">
           {results.map((r) => (
             <a key={r.id} href={`/leads/${r.id}`} onClick={(e) => { e.preventDefault(); setQ(''); nav(`/leads/${r.id}`); }}>
-              <span className="bd">{r.brand.code}</span><span style={{ fontWeight: 500 }}>{r.client.name || phone(r.client.phone)}</span>
+              <span className="bd">{r.brand.code}</span><span style={{ fontWeight: 500 }}>{who(r.client).name}</span><span className="mut">{phone(r.client.phone)}</span>
               <span className="mut" style={{ fontSize: 12 }}>{r.lead_no} · {r.stage}</span>
             </a>
           ))}

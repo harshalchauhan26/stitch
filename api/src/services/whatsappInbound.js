@@ -210,7 +210,9 @@ async function refreshCounts(conversationId) {
     { $match: { conversation_id: conversationId } },
     { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
   ]);
-  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null, last_customer_msg_at: a?.lastC ?? null } });
+  const m = await Message.findOne({ conversation_id: conversationId }).sort({ idx: -1 }).select('text media role').lean();
+  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null, last_customer_msg_at: a?.lastC ?? null,
+    last_message: m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null } });
 }
 
 const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };

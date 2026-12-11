@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import logoUrl from '../assets/logo.png';
 import { Avatar } from './ui.jsx';
@@ -42,7 +42,7 @@ export default function Sidebar() {
 
   return (
     <nav className="sb gp" aria-label="Main">
-      <span className="sb-logo"><img src={logoUrl} alt="Stitch" /></span>
+      <Link to="/" className="sb-logo" title="Home"><img src={logoUrl} alt="Stitch, go to Home" /></Link>
       {ITEMS.map(([to, icon, label, cls]) => (
         <NavLink key={to} to={to} className={`${on(to) ? 'on' : ''} ${cls ?? ''}`.trim()} aria-current={on(to) ? 'page' : undefined}>
           <Icon name={icon} /><span>{label}</span>

@@ -3,7 +3,7 @@ import Icon from '../lib/Icon.jsx';
 import { inr, toPaise, toRupees } from '../lib/format.js';
 
 const LEVEL = { blocking: ['red', 'Blocking'], needed: ['amb', 'Needed'], optional: [null, 'Optional'] };
-export const LevelChip = ({ level }) => (LEVEL[level] ? <span className={`chip ${LEVEL[level][0] || ''}`} style={{ fontSize: 10, height: 18 }}>{LEVEL[level][1]}</span> : null);
+export const LevelChip = ({ level }) => (LEVEL[level] ? <span className={`chip ${LEVEL[level][0] || ''}`} style={{ fontSize: 11, height: 18 }}>{LEVEL[level][1]}</span> : null);
 
 /** The value as the API wants it, from what was typed: null clears the field, NaN means "not a valid amount". */
 export function fromInput(def, raw) {

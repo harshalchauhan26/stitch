@@ -60,7 +60,7 @@ function activity(e, labels, types) {
 export default function OrderPage() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { say, user, refreshSummary } = useApp();
+  const { say, user } = useApp();
   const canOverride = ['admin', 'pod_lead'].includes(user?.role);
   const [d, setD] = useState(null);
   const [error, setError] = useState(null);
@@ -91,7 +91,7 @@ export default function OrderPage() {
   useEffect(() => { api.users().then(setUsers).catch(() => {}); }, []);
   useEffect(() => { if (d?.brand?.id) api.products(d.brand.id).then(setProducts).catch(() => {}); }, [d?.brand?.id]);
 
-  const changed = () => { refreshSummary(); api.leadEvents(id).then(setEvents).catch(() => {}); };
+  const changed = () => { api.leadEvents(id).then(setEvents).catch(() => {}); };
   const { local, undo, decide, doUndo } = useChatDecide({ run, setRun, reloadLead: load, onChanged: changed });
 
   const fail = async (e) => {
@@ -103,7 +103,7 @@ export default function OrderPage() {
     try { const r = await api.updateLead(id, { version: d.version, ...body }); setD(r); changed(); if (msg) say(msg); return true; }
     catch (e) { await fail(e); return false; }
   };
-  const after = async (msg) => { await load(); await loadSide(); refreshSummary(); if (msg) say(msg); };
+  const after = async (msg) => { await load(); await loadSide(); if (msg) say(msg); };
 
   const conv = chats[0];
   const msgText = (s) => chats.flatMap((c) => c.messages).find((m) => m.id === s.source_message_id)?.text || s.evidence || '';

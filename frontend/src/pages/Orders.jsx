@@ -3,10 +3,10 @@ import { useNavigate, useParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import OrderDrawer, { ORDER_STAGES } from '../components/OrderDrawer.jsx';
 import { BrandSwitch } from '../components/PageHeader.jsx';
-import { GlassPanel, Pill } from '../components/ui.jsx';
+import { Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { daysTo, dueText, orderNo as num } from '../lib/format.js';
+import { daysTo, dueText, orderNo as num, productName } from '../lib/format.js';
 import { who } from '../lib/inbox.js';
 
 const TABS = [['board', 'Board'], ['list', 'List'], ['week', 'Due this week']];
@@ -21,7 +21,7 @@ const soon = (o) => !SHIPPED.includes(o.stage) && daysTo(o.due) !== null && days
 export default function Orders() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { brand, refreshSummary, say } = useApp();
+  const { brand, say } = useApp();
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('board');
@@ -44,7 +44,7 @@ export default function Orders() {
     const o = rows.find((x) => x.id === orderId);
     if (!o || o.stage === stage) return;
     if (stage === 'Dispatched') { say('Open the order and create the shipment: that moves it to Dispatched'); nav(`/orders/${orderId}`); return; }
-    try { await api.moveOrder(orderId, { version: o.version, to: stage }); say(`${o.order_no} moved to ${stage}`); load(); refreshSummary(); }
+    try { await api.moveOrder(orderId, { version: o.version, to: stage }); say(`${o.order_no} moved to ${stage}`); load(); }
     catch (e) {
       if (e.code === 'blocked') { say(`Can't move to ${stage} yet: ${e.blockers.map((b) => b.label).join(', ')}`); nav(`/orders/${orderId}`); }
       else if (/reason/.test(e.message)) { const reason = window.prompt(`${e.message}\n\nReason:`); if (reason) { await api.moveOrder(orderId, { version: o.version, to: stage, reason }).catch((x) => say(x.message)); load(); } }
@@ -96,8 +96,15 @@ export default function Orders() {
         </div>
       </div>
 
-      {tab === 'board' && (
-        <div className="oboard" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(150px, 1fr))` }}>
+      {rows && rows.length === 0 && (
+        <GlassPanel className="empty-card">
+          <b>No orders yet</b>
+          <span className="mut">Orders start when a lead is won.</span>
+          <Button variant="primary" to="/leads">Go to leads</Button>
+        </GlassPanel>
+      )}
+      {tab === 'board' && rows?.length > 0 && (
+        <div className="oboard" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(150px, auto))` }}>
           {stages.map((stage) => {
             const cards = visible.filter((o) => o.stage === stage);
             return (
@@ -109,7 +116,7 @@ export default function Orders() {
                   <article key={o.id} className={`ocard${o.id === id ? ' sel' : ''}`} draggable tabIndex={0}
                     onDragStart={(e) => e.dataTransfer.setData('text/plain', o.id)} onClick={() => open(o)} onKeyDown={(e) => e.key === 'Enter' && open(o)}>
                     <span className="ocard-top"><span className="mut ocard-no" title={o.order_no}>{num(o)} · {o.brand_name ?? o.brand}</span>{o.due && <b className={soon(o) ? 'od-soon' : ''}>{dueText(o.due)}</b>}</span>
-                    <b className="ocard-p">{o.products.join(' + ') || 'Order'}</b>
+                    <b className="ocard-p">{o.products.map(productName).join(' + ') || 'Order'}</b>
                     <span className="mut">{who(o.client).name}</span>
                     {flag(o) && <Pill tone="reply">{flag(o)}</Pill>}
                   </article>
@@ -120,9 +127,9 @@ export default function Orders() {
           })}
         </div>
       )}
-      {tab === 'list' && table(visible, 'No orders here.')}
-      {tab === 'week' && table(week, 'Nothing is due in the next 7 days.')}
-      {id && <OrderDrawer id={id} onClose={() => nav('/orders')} onChanged={() => { load(); refreshSummary(); }} />}
+      {tab === 'list' && rows?.length > 0 && table(visible, 'No orders here.')}
+      {tab === 'week' && rows?.length > 0 && table(week, 'Nothing is due in the next 7 days.')}
+      {id && <OrderDrawer id={id} onClose={() => nav('/orders')} onChanged={() => { load(); }} />}
     </div>
   );
 }

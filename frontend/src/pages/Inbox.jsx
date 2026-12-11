@@ -2,10 +2,11 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
-import { Avatar, Button, FieldRow, GlassPanel, Pill } from '../components/ui.jsx';
+import { Avatar, Button, FieldRow, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
+import { loadPages } from '../lib/pages.js';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { ago, label as keyLabel, phone, plural } from '../lib/format.js';
+import { ago, fullDate, label as keyLabel, phone, plural, productName, readable } from '../lib/format.js';
 import { BRAND_SIDE, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
 
@@ -75,46 +76,65 @@ function Thread({ conv }) {
 }
 
 // ---------------------------------------------------------------- reading a chat that has no lead yet
-function ReadChat({ convId, onRead, again }) {
+function ReadChat({ convId, client, onRead, again }) {
   const { say } = useApp();
-  const [leads, setLeads] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [target, setTarget] = useState('new');
-  const [owner, setOwner] = useState('');
+  const [leads, setLeads] = useState([]);              // this customer's open leads with this brand
+  const [picking, setPicking] = useState(false);       // "Add to an existing lead…" search open
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  useEffect(() => { api.chatLeads(convId).then(setLeads).catch(() => {}); }, [convId]);
   useEffect(() => {
-    api.chatLeads(convId).then((l) => { setLeads(l); setTarget(l[0]?.id ?? 'new'); }).catch(() => {});
-    if (!again) api.users().then(setUsers).catch(() => {});
-  }, [convId, again]);
-  const go = async (confirm = false) => {
+    if (!picking || q.trim().length < 2) { setFound(null); return undefined; }
+    const t = setTimeout(() => api.leads({ q: q.trim(), stage_type: 'open', limit: 8 }).then((r) => setFound(r.leads)).catch(() => setFound([])), 250);
+    return () => clearTimeout(t);
+  }, [picking, q]);
+  // owner is left out, so a new lead is mine
+  const go = async (body) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api.extract(convId, target === 'new' ? { create_lead: true, owner_id: owner || undefined, confirm_new_purchase: confirm || undefined } : { lead_id: target });
+      const r = await api.extract(convId, body);
       say(r.lead.created ? `${r.lead.lead_no} started from this chat` : 'Chat read');
       onRead(r);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  if (again) return <Button variant="ghost" small disabled={busy} onClick={() => go()}>{busy ? 'Reading…' : 'Read this chat again'}</Button>;
+  const create = (confirm = false) => go({ create_lead: true, confirm_new_purchase: confirm || undefined });
+  if (again) return <Button variant="ghost" small disabled={busy} onClick={() => go(leads[0] ? { lead_id: leads[0].id } : { create_lead: true })}>{busy ? 'Reading…' : 'Read this chat again'}</Button>;
+  const w = who(client), open = leads[0];
+  const pick = (l) => (
+    <button key={l.id} type="button" className="rc-pick" disabled={busy} onClick={() => go({ lead_id: l.id })}>
+      <b>{l.lead_no}</b><span className="mut">{[l.client?.name, l.stage, l.products?.map(productName).join(', ')].filter(Boolean).join(' · ')}</span>
+    </button>
+  );
   return (
-    <GlassPanel inner style={{ padding: 14, display: 'grid', gap: 8 }}>
-      <b style={{ fontWeight: 600 }}>Not linked to a lead yet</b>
-      <span className="mut" style={{ fontSize: 13 }}>Read this chat to start a lead (or fill one) from it. Nothing is saved until you add it.</span>
-      <select className="inp" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Which lead to fill">
-        <option value="new">Start a new lead</option>
-        {leads.map((l) => <option key={l.id} value={l.id}>Fill {l.lead_no} · {l.stage}{l.products.length ? ` · ${l.products.join(', ')}` : ''}</option>)}
-      </select>
-      {target === 'new' && (
-        <select className="inp" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Owner">
-          <option value="">Owner: me</option>{users.filter((u) => u.active !== false).map((u) => <option key={u.id} value={u.id}>Owner: {u.name}</option>)}
-        </select>
-      )}
-      <Button variant="primary" disabled={busy} onClick={() => go()}>{busy ? 'Reading…' : 'Read chat'}</Button>
+    <GlassPanel inner className="rc">
+      <b style={{ fontWeight: 600, fontSize: 15 }}>Not linked to a lead yet</b>
+      <span className="mut" style={{ fontSize: 13 }}>Stitch reads the chat and fills the lead. Nothing is saved until you add it.</span>
+      <div>
+        <FieldRow label="Customer">{w.name}</FieldRow>
+        {client?.phone && <FieldRow label="Phone">{phone(client.phone)}</FieldRow>}
+        <FieldRow label="Product" empty={!open?.products?.length}>{open?.products?.length ? open.products.map(productName).join(', ') : 'Filled in from the chat'}</FieldRow>
+        <FieldRow label="Needed by" empty={!open?.event_date}>{open?.event_date ? fullDate(open.event_date) : 'Filled in from the chat'}</FieldRow>
+        <FieldRow label="Owner">Me</FieldRow>
+      </div>
+      <Button variant="primary" disabled={busy} onClick={() => create()}>{busy ? 'Reading…' : 'Create lead from this chat'}</Button>
+      {!picking
+        ? <Button variant="ghost" disabled={busy} onClick={() => setPicking(true)}>Add to an existing lead…</Button>
+        : (
+          <div className="rc-find">
+            <input className="inp" autoFocus placeholder="Search name, phone or lead no." aria-label="Search leads" value={q} onChange={(e) => setQ(e.target.value)} />
+            {!q.trim() && leads.map(pick)}
+            {found?.map(pick)}
+            {found?.length === 0 && <span className="mut" style={{ fontSize: 13 }}>No open lead matches.</span>}
+            {!q.trim() && !leads.length && <span className="mut" style={{ fontSize: 13 }}>This customer has no open lead. Search for one.</span>}
+          </div>
+        )}
       {err && <span className="err-t" style={{ fontSize: 12 }}>{err.message}</span>}
       {err?.code === 'open_lead_exists' && (
         <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button small onClick={() => { setTarget(err.lead_id); setErr(null); }}>Fill {err.lead_no} instead</Button>
-          <Button small onClick={() => go(true)}>It's a separate purchase</Button>
+          <Button small onClick={() => go({ lead_id: err.lead_id })}>Fill {err.lead_no} instead</Button>
+          <Button small onClick={() => create(true)}>It's a separate purchase</Button>
         </span>
       )}
     </GlassPanel>
@@ -124,7 +144,7 @@ function ReadChat({ convId, onRead, again }) {
 // ---------------------------------------------------------------- order panel
 const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No response', 'Other'];
 
-function OrderPanel({ conv, lead, run, setRun, reloadLead, onRead, onChanged, onAsk }) {
+function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onChanged, onAsk }) {
   const { say } = useApp();
   const [focus, setFocus] = useState(null);                 // the suggestion Y / N act on
   const [stage, setStage] = useState(null);                 // a stage move in flight, shown at once
@@ -170,7 +190,7 @@ function OrderPanel({ conv, lead, run, setRun, reloadLead, onRead, onChanged, on
   if (!conv) return <GlassPanel className="ib-panel" />;
   if (!lead) return (
     <GlassPanel className="ib-panel">
-      <div className="ib-pbody">{conv.lead_ids?.length ? <span className="mut">Loading…</span> : <ReadChat convId={conv.id} onRead={onRead} />}</div>
+      <div className="ib-pbody">{conv.lead_ids?.length ? <span className="mut">Loading…</span> : <ReadChat convId={conv.id} client={client} onRead={onRead} />}</div>
     </GlassPanel>
   );
 
@@ -307,7 +327,7 @@ function ChatView({ id, row, replyRef, focusReply, onChanged, onBack }) {
           </div>
         </form>
       </GlassPanel>
-      <OrderPanel conv={conv} lead={lead} run={run} setRun={setRun} reloadLead={reloadLead} onRead={onRead} onChanged={onChanged} onAsk={fill} />
+      <OrderPanel conv={conv} client={row?.client} lead={lead} run={run} setRun={setRun} reloadLead={reloadLead} onRead={onRead} onChanged={onChanged} onAsk={fill} />
     </>
   );
 }
@@ -325,8 +345,14 @@ export default function Inbox() {
   const [params, setParams] = useSearchParams();
   const show = SHOW[params.get('show')] ? params.get('show') : null;   // from a Home tile
   const replyRef = useRef(null);
-  const load = useCallback(() => api.inbox({ limit: 150 }).then(setRows).catch((e) => say(e.message)), [say]);
-  useEffect(() => { load(); }, [load]);
+  // the first 50 chats show at once, the rest follow; a refresh keeps the current list on screen until the new one is in
+  const cancel = useRef(null), has = useRef(false);
+  const load = useCallback(() => {
+    cancel.current?.();
+    cancel.current = loadPages(({ skip, limit }) => api.inbox({ skip, limit }), (r) => { setRows(r); has.current = true; },
+      { size: 200, keep: has.current, onError: (e) => say(e.message) });
+  }, [say]);
+  useEffect(() => { load(); return () => cancel.current?.(); }, [load]);
 
   const needs = (rows ?? []).filter(status);
   const term = q.trim().toLowerCase(), digits = term.replace(/\D/g, '');
@@ -334,6 +360,11 @@ export default function Inbox() {
     || who(r.client).name.toLowerCase().includes(term) || (digits.length >= 3 && (r.client?.phone ?? '').includes(digits))
     || (r.lead?.lead_no ?? '').toLowerCase().includes(term));
   const row = rows?.find((r) => r.id === id);
+  const go = (r) => nav(`/chats/${r.id}${show ? `?show=${show}` : ''}`);
+  // on a wide screen the middle would sit empty: open the first chat in the current tab
+  useEffect(() => {
+    if (!id && rows && list[0] && window.matchMedia('(min-width: 901px)').matches) nav(`/chats/${list[0].id}${show ? `?show=${show}` : ''}`, { replace: true });
+  }, [id, rows, tab, show]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // J / K = next / previous chat in the list, R = write a reply
   useEffect(() => {
@@ -369,16 +400,17 @@ export default function Inbox() {
         </div>
         {show && <div style={{ padding: '0 16px 6px' }}><button type="button" className="chip blu" onClick={() => setParams({})} aria-label={`Stop showing only: ${SHOW[show].label}`}>{SHOW[show].label}<Icon name="x" small /></button></div>}
         <div className="ib-rows">
-          {!rows && <span className="mut" style={{ padding: 12 }}>Loading…</span>}
+          {!rows && <Skeleton rows={8} avatar />}
           {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
           {list.map((r) => {
             const w = who(r.client), st = status(r), b = brandById(r.brand_id);
             return (
-              <button key={r.id} type="button" className="mrow" aria-current={r.id === id} onClick={() => nav(`/chats/${r.id}${show ? `?show=${show}` : ''}`)}>
+              <button key={r.id} type="button" className="mrow" aria-current={r.id === id} onClick={() => go(r)}>
                 <Avatar name={w.name} label={w.label} size={42} />
                 <span className="mrow-main">
                   <span className="mrow-top"><b>{w.name}</b><span>{ago(r.last_msg_at)}</span></span>
-                  <span className="mrow-last">{r.last?.text || (r.last?.media ? `‹${r.last.media}›` : '')}</span>
+                  {w.generic && r.client?.phone && <span className="mrow-ph">{phone(r.client.phone)}</span>}
+                  <span className="mrow-last">{r.last ? readable(r.last.text, r.last.media) : ''}</span>
                   <span className="mrow-sub">{b && <Pill>{b.name}</Pill>}{st && <Pill tone={st[0]}>{st[1]}</Pill>}</span>
                 </span>
               </button>
@@ -388,7 +420,32 @@ export default function Inbox() {
       </GlassPanel>
       {id
         ? <ChatView key={id} id={id} row={row} replyRef={replyRef} focusReply={params.get('reply') === '1'} onChanged={load} onBack={() => nav('/chats')} />
-        : <GlassPanel className="ib-conv ib-none"><span className="mut">Pick a chat. J and K move through the list.</span></GlassPanel>}
+        : (
+          <GlassPanel className="ib-conv ib-none">
+            {!rows ? null : list[0] ? (
+              <>
+                <span className="ib-none-ic"><Icon name="chat" /></span>
+                <b>Pick a chat</b>
+                <span className="mut"><span className="kbd">J</span> <span className="kbd">K</span> move through the list.</span>
+                <Button variant="primary" onClick={() => go(list[0])}>Open the first one</Button>
+              </>
+            ) : (tab === 'needs' || show) && rows.length ? (
+              <>
+                <span className="ib-none-ic"><Icon name="check" /></span>
+                <b>You're all caught up</b>
+                <span className="mut">No chat is waiting on you.</span>
+                <Button variant="primary" onClick={() => { setParams({}); setTab('all'); setQ(''); }}>See all chats</Button>
+              </>
+            ) : (
+              <>
+                <span className="ib-none-ic"><Icon name="chat" /></span>
+                <b>No chats yet</b>
+                <span className="mut">Chats arrive from WhatsApp, or upload an export.</span>
+                <Link className="btn" to="/settings/upload">Upload chats</Link>
+              </>
+            )}
+          </GlassPanel>
+        )}
     </div>
   );
 }

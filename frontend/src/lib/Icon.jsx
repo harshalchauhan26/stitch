@@ -24,6 +24,8 @@ const P = {
   live: <><circle cx="10" cy="10" r="2" /><path d="M6.5 6.5a5 5 0 0 0 0 7M13.5 6.5a5 5 0 0 1 0 7M4 4a8.5 8.5 0 0 0 0 12M16 4a8.5 8.5 0 0 1 0 12" /></>,
   out: <><path d="M8 4H4.5v12H8" /><path d="M12 6.5 15.5 10 12 13.5M15.5 10H8" /></>,
   send: <path d="M4 10h12M11 5l5 5-5 5" />,
+  link: <><path d="M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1" /><path d="M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1" /></>,
+  person: <><circle cx="10" cy="7" r="3" /><path d="M4 17a6 6 0 0 1 12 0" /></>,
 };
 
 export default function Icon({ name, small, className = '', style, ...rest }) {

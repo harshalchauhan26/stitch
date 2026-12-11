@@ -4,7 +4,8 @@ import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { Button, GlassPanel, Pill } from '../components/ui.jsx';
 import Menu from '../components/Menu.jsx';
-import { ago, phone, plural } from '../lib/format.js';
+import { ago, phone, plural, readable } from '../lib/format.js';
+import { who } from '../lib/inbox.js';
 
 // Live feed (admins): every webhook call and what Stitch did with it. Polls the API, which keeps the raw calls.
 // A call from a channel no brand owns, or a phone reply that names no brand number, waits as "No brand" until an admin
@@ -12,26 +13,15 @@ import { ago, phone, plural } from '../lib/format.js';
 
 const POLL_MS = 3000;
 
-// emoji-only messages in words
-const EMOJI = { '👍': 'Thumbs up', '🙏': 'Folded hands', '❤': 'Heart', '😊': 'Smile', '🙂': 'Smile', '😂': 'Laughing', '👌': 'OK hand', '🔥': 'Fire', '😍': 'Heart eyes', '✅': 'Check mark', '👏': 'Clapping', '🎉': 'Party', '😀': 'Grin', '🤩': 'Star eyes', '💯': 'Hundred', '😘': 'Kiss', '🥰': 'Hearts', '👋': 'Wave' };
-const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|️|‍|\s)+$/u;
-export function readable(text, type) {
-  const t = String(text ?? '').trim();
-  if (!t) return type ? type[0].toUpperCase() + type.slice(1) : 'Message';             // a photo, voice note… with no caption
-  if (!ONLY_EMOJI.test(t) || !/\p{Extended_Pictographic}/u.test(t)) return t;
-  const names = [...new Set([...t.replace(/[️‍\s]|\p{Emoji_Modifier}/gu, '')].map((c) => EMOJI[c] ?? 'Emoji'))];
-  return names.join(', ');
-}
-
 // one stored call -> what to show. PayPerWA calls carry an event name; Meta's do not.
 function describe(row) {
   const p = row.payload ?? {}, d = p.data ?? {};
   if (typeof p.event === 'string') {
     const received = p.event === 'message.received', sent = p.event === 'message.sent';
     const text = received ? String(d.content?.text ?? (typeof d.content === 'string' ? d.content : '') ?? '') : sent ? String(d.text ?? d.caption ?? '') : p.event.replace('message.', '');
-    return { kind: received ? 'in' : sent ? 'out' : 'other', customer: received ? d.from : d.contactPhone ?? d.from ?? null, text: readable(text, d.type), channel: d.channelId ?? null, at: p.timestamp ?? row.created_at };
+    return { kind: received ? 'in' : sent ? 'out' : 'other', customer: received ? d.from : d.contactPhone ?? d.from ?? null, name: received ? d.contactName ?? null : null, text: readable(text, d.type), channel: d.channelId ?? null, at: p.timestamp ?? row.created_at };
   }
-  return { kind: 'other', customer: null, text: 'WhatsApp call', channel: null, at: row.created_at };
+  return { kind: 'other', customer: null, name: null, text: 'WhatsApp call', channel: null, at: row.created_at };
 }
 
 // processed with no chat: the call carried nothing to store (a status update, an incomplete message)
@@ -155,11 +145,15 @@ export default function Live() {
               return (
                 <tr key={e.r.id} className={chat || stuck ? 'lv-click' : ''} title={e.r.error ?? undefined}
                   onClick={(ev) => {
-                    if (ev.target.closest('.menu, [aria-haspopup]')) return;
+                    if (ev.target.closest('.menu, [aria-haspopup], a')) return;
                     if (chat) nav(`/chats/${chat}`);
                     else ev.currentTarget.querySelector('[aria-haspopup]')?.click();      // opens the row's menu
                   }}>
-                  <td className="lv-num">{e.x.customer ? phone(e.x.customer) : '—'}</td>
+                  <td>{e.x.customer ? (() => {
+                    const w = who({ name: e.x.name, phone: e.x.customer });
+                    const main = chat ? <Link className="row-link" to={`/chats/${chat}`}>{w.name}</Link> : <b style={{ fontWeight: 500 }}>{w.name}</b>;
+                    return <span className="lv-who">{main}<span className="lv-num mut">{phone(e.x.customer)}</span></span>;
+                  })() : '—'}</td>
                   <td>{e.r.brand_id ? brandById(e.r.brand_id)?.name ?? '—' : '—'}</td>
                   <td className="lv-msg"><span className="lv-dir" aria-label={e.x.kind === 'in' ? 'received' : 'sent'}>{e.x.kind === 'in' ? '↓' : '↑'}</span>{e.x.text}</td>
                   <td className="mut">{ago(e.x.at)}</td>

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
-import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
+import { Avatar, Button, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dayLabel, inr } from '../lib/format.js';
-import { who } from '../lib/inbox.js';
+import { dayLabel, fromLink, inr, phone, productName } from '../lib/format.js';
+import { openWhatsApp, who } from '../lib/inbox.js';
+import { loadPages } from '../lib/pages.js';
 
 const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost']];
 const STEP = { reply: ['reply', 'Reply'], details: ['details', 'Add details'], ask: ['missing', 'Ask for info'], quote: ['quote', 'Send quote'], payment: ['ok', 'Confirm payment'] };
@@ -19,7 +20,7 @@ export default function Leads() {
 
 function LeadsList() {
   const nav = useNavigate();
-  const { brand, setBrand, brands, brandById, refreshSummary, say, user } = useApp();
+  const { brand, setBrand, brands, brandById, say, user } = useApp();
   const saved = `stitch.leads.${user.id}`;                              // last tab and brand, per user
   const [init] = useState(() => JSON.parse(localStorage.getItem(saved) ?? '{}'));     // read once, before anything saves
   const [tab, setTab] = useState(init.tab ?? 'needs');
@@ -37,12 +38,15 @@ function LeadsList() {
   useEffect(() => { localStorage.setItem(saved, JSON.stringify({ tab, brand })); }, [saved, tab, brand]);
 
   const closed = tab === 'closed';
-  const seq = useRef(0);                                                 // only the latest request fills the list
-  const load = useCallback(() => { const n = ++seq.current; return api.leads({ brand: brand === 'ALL' ? undefined : brand, stage_type: closed ? 'closed' : 'open', limit: 200 })
-    .then((r) => { if (n === seq.current) { setRows(r.leads); setTotal(r.total); } }).catch((e) => say(e.message)); }, [brand, closed, say]);
-  useEffect(() => { setRows(null); load(); }, [load]);
+  // the first 50 at once, the rest in the background; a refresh keeps the list on screen until the new one is complete
+  const cancel = useRef(null), has = useRef(false);
+  const load = useCallback(() => {
+    cancel.current?.();
+    cancel.current = loadPages(({ skip, limit }) => api.leads({ brand: brand === 'ALL' ? undefined : brand, stage_type: closed ? 'closed' : 'open', skip, limit })
+      .then((r) => { setTotal(r.total); return r.leads; }), (r) => { setRows(r); has.current = true; }, { keep: has.current, onError: (e) => say(e.message) });
+  }, [brand, closed, say]);
+  useEffect(() => { has.current = false; setRows(null); load(); return () => cancel.current?.(); }, [load]);
 
-  // ponytail: the list is the 200 most recently changed; "need you" counts those. Page through the API if a brand outgrows it.
   const needCount = (rows ?? []).filter((l) => l.next_step).length;
   const visible = useMemo(() => (rows ?? []).filter((l) => {
     if (tab === 'needs' && !l.next_step) return false;
@@ -66,7 +70,7 @@ function LeadsList() {
     try {
       const r = await api.moveLead(leadId, { version: l.version, to: stage });
       say(r.order_id ? `${who(l.client).name} is ${stage}: order created` : `${who(l.client).name} moved to ${stage}`);
-      load(); refreshSummary();
+      load();
     } catch (e) {
       if (e.code === 'blocked') say(`Can't move to ${stage} yet: ${e.blockers.map((b) => b.label).join(', ')}`);
       else say(e.message);
@@ -75,21 +79,35 @@ function LeadsList() {
   };
 
   const open = (l) => nav(`/leads/${l.id}`);
+  // a row is a link: the name is a real <a> (Tab, Enter, middle-click, open in a new tab); a click anywhere else opens it too
+  const newTab = (l) => window.open(`/leads/${l.id}`, '_blank', 'noopener');
+  const rowClick = (l) => (e) => { if (e.target.closest('a, button')) return; if (e.ctrlKey || e.metaKey) newTab(l); else open(l); };
+  const rowAux = (l) => (e) => { if (e.button === 1 && !e.target.closest('a, button')) newTab(l); };
+  const askWhen = (l) => (e) => {
+    e.stopPropagation();
+    const c = who(l.client);
+    openWhatsApp(l.client.phone, `Hi${c.generic ? '' : ` ${c.name.split(' ')[0]}`}! Could you let us know by when you need it?`);
+  };
   const needed = (l) => {
-    if (!l.needed_by) return <span className="faint">Not shared</span>;
+    if (!l.needed_by) return l.stage_type === 'open' && l.client.phone ? <button type="button" className="ask" onClick={askWhen(l)}>Ask</button> : <span className="mut">—</span>;
     const d = daysTo(l.needed_by);
     return <span style={d >= 0 && d <= 3 ? { color: 'var(--goldT)', fontWeight: 500 } : undefined}>{dayLabel(l.needed_by).replace(/^0/, '')}</span>;
   };
-  const customer = (l) => { const c = who(l.client); return (
-    <span className="lc"><Avatar name={c.name} label={c.label} /><span className="need-t"><b>{c.name}</b><span className="mut need-r">{l.lead_no} · {l.brand.name}</span></span></span>
+  const customer = (l, link) => { const c = who(l.client); const name = link ? <Link to={`/leads/${l.id}`} className="row-link">{c.name}</Link> : <b>{c.name}</b>; return (
+    <span className="lc"><Avatar name={c.name} label={c.label} /><span className="need-t">{name}<span className="mut need-r">{[c.generic && phone(l.client.phone), l.lead_no, l.brand.name].filter(Boolean).join(' · ')}</span></span></span>
   ); };
+  const products = (l) => (l.looking_for.length ? l.looking_for.map((p, i) => (
+    <span key={i}>{i > 0 && ', '}{productName(p)}{fromLink(p) && <span className="lf-link" title="From a product link" aria-label="from a product link"><Icon name="link" small /></span>}</span>
+  )) : '—');
+  // Value only when it says something: hidden while more than 70% of the rows have none
+  const showValue = visible.filter((l) => l.value == null).length <= visible.length * 0.7;
 
   return (
     <div className="leads">
       <header className="phd gp phd-panel">
         <div className="phd-t">
           <h1 className="ttl">Leads</h1>
-          <p className="mut">{!rows ? 'Loading…' : closed ? `${total} won and lost` : `${total} open · ${needCount} need you`}</p>
+          <p className="mut">{!rows ? '\u00a0' : closed ? `${total} won and lost` : `${total} open · ${needCount} need you`}</p>
         </div>
         <div className="phd-tools">
           <div className="srch">
@@ -126,7 +144,7 @@ function LeadsList() {
                   {cards.map((l) => (
                     <article key={l.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', l.id)} onClick={() => open(l)}>
                       {customer(l)}
-                      <span className="mut need-r">{l.looking_for.join(', ') || '—'}</span>
+                      <span className="mut need-r">{products(l)}</span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{needed(l)}<span style={{ flexGrow: 1 }} />{l.next_step && <Pill tone={STEP[l.next_step][0]}>{STEP[l.next_step][1]}</Pill>}</span>
                     </article>
                   ))}
@@ -139,18 +157,19 @@ function LeadsList() {
       ) : (
         <GlassPanel className="ltbl">
           <table>
-            <thead><tr><th>Customer</th><th>Looking for</th><th>Stage</th><th>Needed by</th><th className="num">Value</th><th>Next step</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Looking for</th><th>Stage</th><th>Needed by</th>{showValue && <th className="num">Value</th>}<th>Next step</th></tr></thead>
             <tbody>
               {visible.map((l) => (
-                <tr key={l.id} tabIndex={0} onClick={() => open(l)} onKeyDown={(e) => e.key === 'Enter' && open(l)}>
-                  <td>{customer(l)}</td>
-                  <td className="lf">{l.looking_for.join(', ') || '—'}</td>
+                <tr key={l.id} onClick={rowClick(l)} onAuxClick={rowAux(l)}>
+                  <td>{customer(l, true)}</td>
+                  <td className="lf">{products(l)}</td>
                   <td><Pill tone={l.stage_type === 'won' ? 'ok' : undefined}>{l.stage}</Pill></td>
                   <td>{needed(l)}</td>
-                  <td className="num">{l.value == null ? '—' : inr(l.value)}</td>
+                  {showValue && <td className="num">{l.value == null ? '—' : inr(l.value)}</td>}
                   <td>{l.next_step && <Pill tone={STEP[l.next_step][0]}>{STEP[l.next_step][1]}</Pill>}</td>
                 </tr>
               ))}
+              {!rows && <tr><td colSpan={6}><Skeleton rows={8} /></td></tr>}
               {rows && visible.length === 0 && <tr><td colSpan={6} className="mut">{tab === 'needs' ? 'Nothing needs you right now.' : 'No leads here.'}</td></tr>}
             </tbody>
           </table>

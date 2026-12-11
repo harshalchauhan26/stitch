@@ -33,7 +33,7 @@ export default function History({ load, labels = {}, types = {}, items = [] }) {
           <span>
             <b style={{ fontWeight: 500 }}>{TEXT[e.type] ?? human(e.type.replace('.', ' '))}</b>
             <span className="mut"> · {e.actor?.name}{e.actor?.team_name ? `, ${e.actor.team_name}` : ''} · {ago(e.at)}</span>
-            {e.source === 'system' && <span className="chip" style={{ marginLeft: 6, height: 16, fontSize: 10 }}>auto</span>}
+            {e.source === 'system' && <span className="chip" style={{ marginLeft: 6, height: 16, fontSize: 11 }}>auto</span>}
           </span>
           {e.changes?.filter((c) => c.field !== 'item' || c.old || c.new).slice(0, 12).map((c, i) => (
             <span key={i} className="mut" style={{ paddingLeft: 10 }}>

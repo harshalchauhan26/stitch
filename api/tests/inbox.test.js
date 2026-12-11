@@ -89,7 +89,7 @@ test('Home counts the waiting chats and details, and lists what is due this week
   assert.equal(h.counts.details, inbox.reduce((n, r) => n + r.pending, 0));
   assert.ok(h.needs.length <= 6);
   const mine = h.due.filter((d) => d.client?.name === 'Due Soon');
-  assert.deepEqual(mine.map((d) => [d.what.split(' · ')[0], d.state]), [['Event', 'at_risk']]);
+  assert.deepEqual(mine.map((d) => [d.what, d.state]), [['Lehenga', 'at_risk']], 'titled by the product, never just "Event"');
   assert.deepEqual(ok(await t.api('GET', `/home?brand=${o.na.id}`, undefined, o.tokens.priya)).counts.due, h.counts.due, 'all of it is Noor Atelier');
 });
 

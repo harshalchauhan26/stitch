@@ -5,6 +5,7 @@ import FieldControl, { fromInput, LevelChip } from './FieldControl.jsx';
 import History from './History.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
+import { who } from '../lib/inbox.js';
 import { dayLabel, fullDate, inr, label as human, phone, toPaise, todayIso } from '../lib/format.js';
 
 export const ORDER_STAGES = ['Created', 'Spec locked', 'Measurements', 'Production', 'QC approval', 'Ready to ship', 'Dispatched', 'Delivered'];
@@ -94,7 +95,7 @@ export default function OrderDrawer({ id, onClose, onChanged }) {
             <span style={{ flexGrow: 1 }} />
             <button type="button" className="btn gh sm" onClick={onClose}>Close <span className="kbd">Esc</span></button>
           </div>
-          <h2 className="ttl" style={{ fontSize: 26 }}>{o.client.name || phone(o.client.phone)}</h2>
+          <h2 className="ttl" style={{ fontSize: 26 }}>{who(o.client).name}</h2>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: 'var(--ink2)' }}>
             <span className="m">{phone(o.client.phone)}</span><span>Ordered {fullDate(o.order_date)}</span>
             {o.dates.event_date && <span className="m">Event {dayLabel(o.dates.event_date)}</span>}
@@ -158,8 +159,8 @@ export default function OrderDrawer({ id, onClose, onChanged }) {
                   {[['spec', 'Spec', it.spec], ['measurements', 'Measurements', it.measurements]].map(([kind, title, c]) => (
                     <div key={kind} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <span className="lbl" style={{ fontSize: 10 }}>{title} · v{c?.version ?? 1}</span>
-                        {kind === 'measurements' && c && <span className={`chip ${STATUS[c.status]?.[0] ?? ''}`} style={{ fontSize: 10, height: 18 }}>{STATUS[c.status]?.[1]}</span>}
+                        <span className="lbl" style={{ fontSize: 11 }}>{title} · v{c?.version ?? 1}</span>
+                        {kind === 'measurements' && c && <span className={`chip ${STATUS[c.status]?.[0] ?? ''}`} style={{ fontSize: 11, height: 18 }}>{STATUS[c.status]?.[1]}</span>}
                         {c?.reason && <span className="mut" style={{ fontSize: 11 }}>Last change: {c.reason}</span>}
                         <span style={{ flexGrow: 1 }} />
                         {kind === 'measurements' && c && c.status !== 'signed_off' && Object.keys(c.values).length > 0 && <button type="button" className="btn sm pri" onClick={() => call(() => api.signOff(c.id), 'Customer sign-off recorded')}>Customer signed off</button>}
@@ -245,7 +246,7 @@ export default function OrderDrawer({ id, onClose, onChanged }) {
             <section className="dsec">
               <div className="lbl">From the lead</div>
               <div className="fgrid" style={{ gridTemplateColumns: '190px 1fr' }}>
-                {fromLead.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><span className="mut" style={{ fontSize: 12 }}>{labelOf(k)}{defs[k]?.custom && <span className="chip blu" style={{ fontSize: 10, height: 18, marginLeft: 6 }}>brand</span>}</span><span style={{ fontSize: 12 }}>{defs[k]?.type === 'currency' ? inr(v) : String(v)}</span></div>)}
+                {fromLead.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><span className="mut" style={{ fontSize: 12 }}>{labelOf(k)}{defs[k]?.custom && <span className="chip blu" style={{ fontSize: 11, height: 18, marginLeft: 6 }}>brand</span>}</span><span style={{ fontSize: 12 }}>{defs[k]?.type === 'currency' ? inr(v) : String(v)}</span></div>)}
               </div>
             </section>
           )}

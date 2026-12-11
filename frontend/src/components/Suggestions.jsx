@@ -36,10 +36,10 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
         <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 8, borderTop: '1px solid var(--ln2)' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
             <span style={{ color: 'var(--ink2)' }}>{s.label}</span>
-            {itemName(s.item_id) && <span className="chip" style={{ fontSize: 10, height: 18 }}>{itemName(s.item_id)}</span>}
+            {itemName(s.item_id) && <span className="chip" style={{ fontSize: 11, height: 18 }}>{itemName(s.item_id)}</span>}
             <b style={{ fontWeight: 600 }}>{show(s)}</b>
             {s.previous != null && <span className="mut">was <s>{s.type === 'currency' ? inr(s.previous) : shown(s.previous)}</s></span>}
-            {s.derived && <span className="chip red" style={{ fontSize: 10, height: 18 }} title="Not written in the chat: Stitch worked it out. Check it before accepting">worked out · check</span>}
+            {s.derived && <span className="chip red" style={{ fontSize: 11, height: 18 }} title="Not written in the chat: Stitch worked it out. Check it before accepting">worked out · check</span>}
             <span style={{ flexGrow: 1 }} />
             <button type="button" className="btn sm" disabled={busy} onClick={() => onDecide('accept', [s.id])}>Accept</button>
             <button type="button" className="btn gh sm" disabled={busy} onClick={() => onDecide('dismiss', [s.id])}>Dismiss</button>
@@ -57,7 +57,7 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12 }}>
           {decided.map((s) => (
             <span key={s.id} className="mut">
-              <span className={`chip ${s.status === 'accepted' ? 'grn' : s.status === 'failed' ? 'red' : ''}`} style={{ fontSize: 10, height: 18, marginRight: 6 }}>{s.status}</span>
+              <span className={`chip ${s.status === 'accepted' ? 'grn' : s.status === 'failed' ? 'red' : ''}`} style={{ fontSize: 11, height: 18, marginRight: 6 }}>{s.status}</span>
               {s.label}: {show(s)}{s.error ? ` · ${s.error}` : ''}
             </span>
           ))}
@@ -70,7 +70,7 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
           <div className="lbl" style={{ color: 'var(--red)' }}>Did not fit the schema · {run.exceptions.length}</div>
           {run.exceptions.map((e, i) => (
             <div key={i} style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <span><b style={{ fontWeight: 600 }}>{e.field ?? e.scope}</b>{e.value != null && <> = {shown(e.value)}</>} <span className="chip" style={{ fontSize: 10, height: 18 }}>{e.code}</span></span>
+              <span><b style={{ fontWeight: 600 }}>{e.field ?? e.scope}</b>{e.value != null && <> = {shown(e.value)}</>} <span className="chip" style={{ fontSize: 11, height: 18 }}>{e.code}</span></span>
               <span className="mut">{e.reason}{e.evidence ? ` · “${e.evidence}”` : ''}</span>
             </div>
           ))}

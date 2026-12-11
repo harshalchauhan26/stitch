@@ -62,6 +62,8 @@ LeadSchema.index({ tenant_id: 1, client_id: 1, brand_id: 1, stage_type: 1 });
 LeadSchema.index({ tenant_id: 1, owner_id: 1, stage: 1 });
 LeadSchema.index({ tenant_id: 1, client_id: 1 });
 LeadSchema.index({ tenant_id: 1, 'fields.event_date': 1 });
+LeadSchema.index({ tenant_id: 1, stage_type: 1, updated_at: -1, _id: -1 });               // the Leads list, latest change first
+LeadSchema.index({ tenant_id: 1, brand_id: 1, stage_type: 1, updated_at: -1, _id: -1 });
 
 // Append-only. Never updated or deleted; undo writes a new event
 export const eventSchema = (recordKey, collection) => {
@@ -136,8 +138,13 @@ const ConversationSchema = new Schema({
   ai_read_tried_at: { type: Date, default: null },
   backfill_round: { type: String, default: null },             // the one-time full re-read (backfillReads) this chat has had
   ai_read_error: { type: String, default: null },
+  // { text, media, role } of the latest message, for the Inbox list without a lookup per chat. Absent on chats stored before
+  // it existed: listInbox fills it in the first time it lists them.
+  last_message: { type: Mixed, default: undefined },
 }, baseOptions('conversations'));
 ConversationSchema.index({ tenant_id: 1, client_id: 1 });
+ConversationSchema.index({ tenant_id: 1, last_msg_at: -1, _id: -1 });                 // the Inbox, newest first
+ConversationSchema.index({ tenant_id: 1, brand_id: 1, last_msg_at: -1, _id: -1 });
 ConversationSchema.index({ tenant_id: 1, brand_id: 1, status: 1 });
 ConversationSchema.index({ tenant_id: 1, 'lead_links.lead_id': 1 });
 ConversationSchema.index({ tenant_id: 1, content_hash: 1 });

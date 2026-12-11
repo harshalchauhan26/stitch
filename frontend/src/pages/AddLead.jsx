@@ -17,7 +17,7 @@ const shown = (s) => (s.scope === 'new_item' ? [s.value.product, showSugg(s).rep
 /** New lead: paste or upload the chat and Stitch fills the form, or type it in. Only the number is needed. */
 export default function AddLead() {
   const nav = useNavigate();
-  const { brands, brand: current, say, refreshSummary } = useApp();
+  const { brands, brand: current, say } = useApp();
   const [brandId, setBrandId] = useState(current !== 'ALL' ? current : brands.length === 1 ? brands[0].id : '');
   const [fieldKeys, setFieldKeys] = useState([]);
   const [products, setProducts] = useState([]);
@@ -88,7 +88,6 @@ export default function AddLead() {
     };
     try {
       const lead = await api.createLead(body);
-      refreshSummary();
       say(lead.warnings?.length ? `${lead.lead_no} created. ${lead.warnings.join(' ')}` : `${lead.lead_no} created`);
       nav(`/leads/${lead.id}`);
     } catch (e) {
