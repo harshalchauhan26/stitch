@@ -1,54 +1,43 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import Icon from '../lib/Icon.jsx';
+import { Button, GlassPanel, Pill } from '../components/ui.jsx';
+import Menu from '../components/Menu.jsx';
 import { ago, phone, plural } from '../lib/format.js';
 
 // Live feed (admins): every webhook call and what Stitch did with it. Polls the API, which keeps the raw calls.
-// Calls for a channel no brand owns stay "unmatched" until the channel is linked here; then they are replayed.
-// Filters and grouping run in the browser on what the API returned.
+// A call from a channel no brand owns, or a phone reply that names no brand number, waits as "No brand" until an admin
+// assigns the brand number from its row; then it is replayed into the chat.
 
 const POLL_MS = 3000;
+
+// emoji-only messages in words
+const EMOJI = { '👍': 'Thumbs up', '🙏': 'Folded hands', '❤': 'Heart', '😊': 'Smile', '🙂': 'Smile', '😂': 'Laughing', '👌': 'OK hand', '🔥': 'Fire', '😍': 'Heart eyes', '✅': 'Check mark', '👏': 'Clapping', '🎉': 'Party', '😀': 'Grin', '🤩': 'Star eyes', '💯': 'Hundred', '😘': 'Kiss', '🥰': 'Hearts', '👋': 'Wave' };
+const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|️|‍|\s)+$/u;
+export function readable(text, type) {
+  const t = String(text ?? '').trim();
+  if (!t) return type ? type[0].toUpperCase() + type.slice(1) : 'Message';             // a photo, voice note… with no caption
+  if (!ONLY_EMOJI.test(t) || !/\p{Extended_Pictographic}/u.test(t)) return t;
+  const names = [...new Set([...t.replace(/[️‍\s]|\p{Emoji_Modifier}/gu, '')].map((c) => EMOJI[c] ?? 'Emoji'))];
+  return names.join(', ');
+}
 
 // one stored call -> what to show. PayPerWA calls carry an event name; Meta's do not.
 function describe(row) {
   const p = row.payload ?? {}, d = p.data ?? {};
   if (typeof p.event === 'string') {
-    const sent = p.event === 'message.sent';
-    const received = p.event === 'message.received';
-    const text = received ? String(d.content?.text ?? d.content ?? '') : sent ? String(d.text ?? d.caption ?? '') : '';
-    return {
-      kind: received ? 'in' : sent ? 'out' : 'other',
-      label: received ? 'Received' : sent ? 'Sent' : p.event.replace('message.', ''),
-      customer: received ? d.from : d.contactPhone ?? d.from ?? null,
-      text: text || (received || sent ? `‹${d.type ?? 'message'}›` : ''),
-      channel: d.channelId ?? null,
-      at: p.timestamp ?? row.created_at,
-    };
+    const received = p.event === 'message.received', sent = p.event === 'message.sent';
+    const text = received ? String(d.content?.text ?? (typeof d.content === 'string' ? d.content : '') ?? '') : sent ? String(d.text ?? d.caption ?? '') : p.event.replace('message.', '');
+    return { kind: received ? 'in' : sent ? 'out' : 'other', customer: received ? d.from : d.contactPhone ?? d.from ?? null, text: readable(text, d.type), channel: d.channelId ?? null, at: p.timestamp ?? row.created_at };
   }
-  return { kind: 'other', label: 'WhatsApp call', customer: null, text: 'Meta-format call', channel: null, at: row.created_at };
+  return { kind: 'other', customer: null, text: 'WhatsApp call', channel: null, at: row.created_at };
 }
 
-const STATUS = {
-  pending: { cls: 'amb', text: 'Processing…' },
-  processed: { cls: 'grn', text: 'In a chat' },
-  unmatched: { cls: 'red', text: 'Brand number not linked' },
-  failed: { cls: 'red', text: 'Failed' },
-};
-// the status filter groups the four statuses into three buttons
-const STATUS_GROUP = { processed: 'chat', pending: 'waiting', unmatched: 'waiting', failed: 'failed' };
-
-function Step({ n, title, sub, count, on }) {
-  return (
-    <div className={`lv-step ${on ? 'on' : ''}`}>
-      <span className="lv-dot">{on ? <Icon name="check" className="s" /> : n}</span>
-      <b>{title}</b>
-      <span className="m lv-count">{count}</span>
-      <span className="mut" style={{ fontSize: 11 }}>{sub}</span>
-    </div>
-  );
-}
+// processed with no chat: the call carried nothing to store (a status update, an incomplete message)
+const stateOf = (r) => (r.status === 'processed' && !r.summary?.conversations?.length ? 'ignored' : r.status);
+const STATUS = { ignored: [null, 'Ignored'], processed: ['ok', 'In a chat'], pending: ['missing', 'Waiting'], unmatched: ['reply', 'No brand'], failed: ['blocking', 'Failed'] };
+const GROUP = { processed: 'chat', pending: 'waiting', unmatched: 'waiting', failed: 'failed' };
 
 function Seg({ value, onChange, options, label }) {
   return (
@@ -58,262 +47,139 @@ function Seg({ value, onChange, options, label }) {
   );
 }
 
-const day = (d) => {
-  const t = new Date(), y = new Date(Date.now() - 864e5);
-  return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-};
-
-// One webhook call as a WhatsApp bubble. brand: the brand the call ended up with (or null); acct: its number.
-function Bubble({ r, x, fresh, onRetry, onPick, onPlace, onRemove, accounts, brand, acct }) {
-  const st = STATUS[r.status] ?? STATUS.pending;
-  const [to, setTo] = useState('');                                 // brand number picked for a waiting phone reply
-  const waiting = (r.status === 'unmatched' || r.status === 'failed') && !r.summary?.unmatched_channels?.length;
-  const chat = r.summary?.conversations?.[0];
-  const out = x.kind === 'out';
-  const time = new Date(x.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  const named = acct && acct.display_name && acct.display_name !== brand?.name ? acct.display_name + ' · ' : '';
-  const me = brand ? brand.name + (acct ? ' · ' + named + phone(acct.phone) : '') : x.channel ? 'brand number not linked yet (' + x.channel.slice(0, 8) + '…)' : 'brand number';
-  if (x.kind === 'other') return <div className="wa-note">{x.label}{x.customer ? ' · ' + phone(x.customer) : ''} · {time}</div>;
-  const customer = x.customer ? phone(x.customer) : 'customer';
-  // the number opens the customer's chat; with no chat yet it filters the feed to that number
-  const num = chat ? <Link className="wa-num" to={'/chats/' + chat} title="Open the conversation">{customer}</Link>
-    : x.customer ? <button type="button" className="wa-num" onClick={() => onPick(x.customer)} title="Show only this number">{customer}</button> : customer;
+function Tile({ title, value, note, tone }) {
   return (
-    <div className={'wa-row ' + (out ? 'wa-out' : 'wa-in') + (fresh ? ' lv-fresh' : '')}>
-      <div className="wa-meta">{out ? <>{me} <span className="th-arrow">→</span> {num}</> : <>{num} <span className="th-arrow">→</span> {me}</>}</div>
-      <div className="wa-bubble">
-        <span style={{ overflowWrap: 'anywhere' }}>{x.text}</span>
-        <span className="wa-time">{time}<span className={'wa-tick ' + r.status}>{r.status === 'processed' ? '✓✓' : r.status === 'pending' ? '✓' : '!'}</span></span>
-      </div>
-      <div className="wa-foot">
-        <span className={'chip ' + st.cls}>{st.text}</span>
-        {chat && <Link to={'/chats/' + chat} className="btn sm">Open chat</Link>}
-        {(r.status === 'unmatched' || r.status === 'failed') && <button type="button" className="btn gh sm" onClick={() => onRetry(r.id)}>Try again</button>}
-        {r.status === 'unmatched' && !r.summary?.unmatched_channels?.length && <span className="mut" style={{ fontSize: 11 }}>{r.payload?.event === 'message.sent' ? 'a phone reply names no brand number: with more than one number linked it waits until this customer writes' : 'this brand number is not linked to a brand yet'}</span>}
-        {waiting && r.payload?.event === 'message.sent' && accounts.length > 0 && (
-          <>
-            <select className="inp" aria-label="Brand number for this reply" value={to} onChange={(e) => setTo(e.target.value)} style={{ height: 28, fontSize: 12 }}>
-              <option value="">Place on brand number…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </select>
-            <button type="button" className="btn sm" disabled={!to} onClick={() => onPlace(r.id, to)}>Place</button>
-          </>
-        )}
-        {waiting && <button type="button" className="btn gh sm" onClick={() => { if (window.confirm('Remove this saved message? It will not be added to any chat.')) onRemove(r.id); }}>Remove</button>}
-        {r.error && <span className="err-t">{r.error}</span>}
-      </div>
-    </div>
-  );
-}
-
-// One customer number; expands to that customer's gaps, a link to the chat, and the messages.
-function Customer({ g, brand, open, onToggle, children }) {
-  const chat = g.items.find((e) => e.r.summary?.conversations?.[0])?.r.summary.conversations[0];
-  const [leads, setLeads] = useState(null);                       // fetched on first open
-  const [msgs, setMsgs] = useState(false);
-  useEffect(() => {
-    if (!open || leads || !chat) return;
-    api.chatLeads(chat).then((ls) => Promise.all(ls.map((l) => api.lead(l.id)))).then(setLeads).catch(() => setLeads([]));
-  }, [open, leads, chat]);
-  const last = g.items[0];
-  const waiting = g.items.filter((e) => e.r.status !== 'processed').length;
-  return (
-    <div className="gp-lead">
-      <div className="r wa-cust" role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}>
-        <span className="wa-avatar"><Icon name="chat" /></span>
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><b className="m" style={{ fontWeight: 600 }}>{g.key === 'unknown' ? 'Unknown customer' : phone(g.key)}</b>{brand && <span className="bd">{brand.code}</span>}{waiting > 0 && <span className="chip amb" style={{ height: 20, fontSize: 11 }}>{waiting} waiting</span>}</span>
-          <span className="mut" style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{last.x.kind === 'out' ? 'You: ' : ''}{last.x.text}</span>
-        </span>
-        <span className="mut" style={{ fontSize: 11, textAlign: 'right' }}>{ago(last.x.at)}<br />{plural(g.items.length, 'message')}</span>
-        <span className="mut"><Icon name={open ? 'up' : 'down'} /></span>
-      </div>
-      {open && (
-        <div className="gp-list">
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {chat ? <Link to={'/chats/' + chat} className="btn sm">View chat</Link> : <span className="mut" style={{ fontSize: 12 }}>No chat yet for this number.</span>}
-            <button type="button" className="btn gh sm" onClick={() => setMsgs((v) => !v)}>{msgs ? 'Hide messages' : 'Show messages'}</button>
-          </div>
-          {chat && !leads && <span className="mut" style={{ fontSize: 12 }}>Loading gaps…</span>}
-          {leads?.length === 0 && <span className="mut" style={{ fontSize: 12 }}>No open lead for this customer yet.</span>}
-          {leads?.map((l) => (
-            <div key={l.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span><b style={{ fontWeight: 500 }}>{l.lead_no}</b> <span className="mut" style={{ fontSize: 12 }}>· {l.stage} · {plural(l.gaps.length, 'gap')}</span> <Link to={'/leads/' + l.id} className="btn gh sm">Open lead</Link></span>
-              {l.gaps.map((x) => (
-                <div key={`${x.field}-${x.item_id ?? ''}`} className="gp-item" style={{ color: x.level === 'blocking' ? 'var(--red)' : 'var(--ink)' }}>
-                  <span className="rd" style={{ background: x.level === 'blocking' ? 'var(--red)' : 'var(--amb)' }} />
-                  <span>{x.item_label ? `${x.item_label}: ` : ''}{x.label}</span>
-                  <span className="mut" style={{ fontSize: 11, marginLeft: 'auto' }}>{x.level === 'blocking' ? 'blocks the next stage' : 'needed'}</span>
-                </div>
-              ))}
-            </div>
-          ))}
-          {msgs && <div className="wa-stream">{children}</div>}
-        </div>
-      )}
-    </div>
+    <GlassPanel className="lv-tile">
+      <span className="lv-tt">{title}</span>
+      <b className="lv-tv">{value}</b>
+      <span className={`lv-tn ${tone ?? ''}`}>{note}</span>
+    </GlassPanel>
   );
 }
 
 export default function Live() {
   const { user, brands, brandById, say } = useApp();
+  const nav = useNavigate();
   const [rows, setRows] = useState(null);
-  const [convBrand, setConvBrand] = useState(new Map());   // chat id -> brand id: the calls themselves do not say which brand
   const [stats, setStats] = useState(null);                // totals over every stored call (the list is only the latest 100)
   const [tick, setTick] = useState(null);                  // when the list last refreshed
   const [err, setErr] = useState(null);
-  const [pick, setPick] = useState({});                    // unmatched channel id -> chosen account id
-  const [busy, setBusy] = useState(false);
-  const [f, setF] = useState({ q: '', brand: 'all', dir: 'all', stat: 'all' });
-  const [openKey, setOpenKey] = useState(null);
-  const first = useRef(null);                              // ids at first load: only later rows flash as new
+  const [paused, setPaused] = useState(false);
+  const [dir, setDir] = useState('all');
+  const [stat, setStat] = useState('all');
   const admin = user?.role === 'admin';
-  const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
 
   const load = useCallback(async () => {
     try {
-      const [r, cs, st] = await Promise.all([api.inbound(), api.conversations({ limit: 100 }), api.inboundStats().catch(() => null)]);
-      if (first.current === null) first.current = new Set(r.map((x) => x.id));
-      setConvBrand(new Map(cs.map((c) => [c.id, c.brand_id])));
+      const [r, st] = await Promise.all([api.inbound(), api.inboundStats().catch(() => null)]);
       setStats(st); setRows(r); setTick(Date.now()); setErr(null);
     } catch (e) { setErr(e.message); }
   }, []);
   useEffect(() => {
-    if (!admin) return undefined;
+    if (!admin || paused) return undefined;
     load();
     const t = setInterval(load, POLL_MS);
     return () => clearInterval(t);
-  }, [admin, load]);
+  }, [admin, paused, load]);
 
-  const [, force] = useState(0);                           // re-draw the "x s ago" text
+  const [, force] = useState(0);                           // re-draw the "N s ago" text
   useEffect(() => { const t = setInterval(() => force((n) => n + 1), 1000); return () => clearInterval(t); }, []);
 
   if (user && !admin) return <Navigate to="/" replace />;
 
-  const accounts = brands.flatMap((b) => (b.whatsapp_accounts ?? []).filter((a) => a.active).map((a) => ({ id: a.id, label: `${b.name} · ${phone(a.phone)}` })));
-  const all = (rows ?? []).map((r) => ({ r, x: describe(r), brand: convBrand.get(r.summary?.conversations?.[0]) ?? null }));
-
-  const brandAccount = (e) => {
-    const b = e.brand ? brandById(e.brand) : null;
-    const list = (b?.whatsapp_accounts ?? []).filter((a) => a.active);
-    const linked = list.filter((a) => a.payperwa_channel_id);
-    return list.find((a) => e.x.channel && a.payperwa_channel_id === e.x.channel) ?? (linked.length === 1 ? linked[0] : list.length === 1 ? list[0] : null);
-  };
-
-  // the pipeline strip follows the brand filter only; the list follows all filters
-  const byBrand = all.filter((e) => f.brand === 'all' || (f.brand === 'none' ? !e.brand : e.brand === f.brand));
-  const q = f.q.trim().toLowerCase();
-  const list = byBrand.filter((e) => (f.dir === 'all' || e.x.kind === f.dir)
-    && (f.stat === 'all' || STATUS_GROUP[e.r.status] === f.stat)
-    && (!q || `${e.x.customer ?? ''} ${e.x.text}`.toLowerCase().includes(q) || String(e.x.customer ?? '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000')));
-  const filtering = f.q || f.brand !== 'all' || f.dir !== 'all' || f.stat !== 'all';
-
-  // real totals for all brands; with one brand picked it can only count the loaded calls
-  const real = stats && f.brand === 'all';
-  const calls = real ? stats.total : byBrand.length;
-  const matched = real ? stats.processed : byBrand.filter((e) => e.r.status === 'processed').length;
-  const stored = real ? stats.stored_messages : byBrand.reduce((n, e) => n + (e.r.summary?.stored ?? 0), 0);
-  const unmatchedChannels = [...new Set(all.filter((e) => e.r.status === 'unmatched').flatMap((e) => e.r.summary?.unmatched_channels ?? []))];
+  const accounts = brands.flatMap((b) => (b.whatsapp_accounts ?? []).filter((a) => a.active).map((a) => ({ value: a.id, label: `${b.name} · ${phone(a.phone)}` })));
+  const all = (rows ?? []).map((r) => ({ r, x: describe(r) })).filter((e) => e.x.kind !== 'other');
+  const list = all.filter((e) => (dir === 'all' || e.x.kind === dir) && (stat === 'all' || GROUP[stateOf(e.r)] === stat));
   const secs = tick ? Math.max(0, Math.round((Date.now() - tick) / 1000)) : null;
 
-  // one entry per customer number, newest first (the API's order)
-  const groups = (() => {
-    const m = new Map();
-    for (const e of list) { const key = e.x.customer ?? 'unknown'; if (!m.has(key)) m.set(key, []); m.get(key).push(e); }
-    return [...m].map(([key, items]) => ({ key, items }));
-  })();
-
-  // link a channel to a brand number, then replay every call that was waiting for it
-  const link = async (channel) => {
-    const accountId = pick[channel];
-    if (!accountId) return;
-    setBusy(true);
+  // a channel no brand owns: link it to the brand number, then replay every call waiting for it (oldest first)
+  const assign = async (e, accountId) => {
     try {
-      await api.setPayperwaChannel(accountId, channel);
-      const waiting = all.filter((e) => e.r.status === 'unmatched' && e.r.summary?.unmatched_channels?.includes(channel));
-      for (const e of waiting.slice().reverse()) await api.retryInbound(e.r.id);      // oldest first, so the chat reads in order
-      say(`Channel linked. ${plural(waiting.length, 'saved message')} replayed`);
+      const channel = e.r.summary?.unmatched_channels?.[0];
+      if (channel) {
+        await api.setPayperwaChannel(accountId, channel);
+        const waiting = all.filter((x) => x.r.status === 'unmatched' && x.r.summary?.unmatched_channels?.includes(channel));
+        for (const x of waiting.slice().reverse()) await api.retryInbound(x.r.id);
+        say(`Brand number linked. ${plural(waiting.length, 'saved message')} added to chats`);
+      } else {
+        await api.placeInbound(e.r.id, accountId);                                    // a phone reply that names no brand number
+        say('Added to that brand number\'s chat');
+      }
       await load();
-    } catch (e) { say(e.message); } finally { setBusy(false); }
+    } catch (x) { say(x.message); }
   };
-  const retry = async (id) => { try { await api.retryInbound(id); await load(); } catch (e) { say(e.message); } };
-  const place = async (id, accountId) => { try { await api.placeInbound(id, accountId); say('Placed on that brand number'); await load(); } catch (e) { say(e.message); } };
-  const remove = async (id) => { try { await api.deleteInbound(id); say('Message removed'); await load(); } catch (e) { say(e.message); } };
+  const fix = async (e, action) => {
+    try {
+      if (action === 'retry') await api.retryInbound(e.r.id);
+      else if (window.confirm('Remove this saved message? It will not be added to any chat.')) await api.deleteInbound(e.r.id);
+      await load();
+    } catch (x) { say(x.message); }
+  };
 
+  const s = stats;
+  const matched = s ? s.total - s.unmatched : 0;
   return (
-    <div className="lv-page" style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
-        <div>
+    <div className="leads lv2">
+      <header className="phd gp phd-panel">
+        <div className="phd-t">
           <h1 className="ttl">Live feed</h1>
-          <span style={{ color: 'var(--ink2)' }}>Every WhatsApp message PayPerWA sends to Stitch, as it arrives, and what happens to it.</span>
+          <p className="mut">Admin only · every WhatsApp message as it arrives · {err ? <span className="lv-bad">cannot reach the server: {err}</span> : paused ? 'paused' : secs == null ? 'connecting…' : `listening, updated ${secs} s ago`}</p>
         </div>
-        <span style={{ flexGrow: 1 }} />
-        <span className="lv-live"><i className={err ? 'bad' : ''} />{err ? `Cannot reach the API · ${err}` : secs == null ? 'Connecting…' : `Listening · updated ${secs}s ago`}</span>
+        <div className="phd-tools"><Button onClick={() => setPaused((v) => !v)}>{paused ? 'Resume' : 'Pause'}</Button></div>
+      </header>
+
+      {s && (
+        <div className="lv-tiles">
+          <Tile title="Received" value={s.total.toLocaleString('en-IN')} note="from PayPerWA" />
+          <Tile title="Checked" value={s.total.toLocaleString('en-IN')} note="all genuine" tone="good" />
+          <Tile title="Matched to a brand" value={matched.toLocaleString('en-IN')} note={s.unmatched ? `${s.unmatched.toLocaleString('en-IN')} with no brand yet` : 'all matched'} tone={s.unmatched ? 'stuck' : 'good'} />
+          <Tile title="Saved to a chat" value={s.processed.toLocaleString('en-IN')} note={s.failed ? `${plural(s.failed, 'failed message')}` : s.pending ? `${s.pending} waiting` : 'all saved'} tone={s.failed ? 'stuck' : s.pending ? '' : 'good'} />
+          <Tile title="Read by Stitch" value={plural(s.read_chats ?? 0, 'chat')} note={s.last_read_at ? `latest ${ago(s.last_read_at)}` : 'none yet'} />
+        </div>
+      )}
+
+      <div className="lv-bar">
+        <Seg label="Direction" value={dir} onChange={setDir} options={[['all', 'All'], ['in', 'Received'], ['out', 'Sent']]} />
+        <Seg label="Status" value={stat} onChange={setStat} options={[['all', 'Any status'], ['chat', 'In a chat'], ['waiting', 'Waiting'], ['failed', 'Failed']]} />
       </div>
 
-      {/* how many calls reached each step */}
-      <section className="tbl lv-pipe">
-        <Step n={1} title="Webhook called" sub="PayPerWA → Stitch" count={calls} on={calls > 0} />
-        <span className="lv-arrow">→</span>
-        <Step n={2} title="Signature checked" sub="only genuine calls are kept" count={calls} on={calls > 0} />
-        <span className="lv-arrow">→</span>
-        <Step n={3} title="Matched to a brand" sub="by the brand number's channel" count={matched} on={matched > 0} />
-        <span className="lv-arrow">→</span>
-        <Step n={4} title="Stored in the chat" sub={plural(stored, 'message')} count={stored} on={stored > 0} />
-        <span className="lv-arrow">→</span>
-        <Step n={5} title="AI reads the chat" sub="suggestions for the lead" count={matched ? <Link to="/chats" style={{ color: 'var(--goldT)' }}>Chats</Link> : '—'} on={matched > 0} />
-      </section>
-
-      {/* calls waiting for a brand: link the channel here and they are replayed into chats */}
-      {unmatchedChannels.map((ch) => (
-        <section key={ch} className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--amb)' }}>
-          <b style={{ fontWeight: 600 }}>Messages are arriving from a brand number that is not linked yet</b>
-          <span className="mut" style={{ fontSize: 12 }}>PayPerWA channel <span className="m">{ch}</span> · {plural(all.filter((e) => e.r.summary?.unmatched_channels?.includes(ch)).length, 'message')} saved, waiting.</span>
-          {accounts.length ? (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <select className="inp" aria-label="Which brand number is this channel" value={pick[ch] ?? ''} onChange={(e) => setPick({ ...pick, [ch]: e.target.value })}>
-                <option value="">Which brand number is this?</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-              </select>
-              <button type="button" className="btn pri" disabled={busy || !pick[ch]} onClick={() => link(ch)}>{busy ? 'Linking…' : 'Link and replay the saved messages'}</button>
-            </div>
-          ) : (
-            <span style={{ fontSize: 13 }}>No brand has a WhatsApp number yet. <Link to="/settings/brands" style={{ color: 'var(--goldT)' }}>Onboard the brand in Settings</Link>, add its number, then come back here.</span>
-          )}
-        </section>
-      ))}
-
-      {/* filters and grouping */}
-      <section style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input className="inp" type="search" placeholder="Search number or message" aria-label="Search number or message" value={f.q} onChange={(e) => set('q')(e.target.value)} style={{ width: 220 }} />
-        <select className="inp" aria-label="Brand" value={f.brand} onChange={(e) => set('brand')(e.target.value)}>
-          <option value="all">All brands</option>
-          {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          <option value="none">No brand yet</option>
-        </select>
-        <Seg label="Direction" value={f.dir} onChange={set('dir')} options={[['all', 'All'], ['in', '↓ Received'], ['out', '↑ Sent']]} />
-        <Seg label="Status" value={f.stat} onChange={set('stat')} options={[['all', 'Any status'], ['chat', 'In a chat'], ['waiting', 'Waiting'], ['failed', 'Failed']]} />
-        {filtering && <button type="button" className="btn gh sm" onClick={() => setF((p) => ({ ...p, q: '', brand: 'all', dir: 'all', stat: 'all' }))}>Clear filters</button>}
-        <span style={{ flexGrow: 1 }} />
-        <span className="mut" style={{ fontSize: 12 }}>{filtering ? `${list.length} of the latest ${all.length}` : stats && stats.total > all.length ? `latest ${all.length} of ${stats.total}` : plural(all.length, 'message')}</span>
-      </section>
-
-      {/* one row per customer number */}
-      <div className="tbl gp">
-        {groups.map((g) => {
-          const items = g.items.slice().reverse();
-          let last = null;
-          return (
-            <Customer key={g.key} g={g} brand={g.items[0].brand ? brandById(g.items[0].brand) : null} open={openKey === g.key} onToggle={() => setOpenKey(openKey === g.key ? null : g.key)}>
-              {items.map((e) => {
-                const d = new Date(e.x.at), key = d.toDateString(), sep = key !== last ? (last = key, <div className="wa-day">{day(d)}</div>) : null;
-                return <Fragment key={e.r.id}>{sep}<Bubble r={e.r} x={e.x} fresh={!!first.current && !first.current.has(e.r.id)} onRetry={retry} onPlace={place} onRemove={remove} accounts={accounts} onPick={set('q')} brand={e.brand ? brandById(e.brand) : null} acct={brandAccount(e)} /></Fragment>;
-              })}
-            </Customer>
-          );
-        })}
-        {rows && all.length === 0 && <div className="wa-note">Nothing has arrived yet. Send a WhatsApp message to the connected number and it will appear here within seconds.</div>}
-        {rows && all.length > 0 && list.length === 0 && <div className="wa-note">No messages match these filters.</div>}
-        {!rows && !err && <div className="wa-note">Loading…</div>}
-      </div>
+      <GlassPanel className="lv-tbl ltbl">
+        <table>
+          <thead><tr><th>Customer</th><th>Brand</th><th>Last message</th><th>When</th><th>Status</th></tr></thead>
+          <tbody>
+            {list.map((e) => {
+              const [tone, text] = STATUS[stateOf(e.r)] ?? STATUS.pending;
+              const chat = e.r.summary?.conversations?.[0];
+              const stuck = e.r.status === 'unmatched' || e.r.status === 'failed';
+              const pill = <Pill tone={tone}>{text}</Pill>;
+              return (
+                <tr key={e.r.id} className={chat || stuck ? 'lv-click' : ''} title={e.r.error ?? undefined}
+                  onClick={(ev) => {
+                    if (ev.target.closest('.menu, [aria-haspopup]')) return;
+                    if (chat) nav(`/chats/${chat}`);
+                    else ev.currentTarget.querySelector('[aria-haspopup]')?.click();      // opens the row's menu
+                  }}>
+                  <td className="lv-num">{e.x.customer ? phone(e.x.customer) : '—'}</td>
+                  <td>{e.r.brand_id ? brandById(e.r.brand_id)?.name ?? '—' : '—'}</td>
+                  <td className="lv-msg"><span className="lv-dir" aria-label={e.x.kind === 'in' ? 'received' : 'sent'}>{e.x.kind === 'in' ? '↓' : '↑'}</span>{e.x.text}</td>
+                  <td className="mut">{ago(e.x.at)}</td>
+                  <td>
+                    {e.r.status === 'unmatched' ? (accounts.length
+                      ? <Menu className="lv-pick" options={accounts} onChange={(a) => assign(e, a)} align="right" trigger={pill} />
+                      : <Link to="/settings/brands" className="lv-pick" title="Add the brand's WhatsApp number first">{pill}</Link>)
+                      : e.r.status === 'failed' ? <Menu className="lv-pick" options={[{ value: 'retry', label: 'Try again' }, { value: 'remove', label: 'Remove' }]} onChange={(a) => fix(e, a)} align="right" trigger={pill} />
+                        : pill}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {rows && all.length === 0 && <p className="mut lv-empty">Nothing has arrived yet. Send a WhatsApp message to the connected number and it shows up here within seconds.</p>}
+        {rows && all.length > 0 && list.length === 0 && <p className="mut lv-empty">No messages match these filters.</p>}
+        {!rows && !err && <p className="mut lv-empty">Loading…</p>}
+      </GlassPanel>
+      {s && s.total > all.length && <span className="mut lv-foot">Showing the latest {all.length} of {s.total.toLocaleString('en-IN')} messages</span>}
     </div>
   );
 }

@@ -11,13 +11,13 @@ const QUERY = `query ($cursor: String) {
   shop { currencyCode }
   products(first: 100, after: $cursor, query: "status:active") {
     pageInfo { hasNextPage endCursor }
-    nodes { id title handle onlineStoreUrl productType featuredImage { url } variants(first: 50) { nodes { sku price } } }
+    nodes { id title handle onlineStoreUrl productType featuredImage { url } images(first: 6) { nodes { url } } variants(first: 50) { nodes { sku price selectedOptions { name value } } } }
   }
 }`;
 const MAX_PAGES = 50;                    // 100 products a page, so up to 5,000 products per brand
 
 /**
- * brand -> [{ id, title, handle, url, category, image, currency, variants: [{ sku, price }] }]
+ * brand -> [{ id, title, handle, url, category, image, images, sizes, currency, variants: [{ sku, price }] }]
  * Throws 503 shopify_not_connected without domain/token, 502 when Shopify fails.
  */
 export async function listActiveProducts(brand) {
@@ -46,7 +46,8 @@ export async function listActiveProducts(brand) {
     if (j.errors?.length) throw new HttpError(502, `Shopify refused the request: ${JSON.stringify(j.errors).slice(0, 300)}`, { code: 'shopify_error' });
     currency = j.data?.shop?.currencyCode ?? currency;
     for (const n of j.data?.products?.nodes ?? []) {
-      out.push({ id: n.id, title: n.title, handle: n.handle, url: n.onlineStoreUrl ?? null, category: n.productType || null, image: n.featuredImage?.url ?? null, currency, variants: (n.variants?.nodes ?? []).map((v) => ({ sku: v.sku, price: v.price })) });
+      out.push({ id: n.id, title: n.title, handle: n.handle, url: n.onlineStoreUrl ?? null, category: n.productType || null, image: n.featuredImage?.url ?? null, images: (n.images?.nodes ?? []).map((i) => i.url).filter(Boolean),
+        sizes: [...new Set((n.variants?.nodes ?? []).flatMap((v) => (v.selectedOptions ?? []).filter((o) => /size/i.test(o.name)).map((o) => o.value)))], currency, variants: (n.variants?.nodes ?? []).map((v) => ({ sku: v.sku, price: v.price })) });
     }
     if (!j.data?.products?.pageInfo?.hasNextPage) break;
     cursor = j.data.products.pageInfo.endCursor;

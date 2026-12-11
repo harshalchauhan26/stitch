@@ -180,6 +180,25 @@ describe('the to-do list and the rules editor', () => {
     assert.deepEqual((await t.api('GET', '/gaps', undefined, o.tokens.arjun)).body, []);
   });
 
+  test('/gaps carries what Follow-ups needs: who to write to, the needed-by date, measurements, and the stage a gate holds back', async () => {
+    const lead = (await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+65 8123 4567', city: 'Singapore', whatsapp_consent: 'Yes' }, fields: { event_date: '2027-02-10' }, items: [{ product: 'Lehenga' }] }, o.tokens.priya)).body;
+    let l = lead;
+    for (const to of ['Qualifying', 'Customising', 'Quoted', 'Awaiting payment']) {
+      const r = await t.api('POST', `/leads/${l.id}/stage`, { version: l.version, to, override: true, reason: 'test' }, o.tokens.meera);
+      if (r.status === 200) l = r.body;
+    }
+    const gaps = (await t.api('GET', '/gaps', undefined, o.tokens.priya)).body.filter((g) => g.record_id === lead.id);
+    assert.ok(gaps.length > 0);
+    assert.ok(gaps.every((g) => g.level !== 'optional'), 'optional fields never show');
+    assert.deepEqual(gaps[0].client, { name: null, phone: '+6581234567', city: 'Singapore' });
+    assert.equal(gaps[0].brand_name, 'Noor Atelier');
+    assert.equal(gaps[0].needed_by, '2027-02-10');
+    assert.ok(gaps.some((g) => g.measure), 'measurement gaps are marked');
+    const gate = gaps.find((g) => g.level === 'blocking');
+    if (gate) assert.ok(gate.blocks, 'a blocking gap names the stage it holds back');
+    assert.ok(gaps.filter((g) => g.level !== 'blocking').every((g) => g.blocks === null));
+  });
+
   test('a pod lead cannot lower a gate field, an admin can, and it is logged', async () => {
     const lower = { rules: [{ record_type: 'lead', stage: 'Awaiting payment', field: 'advance_amount', level: 'needed' }] };
     const r = await t.api('PUT', `/brands/${o.na.id}/rules`, lower, o.tokens.meera);

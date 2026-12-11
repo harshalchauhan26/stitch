@@ -24,21 +24,44 @@ export async function getConversation(scope, conversationId, session) {
 }
 
 /**
- * body: { whatsapp_account_id, file_name, text, client_phone?, client_name? }
- * The brand comes from the WhatsApp account; the client from the number in the file name, the sender label, or client_phone.
+ * body: { whatsapp_account_id?, file_name, text, client_phone?, client_name? }
+ * The brand comes from the WhatsApp account (found from the file when not given, see findAccount); the client from the number
+ * in the file name, the sender label, or client_phone.
  * Uploading a longer export of the same chat appends only the new messages.
  */
+/**
+ * Which of the brand numbers this user can see a chat export was on, from the file: a sender (or the file name) that is one
+ * of the numbers, or a brand's name / a number's display name ("Noor Atelier: ..." in an export from the customer's phone);
+ * with only one number, that one. Otherwise asks, listing the numbers ({ code: 'account_needed', accounts }).
+ */
+async function findAccount(scope, text, fileName) {
+  const accounts = await WhatsappAccount.find({ tenant_id: scope.tenantId, active: true, ...scope.brandFilter() }).lean();
+  const brands = await Brand.find({ _id: { $in: accounts.map((a) => a.brand_id) } }).select('name').lean();
+  const brandName = new Map(brands.map((b) => [String(b._id), b.name]));
+  if (accounts.length === 1) return accounts[0];
+  const labels = [...new Set(parseWhatsApp(text, { defaultDateOrder: DATE_ORDER }).messages.map((m) => m.sender)), fileName.replace(/^WhatsApp Chat (with|-)\s*/i, '').replace(/\.(txt|zip)$/i, '')];
+  const phones = new Set(labels.map((l) => phoneFromLabel(l)?.e164).filter(Boolean));
+  const names = new Set(labels.map((l) => l.trim().toLowerCase()));
+  const hit = accounts.filter((a) => phones.has(a.phone_e164) || names.has(String(a.display_name ?? '').toLowerCase()) || names.has(String(brandName.get(String(a.brand_id)) ?? '').toLowerCase()));
+  if (new Set(hit.map((a) => String(a.brand_id))).size === 1) return hit.find((a) => phones.has(a.phone_e164)) ?? hit[0];
+  throw badRequest('Which WhatsApp number was this chat on? Stitch could not tell from the file.', {
+    code: 'account_needed', accounts: accounts.map((a) => ({ id: a._id, phone: a.phone_e164, brand: brandName.get(String(a.brand_id)) ?? '' })),
+  });
+}
+
 export async function uploadConversation(scope, body = {}) {
-  const accountId = id(body.whatsapp_account_id, 'whatsapp_account_id');
-  const account = await WhatsappAccount.findOne({ _id: accountId, tenant_id: scope.tenantId, active: true }).lean();
-  if (!account || !scope.canSeeBrand(account.brand_id)) throw notFound('WhatsApp account');
-  const brand = await Brand.findById(account.brand_id).lean();
   const fileName = str(body.file_name, 'file_name', { max: 255 }) ?? 'chat.txt';
   const text = typeof body.text === 'string' ? body.text : '';
   if (!text.trim()) throw badRequest('The chat file is empty');
   if (text.length > MAX_CHARS) throw badRequest('This chat is too large (over 800,000 characters). Export a shorter range.');
+  const account = body.whatsapp_account_id ? await WhatsappAccount.findOne({ _id: id(body.whatsapp_account_id, 'whatsapp_account_id'), tenant_id: scope.tenantId, active: true }).lean()
+    : await findAccount(scope, text, fileName);
+  if (!account || !scope.canSeeBrand(account.brand_id)) throw notFound('WhatsApp account');
+  const brand = await Brand.findById(account.brand_id).lean();
 
-  const parsed = parseWhatsApp(text, { staffNames: [brand.name, account.display_name].filter(Boolean), defaultDateOrder: DATE_ORDER });
+  // the brand number itself as a sender (an export from the shop's other phone) is the team, never the customer
+  const ownLabels = [...new Set(parseWhatsApp(text, { defaultDateOrder: DATE_ORDER }).messages.map((m) => m.sender))].filter((l) => phoneFromLabel(l)?.e164 === account.phone_e164);
+  const parsed = parseWhatsApp(text, { staffNames: [brand.name, account.display_name, ...ownLabels].filter(Boolean), defaultDateOrder: DATE_ORDER });
   if (!parsed.messages.length) throw badRequest('This does not look like a WhatsApp chat export: no messages were found');
   const hash = contentHash(text);
   const dup = await Conversation.findOne({ tenant_id: scope.tenantId, content_hash: hash }).select('_id file_name').lean();
@@ -50,7 +73,8 @@ export async function uploadConversation(scope, body = {}) {
   const name = str(body.client_name, 'client_name', { max: 120 }) ?? (customerLabel && !looksLikePhone(customerLabel) ? customerLabel : undefined);
 
   return withTransaction(async (session) => {
-    const { client, warnings } = await findOrCreateClient(scope, { phone, ...(name ? { name } : {}) }, session);
+    // the customer wrote to the brand: consent (fills "Unknown" only)
+    const { client, warnings } = await findOrCreateClient(scope, { phone, ...(name ? { name } : {}), ...(customerLabel ? { whatsapp_consent: 'Yes' } : {}) }, session);
     const existing = await Conversation.findOne({ tenant_id: scope.tenantId, whatsapp_account_id: account._id, client_id: client._id, status: { $ne: 'archived' } }).session(session).lean();
     const conv = existing ?? (await Conversation.create([{
       tenant_id: scope.tenantId, whatsapp_account_id: account._id, brand_id: account.brand_id, client_id: client._id,

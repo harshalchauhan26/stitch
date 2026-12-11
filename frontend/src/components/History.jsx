@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ago, inr, label as human } from '../lib/format.js';
 
-const TEXT = {
+export const TEXT = {
   'lead.created': 'Lead created', 'field.set': 'Updated', 'item.added': 'Product added', 'item.updated': 'Product updated', 'item.removed': 'Product removed',
   'owner.changed': 'Owner changed', 'stage.moved': 'Moved', 'stage.overridden': 'Moved past a gate (override)', 'stage.move_blocked': 'Move refused: gate not met',
   'lead.lost': 'Marked lost', 'lead.reopened': 'Reopened', 'lead.won': 'Won: order created', 'payment.recorded': 'Payment recorded', 'payment.received': 'Payment received',

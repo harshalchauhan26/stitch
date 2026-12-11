@@ -17,7 +17,7 @@ export default function Login() {
 
   return (
     <div className={`app st${dark ? ' dark' : ''}`} style={{ alignItems: 'center', justifyContent: 'center' }}>
-      <form onSubmit={submit} style={{ width: 400, maxWidth: 'calc(100% - 32px)', display: 'flex', flexDirection: 'column', gap: 14, padding: '36px 36px 28px', background: 'var(--sf)', border: '1px solid var(--ln)', borderRadius: 24, boxShadow: 'var(--shadow)' }}>
+      <form onSubmit={submit} className="gp" style={{ width: 400, maxWidth: 'calc(100% - 32px)', display: 'flex', flexDirection: 'column', gap: 14, padding: '36px 36px 28px' }}>
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}><Logo height={52} /></div>
         <h1 className="ttl" style={{ textAlign: 'center', marginBottom: 6 }}>Welcome back</h1>
         <input className="inp" type="email" placeholder="Email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />

@@ -7,6 +7,7 @@ import { id, int, oneOf, str } from '../lib/validate.js';
 import { Conversation, Lead, LeadIssue, Message } from '../models/index.js';
 import { conversationDto, getConversation, linkLead, messageDto, unlinkLead, uploadConversation } from '../services/conversations.js';
 import { writeEvent } from '../services/events.js';
+import { homeView, listInbox } from '../services/home.js';
 import { getLead } from '../services/leads.js';
 
 export const conversationsRouter = Router();
@@ -24,6 +25,10 @@ conversationsRouter.get('/conversations', async (req, res) => {
   const list = await Conversation.find(filter).sort({ last_msg_at: -1 }).limit(int(req.query.limit, 'limit', { min: 1, max: 200 }) ?? 50).lean();
   res.json(list.map(conversationDto));
 });
+
+// The Inbox list (each chat with its last message, lead and status) and the Home summary; both read only (services/home.js)
+conversationsRouter.get('/inbox', async (req, res) => res.json(await listInbox(req.scope, { brand: req.query.brand, limit: req.query.limit })));
+conversationsRouter.get('/home', async (req, res) => res.json(await homeView(req.scope, { brand: req.query.brand })));
 
 /** ?after=<idx>&limit=  pages through the messages in order */
 conversationsRouter.get('/conversations/:id', async (req, res) => {

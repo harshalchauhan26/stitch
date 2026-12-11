@@ -7,6 +7,11 @@ const TenantSchema = new Schema({
   name: { type: String, required: true, trim: true },
   slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
   active: { type: Boolean, default: true },
+  // Settings → Reading chats (services/chatSettings.js); null = the default
+  chat_reading: {
+    auto_read: { type: Boolean, default: null }, read_unlinked: { type: Boolean, default: null },
+    auto_accept: { type: Boolean, default: null }, accept_after_hours: { type: Number, default: null },
+  },
 }, baseOptions('tenants'));
 
 // user <-> team is many-to-many through memberships[]

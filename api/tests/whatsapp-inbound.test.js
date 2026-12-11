@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
+import { Client } from '../src/models/index.js';
 import { checkCaller, drainInbound, flatten } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
@@ -119,6 +120,8 @@ describe('the webhook', () => {
     const rows = (await t.api('GET', '/whatsapp/inbound', undefined, org.admin)).body;
     assert.deepEqual(rows.map((r) => r.status), ['processed', 'processed']);
     assert.equal(rows[0].summary.repeats, 1);
+    assert.equal(rows[0].brand_id, org.na.id, 'each call says which brand its chat is on');
+    assert.equal((await Client.findOne({ phone_e164: '+919876543210' }).lean()).whatsapp_consent, 'Yes', 'the customer wrote first: consent');
   });
 
   test("the team's reply from the phone is added as staff, and the sales team of another brand cannot see the chat", async () => {

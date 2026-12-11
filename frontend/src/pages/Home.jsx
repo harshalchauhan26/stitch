@@ -1,62 +1,105 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import Icon from '../lib/Icon.jsx';
+import PageHeader from '../components/PageHeader.jsx';
+import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dayLabel, greeting, inr, longDate, plural } from '../lib/format.js';
+import { greeting, inr, plural } from '../lib/format.js';
+import { ask, openWhatsApp, who } from '../lib/inbox.js';
 
-/** The morning view: what is open, what is blocked, what to close first. */
+const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const day = (iso) => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+
+const TILES = [
+  ['reply', 'Waiting for a reply', 'Open inbox', '/chats?show=reply'],
+  ['details', 'Details to add', 'Review', '/chats?show=details'],
+  ['due', 'Due this week', 'See dates', '/leads?due=week'],
+  ['ready', 'Ready to dispatch', 'Dispatch', '/dispatches'],
+];
+const STATE = { at_risk: ['blocking', 'At risk'], on_track: ['ok', 'On track'], waiting: [undefined, 'Waiting'] };
+
+/** Each needs-you row: the pill, the one-line reason and the one action. */
+function row(n) {
+  if (n.kind === 'reply') return { pill: ['reply', 'Needs a reply'], reason: n.reason, act: 'Reply', to: `/chats/${n.conversation_id}?reply=1` };
+  if (n.kind === 'details') return { pill: ['details', 'Details to add'], reason: 'New details from the chat to check', act: `Add ${plural(n.count, 'detail')}`, to: `/chats/${n.conversation_id}` };
+  if (n.kind === 'payment') return { pill: ['ok', 'Payment'], reason: `Sent payment proof · ${inr(n.amount)}${n.record_no ? ` for ${n.record_no}` : ''}`, act: 'Confirm' };
+  if (n.kind === 'visit') return { pill: ['ok', 'Store visit'], reason: 'Asked to visit the store', act: 'Open chat', to: `/chats/${n.conversation_id}` };
+  const q = ask(n.gaps[0], null, []);
+  return { pill: ['missing', 'Missing info'], reason: `No ${n.gaps.map((g) => g.label.toLowerCase()).join(', ')} yet`, act: q ? 'Ask' : 'Open chat', ask: q?.text, to: q ? undefined : `/chats/${n.conversation_id}` };
+}
+
+/** The default page: what needs you today, and what is due this week. */
 export default function Home() {
   const nav = useNavigate();
-  const { user, brand, say } = useApp();
+  const { user, brand, brands, brandById, say } = useApp();
   const [d, setD] = useState(null);
   useEffect(() => {
-    const b = brand === 'ALL' ? undefined : brand;
-    Promise.all([api.leads({ brand: b, stage_type: 'open', limit: 200 }), api.orders({ brand: b, limit: 200 }), api.gaps({ brand: b }), api.gaps({ brand: b, owner: 'me' }), api.weekly({ brand: b })])
-      .then(([leads, orders, gaps, mine, week]) => setD({ leads, orders, gaps, mine, week }))
-      .catch((e) => say(e.message));
+    api.home({ brand: brand === 'ALL' ? undefined : brand }).then(setD).catch((e) => say(e.message));
   }, [brand, say]);
-  if (!d) return <div className="ph mut">Loading…</div>;
 
-  const live = d.orders.orders.filter((o) => o.stage !== 'Delivered');
-  const due = live.reduce((n, o) => n + Math.max(0, o.balance_due), 0);
-  const blocking = d.gaps.filter((g) => g.level === 'blocking');
-  const soon = d.leads.leads.filter((l) => l.days_to_event != null && l.days_to_event >= 0 && l.days_to_event <= 30).length;
-  const kpi = (n, l, to, color) => (
-    <Link className="kpi" to={to}><span className="m kn" style={{ fontSize: 30, fontWeight: 500, color }}>{n}</span><span className="mut">{l}</span></Link>
+  const now = new Date();
+  const header = (
+    <PageHeader panel search={false} title={`${greeting(now)}, ${user?.name?.split(' ')[0] ?? ''}`}
+      sub={`${DOW[now.getDay()]} ${now.getDate()} ${MON[now.getMonth()]} · ${plural(brands.length, 'brand')} · here is what needs you today`}
+      actions={<Button variant="primary" icon="plus" to="/leads/new">New lead</Button>} />
   );
+  if (!d) return <div className="home">{header}<span className="mut">Loading…</span></div>;
+
+  const brandName = (id) => brandById(id)?.name ?? '';
+  const confirm = async (n) => {
+    setD((x) => ({ ...x, needs: x.needs.filter((y) => y !== n) }));          // gone at once; back on error
+    try { await api.updatePayment(n.payment_id, { status: 'received' }); say('Payment confirmed'); }
+    catch (e) { setD((x) => ({ ...x, needs: [...x.needs, n] })); say(e.message); }
+  };
+  const act = (n, r) => (n.kind === 'payment' ? confirm(n) : r.ask ? openWhatsApp(n.client?.phone, r.ask) : nav(r.to));
+
   return (
-    <div style={{ overflow: 'auto', padding: '28px 28px 40px', display: 'flex', flexDirection: 'column', gap: 26 }}>
-      <div><span className="mut">{longDate()}</span><h1 className="ttl" style={{ marginTop: 6 }}>{greeting()}, {user?.name?.split(' ')[0]}</h1></div>
-      <div style={{ display: 'flex', borderTop: '1px solid var(--ln)', borderBottom: '1px solid var(--ln)' }}>
-        {kpi(d.leads.total, 'open leads', '/leads')}
-        {kpi(d.mine.length, 'my gaps', '/gaps?owner=me', d.mine.length ? 'var(--amb)' : undefined)}
-        {kpi(blocking.length, 'blocking gaps', '/gaps?level=blocking', blocking.length ? 'var(--red)' : undefined)}
-        {kpi(soon, 'events in 30 days', '/leads')}
-        {kpi(live.length, 'orders in progress', '/orders')}
-        {kpi(inr(due), 'balance to collect', '/orders', due ? 'var(--amb)' : undefined)}
-        {kpi(d.week.totals.dispatched, 'shipped this week', '/dispatches')}
+    <div className="home">
+      {header}
+      <div className="tiles">
+        {TILES.map(([k, label, link, to]) => (
+          <Link key={k} className="gp tile" to={to}>
+            <span className="mut">{label}</span>
+            <span className="tile-n">{d.counts[k]}</span>
+            <span className="tile-l">{link} →</span>
+          </Link>
+        ))}
       </div>
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 900 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}><h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Close these first</h2><span className="mut">{plural(d.gaps.length, 'gap')} open · blocking first, then the nearest event</span><span style={{ flexGrow: 1 }} /><Link to="/gaps">All gaps</Link></div>
-        <div className="tbl">
-          {d.gaps.slice(0, 8).map((g) => (
-            <div key={`${g.record_id}-${g.field}-${g.item_id ?? ''}`} className="r" style={{ gridTemplateColumns: '14px 1.2fr 1.4fr 130px', cursor: 'pointer' }} onClick={() => nav(`/leads/${g.record_id}`)}>
-              <span className="rd" style={{ background: g.level === 'blocking' ? 'var(--red)' : 'var(--amb)' }} />
-              <span><b style={{ fontWeight: 500 }}>{g.client_name}</b> <span className="bd">{g.brand}</span> <span className="m mut" style={{ fontSize: 11 }}>{g.record_no}</span></span>
-              <span>{g.item_label ? `${g.item_label}: ` : ''}{g.label} <span className="mut">· {g.stage}</span></span>
-              <span className="m" style={{ fontSize: 12, color: g.days_to_event != null && g.days_to_event <= 14 ? 'var(--red)' : 'var(--ink2)' }}>{g.event_date ? `${dayLabel(g.event_date)} · ${g.days_to_event}d` : 'no event date'}</span>
-            </div>
-          ))}
-          {d.gaps.length === 0 && <div className="r" style={{ gridTemplateColumns: '1fr' }}><span className="chip grn" style={{ justifySelf: 'start' }}><Icon name="check" small />Nothing missing on open leads</span></div>}
-        </div>
-      </section>
-      <section style={{ display: 'flex', gap: 12 }}>
-        <Link className="qa" to="/leads/new"><Icon name="plus" />Add a lead by hand</Link>
-        <Link className="qa" to="/chats"><Icon name="chat" />Fill a lead from a WhatsApp chat</Link>
-        <Link className="qa" to="/orders"><Icon name="orders" />Orders board</Link>
-        <Link className="qa" to="/dispatches"><Icon name="truck" />This week's dispatches</Link>
-      </section>
+      <div className="home-grid">
+        <GlassPanel>
+          <div className="ph-h"><h2>Needs you now</h2><span style={{ flexGrow: 1 }} /><Button variant="ghost" small to="/chats">See all</Button></div>
+          {d.needs.map((n) => {
+            const r = row(n); const c = who(n.client);
+            return (
+              <div key={`${n.kind}-${n.payment_id ?? n.conversation_id}`} className="need">
+                <Avatar name={c.name} label={c.label} />
+                <span className="need-t">
+                  <span><b>{c.name}</b> <span className="mut">· {brandName(n.brand_id)}</span></span>
+                  <span className="mut need-r">{r.reason}</span>
+                </span>
+                <Pill tone={r.pill[0]}>{r.pill[1]}</Pill>
+                <Button small variant={n.kind === 'payment' ? 'primary' : 'secondary'} onClick={() => act(n, r)}>{r.act}</Button>
+              </div>
+            );
+          })}
+          {d.needs.length === 0 && <div className="need"><span /><Pill tone="ok" icon="check">Nothing waiting on you</Pill></div>}
+        </GlassPanel>
+        <GlassPanel>
+          <div className="ph-h"><h2>Due this week</h2></div>
+          {d.due.map((x, i) => {
+            const dt = day(x.date); const [tone, text] = STATE[x.state];
+            return (
+              <Link key={i} className="due" to={x.link}>
+                <span className="due-d"><small>{MON[dt.getMonth()].toUpperCase()}</small><b>{dt.getDate()}</b></span>
+                <span className="need-t"><b>{x.what}</b><span className="mut need-r">{who(x.client).name} · {brandName(x.brand_id)}</span></span>
+                <Pill tone={tone}>{text}</Pill>
+              </Link>
+            );
+          })}
+          {d.due.length === 0 && <div className="due"><span /><span className="mut">Nothing due in the next 7 days</span></div>}
+        </GlassPanel>
+      </div>
     </div>
   );
 }

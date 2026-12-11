@@ -7,8 +7,10 @@ import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
 import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
 import { firstLink, pickCatalogue } from '../lib/productMatch.js';
-import { id, ids, int, str, todayIso } from '../lib/validate.js';
-import { Client, Conversation, Extraction, Lead, Message, Product } from '../models/index.js';
+import { id, ids, int, localToDate, str, todayIso } from '../lib/validate.js';
+import { phoneFromLabel } from '../lib/normalise.js';
+import { looksLikePhone, parseWhatsApp } from '../lib/whatsappParser.js';
+import { Brand, Client, Conversation, Extraction, Lead, Message, Product, WhatsappAccount } from '../models/index.js';
 import { clientInput } from './clients.js';
 import { getConversation, linkLead } from './conversations.js';
 import { complete } from './llm.js';
@@ -612,10 +614,10 @@ export const extractionDto = (e) => ({
 });
 
 /** What reading a chat needs besides the lead: the brand's rules and fields, the numbered chat, the catalogue, the linked product. */
-export async function readContext(tenantId, conv) {
+export async function readContext(tenantId, conv, given = null) {     // given: messages not saved anywhere (the New lead form)
   const rb = await loadBrandRules(tenantId, conv.brand_id);
   const [messages, productList] = await Promise.all([
-    Message.find({ conversation_id: conv._id }).sort({ idx: 1 }).lean(),
+    given ?? Message.find({ conversation_id: conv._id }).sort({ idx: 1 }).lean(),
     Product.find({ tenant_id: tenantId, brand_id: conv.brand_id, active: true }).select('sku name base_price handle').sort({ name: 1 }).limit(3000).lean(),
   ]);
   const { shown, linked } = pickCatalogue(productList, messages.map((m) => m.text));
@@ -683,11 +685,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     const text = answers.map((a) => a.text).join('\n---\n');
     const model = answers[0].model;
     const out = mergeAnswers(answers.map((a) => liftProducts(parseJson(a.text))), activeItems(lead ?? { items: [] }).length);
-    // no product from the model and none on the lead: the chat's first product link names it
-    if (link && !out.new_items?.length && !(lead?.items ?? []).some((i) => !i.removed_at)) {
-      const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
-      out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
-    }
+    if (!(lead?.items ?? []).some((i) => !i.removed_at)) linkedItem(out, link, linked);
 
     // a new lead gets its products now (via createLead, so its checks apply); an existing lead gets "Add product" suggestions
     const extra = [];
@@ -742,6 +740,51 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
   }
 }
 
+// no product from the model and none on the lead: the chat's first product link names it
+function linkedItem(out, link, linked) {
+  if (!link || out.new_items?.length) return;
+  const known = linked.find((p) => String(p.handle).toLowerCase() === link.handle);
+  out.new_items = [{ product: known?.name ?? link.name, sku: known?.sku ?? null, quantity: 1, message: link.idx, confidence: 0.95, evidence: `product link: /products/${link.handle}` }];
+}
+
+// WhatsApp Web's "copy" puts the time first ([10:30 am, 11/12/2026] Name: text); the export puts the date first
+const webCopy = (t) => t.replace(/^\[(\d{1,2}:\d{2}(?::\d{2})?\s?(?:[ap]\.?m\.?)?),\s*(\d{1,2}[/.]\d{1,2}[/.]\d{2,4})\]/gim, '[$2, $1]');
+
+/**
+ * The New lead form's "Fill the form": pasted messages read with the same prompt and checks as a chat, on an empty lead.
+ * Nothing is saved; the answer is suggestions for the form. Text that is not a chat counts as one message from the customer.
+ */
+export async function readDraft(scope, body = {}) {
+  const brandId = id(body.brand_id, 'brand_id');
+  if (!scope.canSeeBrand(brandId)) throw notFound('Brand');
+  const text = str(body.text, 'Chat', { required: true, max: 200000 });
+  const [brand, accounts] = await Promise.all([Brand.findOne({ _id: brandId, tenant_id: scope.tenantId }).select('name').lean(), WhatsappAccount.find({ brand_id: brandId }).select('display_name').lean()]);
+  if (!brand) throw notFound('Brand');
+  const parsed = parseWhatsApp(webCopy(text), { staffNames: [brand.name, ...accounts.map((a) => a.display_name)].filter(Boolean) }).messages;
+  const now = new Date();
+  const messages = (parsed.length ? parsed : [{ sender: 'Customer', role: 'customer', text: text.trim() }])
+    .map((m, idx) => ({ _id: idx, idx, ts: m.ts ? localToDate(m.ts) : now, sender: m.sender, role: m.role, text: m.text, media: m.media ?? null }));
+  const ctx = await readContext(scope.tenantId, { brand_id: brandId }, messages);
+  const lead = { items: [], fields: {} };
+  const { parts } = chatParts(messages);
+  const answers = [];
+  for (const [i, p] of parts.entries()) {
+    const a = await complete(buildPrompt({ rb: ctx.rb, fill: ctx.fill, client: {}, lead, products: ctx.shown, linked: ctx.linked, messages: p, today: todayIso(),
+      part: parts.length > 1 ? { n: i + 1, of: parts.length, from: p[0].idx, to: p.at(-1).idx } : null }));
+    if (a.cutOff) throw new HttpError(502, 'The model\'s answer was cut off before it finished. Paste a shorter part of the chat', { code: 'llm_cut_off' });
+    answers.push(a);
+  }
+  const out = mergeAnswers(answers.map((a) => liftProducts(parseJson(a.text))), 0);
+  linkedItem(out, ctx.link, ctx.linked);
+  const v = validateOutput(out, { ...ctx, client: {}, lead, addItems: readNewItems(out, ctx).items });
+  const who = parsed.find((m) => m.role === 'customer')?.sender;
+  return {
+    suggestions: v.suggestions.map(({ scope: sc, field, label, type, value, confidence, evidence, note }) => ({ scope: sc, field, label, type, value, confidence, evidence, note })),
+    customer: { phone: looksLikePhone(who) ? phoneFromLabel(who)?.e164 ?? null : null, name: who && !looksLikePhone(who) ? who : null },
+    customer_wrote: messages.some((m) => m.role === 'customer'),
+  };
+}
+
 // another brand's run answers 404
 async function loadExtraction(scope, extractionId) {
   const ex = await Extraction.findOne({ _id: id(extractionId, 'extraction id'), tenant_id: scope.tenantId });
@@ -789,10 +832,13 @@ export async function decide(scope, extractionId, body, action, { auto = false }
       const lead = await getLead(scope, ex.lead_id);                                                     // fresh version for each edit
       if (auto && s.scope !== 'new_item' && !blank(await currentValue(lead, s))) continue;               // filled since the read: a person decides
       s.decided_by = scope.user._id; s.decided_at = new Date(); s.auto = auto;
+      const had = s.scope === 'new_item' ? new Set((lead.items ?? []).map((i) => String(i._id))) : null;
+      s.before = s.scope === 'new_item' ? null : (await currentValue(lead, s)) ?? null;
       await updateLead(scope, lead._id, {
         version: lead.version, ...editFor(s), source: 'chat', source_message_id: s.source_message_id ? String(s.source_message_id) : undefined,
         reason: 'Accepted from a chat suggestion',
       });
+      if (had) s.created_item_id = (await getLead(scope, lead._id)).items.find((i) => !had.has(String(i._id)))?._id ?? null;
       s.status = 'accepted'; applied++;
       if (s.scope === 'client') clientChanged = true;
     } catch (e) { s.status = 'failed'; s.error = e.message; failed++; }
@@ -801,4 +847,39 @@ export async function decide(scope, extractionId, body, action, { auto = false }
   // a client detail (email, city ...) can change the gaps of the client's other open leads too
   if (clientChanged) await recountLeads(scope.tenantId, { client_id: (await getLead(scope, ex.lead_id)).client_id });
   return { ...extractionDto(ex), applied, failed };
+}
+
+/**
+ * Undo: put the named suggestions back to pending. A dismissed one just reopens. An accepted one (by this person, not the
+ * automatic pass) gets the lead's earlier value back, or its added product removed, but only while the lead still holds
+ * what the accept wrote: anything changed since stays as it is and is reported as failed.
+ */
+export async function revert(scope, extractionId, body) {
+  const ex = await loadExtraction(scope, extractionId);
+  const want = ids(body?.suggestion_ids, 'suggestion_ids');
+  if (!want?.length) throw badRequest('suggestion_ids is required');
+  let reverted = 0, failed = 0, clientChanged = false;
+  for (const s of ex.suggestions.filter((x) => want.some((w) => w.equals(x._id)))) {
+    if (s.status === 'accepted') {
+      if (s.auto || String(s.decided_by) !== String(scope.user._id)) { failed++; continue; }
+      try {
+        const lead = await getLead(scope, ex.lead_id);
+        let edit;
+        if (s.scope === 'new_item') {
+          if (!s.created_item_id || !lead.items.some((i) => String(i._id) === String(s.created_item_id) && !i.removed_at)) { failed++; continue; }
+          edit = { items: [{ id: String(s.created_item_id), remove: true }] };
+        } else {
+          if (!same(await currentValue(lead, s), s.value)) { failed++; continue; }
+          edit = editFor({ scope: s.scope, field: s.field, item_id: s.item_id, value: s.before ?? null });
+        }
+        await updateLead(scope, lead._id, { version: lead.version, ...edit, reason: 'Undo of an accepted chat suggestion' });
+        if (s.scope === 'client') clientChanged = true;
+      } catch { failed++; continue; }
+    } else if (s.status !== 'dismissed') continue;
+    Object.assign(s, { status: 'pending', decided_by: null, decided_at: null, before: undefined, created_item_id: null });
+    reverted++;
+  }
+  await ex.save();
+  if (clientChanged) await recountLeads(scope.tenantId, { client_id: (await getLead(scope, ex.lead_id)).client_id });
+  return { ...extractionDto(ex), reverted, failed };
 }

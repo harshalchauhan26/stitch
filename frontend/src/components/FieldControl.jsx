@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import Icon from '../lib/Icon.jsx';
 import { inr, toPaise, toRupees } from '../lib/format.js';
 
 const LEVEL = { blocking: ['red', 'Blocking'], needed: ['amb', 'Needed'], optional: [null, 'Optional'] };
@@ -55,6 +56,52 @@ export default function FieldControl({ def, value, onSave, disabled }) {
       <input className={`inp${bad ? ' err' : ''}`} type={type} aria-label={def.label} defaultValue={shown} key={`${def.key}-${shown}`} placeholder={ph} disabled={disabled}
         inputMode={['number', 'currency'].includes(def.type) ? 'decimal' : undefined} title={bad || undefined}
         onBlur={(e) => save(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
+      {bad && <span className="err-t">{bad}</span>}
+    </span>
+  );
+}
+
+/**
+ * A value that turns into an input when clicked. Enter or leaving the field saves, Esc cancels, a "Saved" tick follows.
+ * onSave(apiValue) returns true when it saved. Values Stitch fills in itself are shown, never edited.
+ */
+export function InlineEdit({ def, value, onSave, disabled, children }) {
+  const [on, setOn] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [bad, setBad] = useState(null);
+  const done = useRef(false);
+  useEffect(() => { if (!saved) return undefined; const t = setTimeout(() => setSaved(false), 1600); return () => clearTimeout(t); }, [saved]);
+  if (def.computed || disabled || !on) {
+    const can = !def.computed && !disabled;
+    return (
+      <span className="ie-wrap">
+        {can ? <button type="button" className="ie" title="Click to edit" onClick={() => { done.current = false; setBad(null); setOn(true); }}>{children}</button> : children}
+        {saved && <span className="saved" role="status"><Icon name="check" small />Saved</span>}
+      </span>
+    );
+  }
+  const commit = async (raw) => {
+    if (done.current) return;
+    const v = fromInput(def, raw);
+    if (typeof v === 'number' && Number.isNaN(v)) { setBad(def.type === 'currency' ? 'Enter an amount in rupees, e.g. 95000' : 'Enter a number'); return; }
+    done.current = true;
+    if (String(v ?? '') === String(value ?? '')) { setOn(false); return; }
+    const ok = await onSave(v);
+    setOn(false);
+    if (ok) setSaved(true);
+  };
+  const keys = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); done.current = true; setOn(false); }
+    else if (e.key === 'Enter' && (def.type !== 'longtext' || e.metaKey || e.ctrlKey)) { e.preventDefault(); commit(e.target.value); }
+  };
+  const common = { className: `inp${bad ? ' err' : ''}`, 'aria-label': def.label, autoFocus: true, defaultValue: display(def, value), onKeyDown: keys, onBlur: (e) => commit(e.target.value) };
+  const opts = def.options?.length ? def.options : def.type === 'bool' ? ['Yes', 'No'] : null;
+  return (
+    <span className="ie-wrap ie-on">
+      {opts ? <select {...common} onChange={(e) => commit(e.target.value)}><option value="">—</option>{opts.map((o) => <option key={o}>{o}</option>)}</select>
+        : def.type === 'longtext' ? <textarea {...common} rows={3} />
+          : <input {...common} type={def.type === 'date' ? 'date' : 'text'} inputMode={['number', 'currency'].includes(def.type) ? 'decimal' : undefined}
+            placeholder={def.type === 'currency' ? '₹ amount' : def.unit ?? ''} />}
       {bad && <span className="err-t">{bad}</span>}
     </span>
   );

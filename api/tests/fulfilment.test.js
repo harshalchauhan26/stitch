@@ -123,3 +123,46 @@ describe('dispatches and the weekly view', () => {
     assert.equal((await t.api('GET', '/dispatches/weekly?week=2021-W53', undefined, o.tokens.priya)).status, 400);
   });
 });
+
+let boardOrder;
+describe('the orders board', () => {
+  test('each order carries its brand name, due date and the one blocker its next move would hit', async () => {
+    let lead = ok(await t.api('POST', '/leads', {
+      brand_id: o.na.id, client: { phone: '+971 50 000 0042', whatsapp_consent: 'Yes', city: 'Dubai' },
+      fields: { event_date: '2026-12-20', country: 'UAE', quote_amount: 9000000, promised_ship_date: '2026-12-14', delivery_address: '1 Marina, Dubai' },
+      items: [{ product: 'Velvet garara', fields: { waist: 30 } }],
+    }, o.tokens.priya), 201);
+    for (const to of ['Qualifying', 'Customising', 'Quoted', 'Awaiting payment']) lead = ok(await t.api('POST', `/leads/${lead.id}/stage`, { version: lead.version, to }, o.tokens.priya));
+    ok(await t.api('POST', `/leads/${lead.id}/payments`, { kind: 'advance', amount: 3000000, status: 'received', mode: 'UPI', transaction_ref: 'B-ADV-1' }, o.tokens.priya), 201);
+    lead = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
+    const orderId = ok(await t.api('POST', `/leads/${lead.id}/stage`, { version: lead.version, to: 'Won' }, o.tokens.priya)).order_id;
+    boardOrder = orderId;
+    const row = async () => ok(await t.api('GET', '/orders?limit=200', undefined, o.tokens.priya)).orders.find((x) => x.id === orderId);
+    let r = await row();
+    assert.equal(r.brand_name, 'Noor Atelier');
+    assert.equal(r.due, '2026-12-14', 'the promised ship date');
+    assert.equal(r.client.city, 'Dubai');
+    assert.equal(r.client.name, null, 'no name: the page shows "Customer · Dubai"');
+    assert.equal(r.blocker, null, 'nothing blocks Spec locked');
+    let ord = ok(await t.api('GET', `/orders/${orderId}`, undefined, o.tokens.priya));
+    for (const to of ['Spec locked', 'Measurements']) ord = ok(await t.api('POST', `/orders/${orderId}/stage`, { version: ord.version, to }, o.tokens.priya));
+    r = await row();
+    assert.equal(r.blocker?.field, 'customer_sign_off', 'Production waits for the measurement sign-off');
+    assert.equal((await t.api('POST', `/orders/${orderId}/stage`, { version: ord.version, to: 'Production' }, o.tokens.priya)).body.blockers[0].field, r.blocker.field, 'the same check the move makes');
+  });
+});
+
+describe('the dispatch checklist', () => {
+  test('the packing ticks and the booked courier are saved on the order, and a shipped order takes no more ticks', async () => {
+    const c = ok(await t.api('PATCH', `/orders/${boardOrder}/dispatch-check`, { invoice: true, courier: 'Aramex', awb: 'ar-1234' }, o.tokens.priya));
+    assert.deepEqual([c.invoice, c.packed, c.courier, c.awb], [true, false, 'Aramex', 'AR-1234']);
+    assert.equal((await t.api('PATCH', `/orders/${boardOrder}/dispatch-check`, { packed: 'yes' }, o.tokens.priya)).status, 400);
+    const row = ok(await t.api('GET', '/orders?limit=200', undefined, o.tokens.priya)).orders.find((x) => x.id === boardOrder);
+    assert.equal(row.dispatch_check.invoice, true);
+    assert.equal(row.ship_to, '1 Marina, Dubai');
+    const events = ok(await t.api('GET', `/orders/${boardOrder}/events`, undefined, o.tokens.priya));
+    assert.ok(events.some((e) => e.type === 'dispatch.checklist'), 'the tick is in the history');
+    assert.equal((await t.api('PATCH', `/orders/${order.id}/dispatch-check`, { packed: true }, o.tokens.priya)).status, 400, 'already dispatched');
+    assert.equal((await t.api('PATCH', `/orders/${boardOrder}/dispatch-check`, { packed: true }, o.tokens.meera)).status, 200, 'anyone on the brand can tick');
+  });
+});

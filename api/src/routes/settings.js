@@ -8,6 +8,7 @@ import { AuditLog, Brand, BrandTemplate, FieldDef, RequiredRule } from '../model
 import { brandFields, createCustomField, CUSTOM_LEVELS, stagesFor, updateBrandField, updatePipeline } from '../services/brandConfig.js';
 import { recountLeads } from '../services/recount.js';
 import { actorFor, requireBrand, requireRole } from '../services/scope.js';
+import { chatSettingsView, saveChatSettings } from '../services/chatSettings.js';
 
 export const settingsRouter = Router();
 
@@ -16,6 +17,10 @@ const defDto = (d) => ({
   done_values: d.done_values ?? null, unit: d.unit, min: d.min, max: d.max, hint: d.hint, computed: d.computed, applies_when: d.applies_when,
   aliases: d.aliases ?? [], value_aliases: d.value_aliases ?? null, overflow_to: d.overflow_to ?? [],
 });
+
+// Settings → Reading chats: everyone can see them, admins change them
+settingsRouter.get('/settings/chat-reading', async (req, res) => res.json(await chatSettingsView(req.scope.tenantId)));
+settingsRouter.put('/settings/chat-reading', async (req, res) => res.json(await saveChatSettings(req.scope, req.body)));
 
 settingsRouter.get('/field-defs', async (req, res) => {
   res.json((await FieldDef.find({ tenant_id: req.scope.tenantId, active: true, brand_id: null }).sort({ scope: 1, key: 1 }).lean()).map(defDto));

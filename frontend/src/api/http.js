@@ -52,17 +52,20 @@ export default {
   productList: (q) => req('GET', `/products${qs(q)}`),                           // q.active = 'all' includes switched-off ones
   createProduct: (body) => req('POST', '/products', body),
   updateProduct: (id, body) => req('PATCH', `/products/${id}`, body),
+  productChats: (id) => req('GET', `/products/${id}/chats`),
   syncProducts: (brandId) => req('POST', `/brands/${brandId}/products/sync`, {}), // from the brand's Shopify store
 
   // leads
   leads: (q) => req('GET', `/leads${qs(q)}`),
   lead: (id) => req('GET', `/leads/${id}`),
   createLead: (body) => req('POST', '/leads', body),
+  readChat: (body) => req('POST', '/leads/read-chat', body),
   updateLead: (id, body) => req('PATCH', `/leads/${id}`, body),
   moveLead: (id, body) => req('POST', `/leads/${id}/stage`, body),
   loseLead: (id, body) => req('POST', `/leads/${id}/lost`, body),
   reopenLead: (id, body) => req('POST', `/leads/${id}/reopen`, body),
   leadEvents: (id) => req('GET', `/leads/${id}/events`),
+  leadChats: (id, messages) => req('GET', `/leads/${id}/conversations${qs({ messages })}`),   // its chats, newest first, with the last N messages
   leadPayments: (id) => req('GET', `/leads/${id}/payments`),
   addLeadPayment: (id, body) => req('POST', `/leads/${id}/payments`, body),
   updatePayment: (id, body) => req('PATCH', `/payments/${id}`, body),
@@ -83,6 +86,8 @@ export default {
   signOff: (id) => req('POST', `/customisations/${id}/sign-off`, {}),
   approve: (id) => req('POST', `/customisations/${id}/approve`, {}),
   orderDispatches: (id) => req('GET', `/orders/${id}/dispatches`),
+  dispatches: (q) => req('GET', `/dispatches${qs(q)}`),
+  dispatchCheck: (id, body) => req('PATCH', `/orders/${id}/dispatch-check`, body),
   addDispatch: (id, body) => req('POST', `/orders/${id}/dispatches`, body),
   updateDispatch: (id, body) => req('PATCH', `/dispatches/${id}`, body),
   weekly: (q) => req('GET', `/dispatches/weekly${qs(q)}`),
@@ -98,6 +103,8 @@ export default {
   deleteInbound: (id) => req('DELETE', `/whatsapp/inbound/${id}`),
   unreadCount: () => req('GET', '/unread-chats'),                                   // admin: { unread }
   readUnread: () => req('POST', '/conversations/read-unread', {}),                // admin: runs in the background
+  chatReading: () => req('GET', '/settings/chat-reading'),                        // Settings → Reading chats
+  saveChatReading: (body) => req('PUT', '/settings/chat-reading', body),          // admin
   uploadChat: (body) => req('POST', '/conversations', body),
   chatLeads: (id) => req('GET', `/conversations/${id}/suggestions`),              // the customer's open leads with this brand
   extract: (id, body) => req('POST', `/conversations/${id}/extract`, body),       // { lead_id } or { create_lead: true, owner_id?, confirm_new_purchase? }
@@ -113,6 +120,9 @@ export default {
   addQaWord: (field, word) => req('POST', '/qa/add-word', { field, word }),        // admin: a learned word becomes a rule
   acceptExtraction: (id, ids) => req('POST', `/extractions/${id}/accept`, { suggestion_ids: ids }),    // ids omitted = all pending
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),
+  revertExtraction: (id, ids) => req('POST', `/extractions/${id}/revert`, { suggestion_ids: ids }),     // Undo: back to pending, earlier values restored
+  inbox: (q) => req('GET', `/inbox${qs(q)}`),                                     // chats with last message, lead and status
+  home: (q) => req('GET', `/home${qs(q)}`),                                       // Home: counts, needs-you list, due this week
 
   // e-mails to the team (docs/MAILER.md), admins only
   mails: (q) => req('GET', `/mail${qs(q)}`),                                      // the last 100

@@ -1,92 +1,119 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
-import LeadDrawer from '../components/LeadDrawer.jsx';
+import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dayLabel, phone, plural } from '../lib/format.js';
+import { dayLabel, inr } from '../lib/format.js';
+import { who } from '../lib/inbox.js';
 
-/** Leads: a Kanban of the selected brand's own pipeline (each brand has its own stages), or a table across brands. */
+const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost']];
+const STEP = { reply: ['reply', 'Reply'], details: ['details', 'Add details'], ask: ['missing', 'Ask for info'], quote: ['quote', 'Send quote'], payment: ['ok', 'Confirm payment'] };
+const daysTo = (iso) => Math.round((new Date(`${iso.slice(0, 10)}T00:00:00`) - new Date(new Date().toDateString())) / 864e5);
+
+/** Leads: a table of who needs you, every open lead, a board per stage, or the closed ones. A row opens the lead's own page. */
 export default function Leads() {
-  const { id } = useParams();
+  const { user } = useApp();
+  return user ? <LeadsList key={user.id} /> : null;           // the saved tab and brand are per user: wait for the user
+}
+
+function LeadsList() {
   const nav = useNavigate();
   const { brand, setBrand, brands, brandById, refreshSummary, say, user } = useApp();
+  const saved = `stitch.leads.${user.id}`;                              // last tab and brand, per user
+  const [init] = useState(() => JSON.parse(localStorage.getItem(saved) ?? '{}'));     // read once, before anything saves
+  const [tab, setTab] = useState(init.tab ?? 'needs');
   const [rows, setRows] = useState(null);
-  const [showClosed, setShowClosed] = useState(false);
+  const [total, setTotal] = useState(0);
   const [q, setQ] = useState('');
   const [over, setOver] = useState(null);
-  const current = brand === 'ALL' ? null : brandById(brand);
+  const [params, setParams] = useSearchParams();
+  const dueWeek = params.get('due') === 'week';                         // from Home's "Due this week" tile
 
-  const load = useCallback(() => api.leads({ brand: brand === 'ALL' ? undefined : brand, limit: 200 }).then((r) => setRows(r.leads)).catch((e) => say(e.message)), [brand, say]);
+  useEffect(() => {                                                      // the saved brand, if this user can still see it
+    const b = init.brand;
+    if (b && (b === 'ALL' || brands.some((x) => x.id === b))) setBrand(b);
+  }, [init, brands]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { localStorage.setItem(saved, JSON.stringify({ tab, brand })); }, [saved, tab, brand]);
+
+  const closed = tab === 'closed';
+  const seq = useRef(0);                                                 // only the latest request fills the list
+  const load = useCallback(() => { const n = ++seq.current; return api.leads({ brand: brand === 'ALL' ? undefined : brand, stage_type: closed ? 'closed' : 'open', limit: 200 })
+    .then((r) => { if (n === seq.current) { setRows(r.leads); setTotal(r.total); } }).catch((e) => say(e.message)); }, [brand, closed, say]);
   useEffect(() => { setRows(null); load(); }, [load]);
 
+  // ponytail: the list is the 200 most recently changed; "need you" counts those. Page through the API if a brand outgrows it.
+  const needCount = (rows ?? []).filter((l) => l.next_step).length;
   const visible = useMemo(() => (rows ?? []).filter((l) => {
-    if (!showClosed && l.stage_type === 'lost') return false;
+    if (tab === 'needs' && !l.next_step) return false;
+    if (dueWeek && !(l.days_to_event != null && l.days_to_event >= 0 && l.days_to_event <= 6)) return false;
     const s = q.trim().toLowerCase();
-    return !s || `${l.client.name ?? ''} ${l.client.phone} ${l.lead_no} ${l.products.join(' ')}`.toLowerCase().includes(s);
-  }), [rows, showClosed, q]);
+    return !s || `${l.client.name ?? ''} ${l.client.phone} ${l.lead_no} ${l.looking_for.join(' ')}`.toLowerCase().includes(s);
+  }), [rows, tab, q, dueWeek]);
 
-  const columns = current ? current.lead_pipeline.filter((s) => showClosed || s.type !== 'lost') : [];
+  // Board: the open and won stages, in pipeline order; with all brands, every brand's stages in turn
+  const columns = useMemo(() => {
+    const names = [];
+    for (const b of brand === 'ALL' ? brands : [brandById(brand)].filter(Boolean)) {
+      for (const s of b.lead_pipeline) if (s.type !== 'lost' && !names.some((n) => n.name === s.name)) names.push(s);
+    }
+    return names;
+  }, [brand, brands, brandById]);
   const moveTo = async (leadId, stage) => {
     const l = rows.find((x) => x.id === leadId);
     if (!l || l.stage === stage) return;
-    const target = current.lead_pipeline.find((s) => s.name === stage);
-    if (target?.type === 'lost') { say('Open the lead and use "Mark lost": it needs a reason'); return; }
+    if (!brandById(l.brand.id)?.lead_pipeline.some((s) => s.name === stage)) { say(`${l.brand.name} has no ${stage} stage`); return; }
     try {
       const r = await api.moveLead(leadId, { version: l.version, to: stage });
-      say(r.order_id ? `${l.client.name || l.lead_no} is ${stage}: order created` : `${l.client.name || l.lead_no} moved to ${stage}`);
+      say(r.order_id ? `${who(l.client).name} is ${stage}: order created` : `${who(l.client).name} moved to ${stage}`);
       load(); refreshSummary();
     } catch (e) {
-      if (e.code === 'blocked') { say(`Can't move to ${stage} yet: ${e.blockers.map((b) => b.label).join(', ')}`); nav(`/leads/${leadId}`); }
-      else if (/reason/.test(e.message)) { const reason = window.prompt(`${e.message}\n\nReason:`); if (reason) { await api.moveLead(leadId, { version: l.version, to: stage, reason }).catch((x) => say(x.message)); load(); } }
-      else { say(e.message); load(); }
+      if (e.code === 'blocked') say(`Can't move to ${stage} yet: ${e.blockers.map((b) => b.label).join(', ')}`);
+      else say(e.message);
+      load();
     }
   };
 
-  const card = (l) => (
-    <article key={l.id} className={`card${l.blocking_gap_count ? ' blk' : ''}${l.id === id ? ' sel' : ''}`} draggable={l.stage_type === 'open'}
-      onDragStart={(e) => e.dataTransfer.setData('text/plain', l.id)} onClick={() => nav(`/leads/${l.id}`)}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ fontWeight: 500, flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.client.name || phone(l.client.phone)}</span>
-        <span className="bd">{l.brand.code}</span>
-      </div>
-      <div className="mut" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.products.join(', ') || 'No product yet'}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span className="m mut" style={{ fontSize: 11 }}>{l.lead_no}</span>
-        <span className="m" style={{ fontSize: 11, color: l.days_to_event == null ? 'var(--amb)' : l.days_to_event <= 14 ? 'var(--red)' : 'var(--ink2)' }}>{l.event_date ? `${dayLabel(l.event_date)} · ${l.days_to_event}d` : 'no event date'}</span>
-        <span style={{ flexGrow: 1 }} />
-        {l.blocking_gap_count > 0 && <span className="chip red"><Icon name="lock" small />{l.blocking_gap_count}</span>}
-        {l.open_gap_count > 0 && <span className="chip amb">{plural(l.open_gap_count, 'gap')}</span>}
-        {l.open_issue_count > 0 && <span className="chip red">{plural(l.open_issue_count, 'issue')}</span>}
-        <span className="av" title="Owner">{l.owner.initials ?? '—'}</span>
-      </div>
-    </article>
-  );
+  const open = (l) => nav(`/leads/${l.id}`);
+  const needed = (l) => {
+    if (!l.needed_by) return <span className="faint">Not shared</span>;
+    const d = daysTo(l.needed_by);
+    return <span style={d >= 0 && d <= 3 ? { color: 'var(--goldT)', fontWeight: 500 } : undefined}>{dayLabel(l.needed_by).replace(/^0/, '')}</span>;
+  };
+  const customer = (l) => { const c = who(l.client); return (
+    <span className="lc"><Avatar name={c.name} label={c.label} /><span className="need-t"><b>{c.name}</b><span className="mut need-r">{l.lead_no} · {l.brand.name}</span></span></span>
+  ); };
 
   return (
-    <>
-      <div style={{ padding: '24px 28px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexGrow: 1 }}>
-            <h1 className="ttl">Leads</h1>
-            <span style={{ color: 'var(--ink2)' }}>
-              {!rows ? 'Loading…' : current ? `${plural(visible.length, 'lead')} in ${current.name}'s pipeline. Drag a card to move it.` : `${plural(visible.length, 'lead')} across all brands. Pick a brand to see its pipeline.`}
-            </span>
-          </div>
-          {current && ['admin', 'pod_lead'].includes(user?.role) && <Link className="btn" to={`/settings/brands?brand=${current.id}`}>Edit stages and fields</Link>}
-          <Link className="btn pri" to="/leads/new"><Icon name="plus" />Add lead</Link>
+    <div className="leads">
+      <header className="phd gp phd-panel">
+        <div className="phd-t">
+          <h1 className="ttl">Leads</h1>
+          <p className="mut">{!rows ? 'Loading…' : closed ? `${total} won and lost` : `${total} open · ${needCount} need you`}</p>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div className="seg" role="group" aria-label="Brand">
-            <button type="button" className={brand === 'ALL' ? 'on' : ''} onClick={() => setBrand('ALL')}>All brands</button>
-            {brands.map((b) => <button key={b.id} type="button" className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}><span className="bd" style={{ padding: '2px 4px' }}>{b.code}</span>{b.name}</button>)}
+        <div className="phd-tools">
+          <div className="srch">
+            <Icon name="search" className="mut" style={{ position: 'absolute', left: 12 }} />
+            <input data-search className="inp" aria-label="Search leads" placeholder="Name, phone, LD-number or product" value={q}
+              onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), e.target.blur())} />
           </div>
-          <input className="inp" placeholder="Search name, phone, LD-number, product" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260, height: 28, fontSize: 12 }} />
-          <label className="mut" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />Show lost</label>
+          <Button to="/gaps">Follow-ups</Button>
+          <Button variant="primary" icon="plus" to="/leads/new">New lead</Button>
+        </div>
+      </header>
+
+      <div className="lbar">
+        <div className="seg gp" role="tablist" aria-label="Show">
+          {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
+        </div>
+        {dueWeek && <button type="button" className="chip blu" onClick={() => setParams({})} aria-label="Show all leads">Needed in the next 7 days<Icon name="x" small /></button>}
+        <span style={{ flexGrow: 1 }} />
+        <div className="bpills" role="group" aria-label="Brand">
+          {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}
         </div>
       </div>
 
-      {current ? (
+      {tab === 'board' ? (
         <div className="board">
           {columns.map((col) => {
             const cards = visible.filter((l) => l.stage === col.name);
@@ -94,37 +121,41 @@ export default function Leads() {
               <section key={col.name} className={`col${over === col.name ? ' over' : ''}`} aria-label={col.name}
                 onDragOver={(e) => { e.preventDefault(); setOver(col.name); }} onDragLeave={() => setOver((o) => (o === col.name ? null : o))}
                 onDrop={(e) => { e.preventDefault(); setOver(null); moveTo(e.dataTransfer.getData('text/plain'), col.name); }}>
-                <div className="colh">
-                  {col.name}
-                  {col.type === 'won' && <span className="chip grn" style={{ fontSize: 10, height: 18 }}>creates order</span>}
-                  {col.type === 'lost' && <span className="chip" style={{ fontSize: 10, height: 18 }}>closed</span>}
-                  <span className="chip m" style={{ marginLeft: 'auto' }}>{cards.length}</span>
+                <div className="colh">{col.name}<span className="chip" style={{ marginLeft: 'auto' }}>{cards.length}</span></div>
+                <div className="cards">
+                  {cards.map((l) => (
+                    <article key={l.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', l.id)} onClick={() => open(l)}>
+                      {customer(l)}
+                      <span className="mut need-r">{l.looking_for.join(', ') || '—'}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{needed(l)}<span style={{ flexGrow: 1 }} />{l.next_step && <Pill tone={STEP[l.next_step][0]}>{STEP[l.next_step][1]}</Pill>}</span>
+                    </article>
+                  ))}
+                  {cards.length === 0 && <div className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>No leads here</div>}
                 </div>
-                <div className="cards">{cards.map(card)}{cards.length === 0 && <div className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>No leads here</div>}</div>
               </section>
             );
           })}
         </div>
       ) : (
-        <div style={{ flexGrow: 1, overflow: 'auto', padding: '0 28px 28px' }}>
-          <div className="tbl">
-            <div className="r h" style={{ gridTemplateColumns: '1.4fr 60px 150px 1.2fr 110px 90px 40px' }}><span>Customer</span><span>Brand</span><span>Stage</span><span>Products</span><span>Event</span><span>Gaps</span><span /></div>
-            {visible.map((l) => (
-              <div key={l.id} className="r" onClick={() => nav(`/leads/${l.id}`)} style={{ gridTemplateColumns: '1.4fr 60px 150px 1.2fr 110px 90px 40px', cursor: 'pointer', background: l.id === id ? 'var(--goldS)' : undefined }}>
-                <span style={{ display: 'flex', flexDirection: 'column' }}><b style={{ fontWeight: 500 }}>{l.client.name || phone(l.client.phone)}</b><span className="m mut" style={{ fontSize: 11 }}>{l.lead_no}</span></span>
-                <span className="bd" style={{ justifySelf: 'start' }}>{l.brand.code}</span>
-                <span className={`chip ${l.stage_type === 'won' ? 'grn' : ''}`} style={{ justifySelf: 'start' }}>{l.stage}</span>
-                <span className="mut" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.products.join(', ') || '—'}</span>
-                <span className="m" style={{ fontSize: 12 }}>{l.event_date ? `${dayLabel(l.event_date)} · ${l.days_to_event}d` : '—'}</span>
-                <span>{l.open_gap_count ? <span className={`chip ${l.blocking_gap_count ? 'red' : 'amb'}`}>{l.open_gap_count}</span> : <span className="mut">—</span>}</span>
-                <span className="av">{l.owner.initials ?? '—'}</span>
-              </div>
-            ))}
-            {rows && visible.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>No leads yet. Add one with “Add lead”.</div>}
-          </div>
-        </div>
+        <GlassPanel className="ltbl">
+          <table>
+            <thead><tr><th>Customer</th><th>Looking for</th><th>Stage</th><th>Needed by</th><th className="num">Value</th><th>Next step</th></tr></thead>
+            <tbody>
+              {visible.map((l) => (
+                <tr key={l.id} tabIndex={0} onClick={() => open(l)} onKeyDown={(e) => e.key === 'Enter' && open(l)}>
+                  <td>{customer(l)}</td>
+                  <td className="lf">{l.looking_for.join(', ') || '—'}</td>
+                  <td><Pill tone={l.stage_type === 'won' ? 'ok' : undefined}>{l.stage}</Pill></td>
+                  <td>{needed(l)}</td>
+                  <td className="num">{l.value == null ? '—' : inr(l.value)}</td>
+                  <td>{l.next_step && <Pill tone={STEP[l.next_step][0]}>{STEP[l.next_step][1]}</Pill>}</td>
+                </tr>
+              ))}
+              {rows && visible.length === 0 && <tr><td colSpan={6} className="mut">{tab === 'needs' ? 'Nothing needs you right now.' : 'No leads here.'}</td></tr>}
+            </tbody>
+          </table>
+        </GlassPanel>
       )}
-      {id && <LeadDrawer id={id} onClose={() => nav('/leads')} onChanged={() => { load(); refreshSummary(); }} />}
-    </>
+    </div>
   );
 }

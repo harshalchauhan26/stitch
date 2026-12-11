@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { bool, id, int, str } from '../lib/validate.js';
-import { Brand, FieldDef, MailOutbox, Notification, Outbox, Product, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
+import { Brand, Client, Conversation, Extraction, FieldDef, MailOutbox, Notification, Outbox, Product, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { syncProducts } from '../services/productSync.js';
 import { pingEndpoint } from '../services/webhooks.js';
 import { requireBrand, requireRole } from '../services/scope.js';
@@ -13,7 +13,7 @@ export const integrationsRouter = Router();
 // ---------- products (the brand's catalogue) ----------
 const productDto = (p) => ({
   id: p._id, brand_id: p.brand_id, sku: p.sku, name: p.name, category: p.category, base_price: p.base_price, currency: p.currency,
-  customisable_fields: p.customisable_fields, lead_time_days: p.lead_time_days, images: p.images, handle: p.handle, url: p.url, active: p.active,
+  customisable_fields: p.customisable_fields, lead_time_days: p.lead_time_days, images: p.images, sizes: p.sizes ?? [], handle: p.handle, url: p.url, active: p.active,
   shopify: !!p.shopify_product_id,                       // true = comes from Shopify (the screen shows it read-only)
 });
 
@@ -24,6 +24,7 @@ async function productInput(tenantId, body, partial) {
   if (body.category !== undefined) out.category = str(body.category, 'Category', { max: 80 });
   if (body.base_price !== undefined) out.base_price = int(body.base_price, 'Base price (smallest unit)', { min: 0 });
   if (body.lead_time_days !== undefined) out.lead_time_days = int(body.lead_time_days, 'Lead time', { min: 0, max: 365 });
+  if (body.sizes !== undefined) out.sizes = [...new Set((Array.isArray(body.sizes) ? body.sizes : []).map((v) => str(v, 'size', { max: 30 })).filter(Boolean))].slice(0, 30);
   if (body.images !== undefined) out.images = (Array.isArray(body.images) ? body.images : []).map((u) => str(u, 'image', { max: 1000 })).filter(Boolean);
   if (body.customisable_fields !== undefined) {
     const keys = Array.isArray(body.customisable_fields) ? body.customisable_fields.map(String) : [];
@@ -40,7 +41,42 @@ integrationsRouter.get('/products', async (req, res) => {
   if (req.query.active !== 'all') filter.active = true;
   const q = str(req.query.q, 'q', { max: 100 });
   if (q) { const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); filter.$or = [{ name: rx }, { sku: rx }]; }
-  res.json((await Product.find(filter).sort({ name: 1 }).limit(500).lean()).map(productDto));
+  const list = await Product.find(filter).sort({ name: 1 }).limit(500).lean();
+  const asked = await askedThisMonth(req.scope.tenantId, list.map((p) => String(p._id)));
+  res.json(list.map((p) => ({ ...productDto(p), asked: asked.get(String(p._id)) ?? 0 })));
+});
+
+// the chat reader's product matches (an "add this product" suggestion naming the catalogue product), counted once per chat
+const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); };
+async function askedThisMonth(tenantId, ids) {
+  if (!ids.length) return new Map();
+  const rows = await Extraction.aggregate([
+    { $match: { tenant_id: tenantId, created_at: { $gte: monthStart() }, 'suggestions.value.product_id': { $in: ids } } },
+    { $unwind: '$suggestions' },
+    { $match: { 'suggestions.scope': 'new_item', 'suggestions.value.product_id': { $in: ids } } },
+    { $group: { _id: '$suggestions.value.product_id', chats: { $addToSet: '$conversation_id' } } },
+  ]);
+  return new Map(rows.map((r) => [r._id, r.chats.length]));
+}
+
+// the latest chats that asked about one product: who, when, and the words
+integrationsRouter.get('/products/:id/chats', async (req, res) => {
+  const p = await Product.findOne({ _id: id(req.params.id), tenant_id: req.scope.tenantId }).lean();
+  if (!p || !req.scope.canSeeBrand(p.brand_id)) throw notFound('Product');
+  const pid = String(p._id);
+  const runs = await Extraction.find({ tenant_id: req.scope.tenantId, 'suggestions.value.product_id': pid }).sort({ created_at: -1 }).limit(60)
+    .select('conversation_id created_at suggestions').lean();
+  const seen = new Map();
+  for (const r of runs) {
+    if (seen.has(String(r.conversation_id))) continue;
+    const s = r.suggestions.find((x) => x.scope === 'new_item' && String(x.value?.product_id) === pid);
+    if (s) seen.set(String(r.conversation_id), { conversation_id: r.conversation_id, at: r.created_at, evidence: s.evidence ?? null });
+    if (seen.size >= 8) break;
+  }
+  const convs = await Conversation.find({ _id: { $in: [...seen.keys()] }, tenant_id: req.scope.tenantId }).select('client_id').lean();
+  const clients = new Map((await Client.find({ _id: { $in: convs.map((c) => c.client_id) } }).select('name phone_e164 city').lean()).map((c) => [String(c._id), c]));
+  const clientOf = new Map(convs.map((c) => [String(c._id), clients.get(String(c.client_id))]));
+  res.json([...seen.values()].map((x) => { const c = clientOf.get(String(x.conversation_id)); return { ...x, client: c ? { name: c.name ?? null, phone: c.phone_e164, city: c.city ?? null } : null }; }));
 });
 
 integrationsRouter.post('/products', async (req, res) => {
@@ -159,7 +195,9 @@ integrationsRouter.get('/mail', async (req, res) => {
   if (req.query.status) filter.status = String(req.query.status);
   if (req.query.type) filter.type = String(req.query.type);
   const list = await MailOutbox.find(filter).sort({ created_at: -1 }).limit(100).lean();
-  res.json(list.map((m) => ({ id: m._id, type: m.type, to: m.to, subject: m.subject, body: m.body, status: m.status, attempts: m.attempts, next_attempt_at: m.next_attempt_at, sent_at: m.sent_at, last_error: m.last_error, label: m.ref?.label ?? null, created_at: m.created_at })));
+  res.json(list.map((m) => ({ id: m._id, type: m.type, to: m.to, subject: m.subject, body: m.body, status: m.status, attempts: m.attempts, next_attempt_at: m.next_attempt_at, sent_at: m.sent_at, last_error: m.last_error, label: m.ref?.label ?? null, created_at: m.created_at, brand_id: m.brand_id ?? null,
+    // an alert: how often it repeated within 24 hours (one e-mail), the latest reason, and when it was resolved
+    alert: m.type.startsWith('alert.') ? { count: m.ref?.count ?? 1, detail: m.ref?.detail ?? null, first_at: m.ref?.first_at ?? m.created_at, last_at: m.ref?.last_at ?? m.created_at, resolved_at: m.ref?.resolved_at ?? null } : null })));
 });
 
 integrationsRouter.post('/mail/:id/retry', async (req, res) => {

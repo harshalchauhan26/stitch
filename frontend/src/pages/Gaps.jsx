@@ -1,101 +1,114 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
+import { BrandSwitch } from '../components/PageHeader.jsx';
+import { Avatar, GlassPanel } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dayLabel, plural } from '../lib/format.js';
+import { dueText } from '../lib/format.js';
+import { BRAND_SIDE, openWhatsApp, who } from '../lib/inbox.js';
 
-/**
- * Every required field still empty on an open lead, one expandable row per lead.
- * The API sorts gaps blocking-first then by nearest event, so leads keep the order of their first gap.
- */
+const TABS = [['soon', 'Due soonest'], ['blocking', 'Blocking the next stage'], ['all', 'All']];
+const SOON_DAYS = 14;
+// what matters now: anything blocking the next move, and what the customer can answer for the lead's current stage
+// (earlier stages' leftovers and the team's own fields live on the lead page, not here)
+const matters = (g) => g.level === 'blocking' || (g.stage === g.record_stage && !BRAND_SIDE.includes(g.field));
+const byDate = (a, b) => (a.days ?? 1e9) - (b.days ?? 1e9) || a.no.localeCompare(b.no);
+
+// the pills: one per field (a size on two products is one "Size"), three or more measurements as one "Measurements"
+function pills(gaps) {
+  const m = gaps.filter((g) => g.measure);
+  const rest = [...new Set(gaps.filter((g) => !g.measure || m.length < 3).map((g) => g.label))];
+  return m.length >= 3 ? [...rest, 'Measurements'] : rest;
+}
+// one message for everything the customer can answer (the brand's own fields are left out)
+function askAll(l, gaps) {
+  const ask = gaps.filter((g) => !BRAND_SIDE.includes(g.field));
+  if (!ask.length) return null;
+  const m = [...new Set(ask.filter((g) => g.measure).map((g) => g.label.toLowerCase()))];
+  const parts = [...new Set(ask.filter((g) => !g.measure).map((g) => g.label.toLowerCase())), ...(m.length ? [`your measurements (${m.join(', ')})`] : [])];
+  const first = l.client.name?.split(' ')[0];
+  return `Hi${first ? ` ${first}` : ''}! To take your order forward, could you share: ${parts.join(', ')}?`;
+}
+
+/** Follow-ups: what is still missing on each open lead, one row per lead, so the customer is asked once. */
 export default function Gaps() {
   const nav = useNavigate();
-  const [params, setParams] = useSearchParams();
   const { brand, say } = useApp();
   const [gaps, setGaps] = useState(null);
-  const [open, setOpen] = useState(() => new Set());          // lead ids whose dropdown is open
-  const level = params.get('level') || '';
-  const owner = params.get('owner') || '';
-  const set = (k, v) => { const n = new URLSearchParams(params); if (v) n.set(k, v); else n.delete(k); setParams(n, { replace: true }); };
+  const [tab, setTab] = useState('soon');
+  const [draft, setDraft] = useState(null);       // { id, text }: the message being edited for one lead
 
-  const load = useCallback(() => api.gaps({ brand: brand === 'ALL' ? undefined : brand, level: level || undefined, owner: owner || undefined }).then(setGaps).catch((e) => say(e.message)), [brand, level, owner, say]);
+  const load = useCallback(() => api.gaps({ brand: brand === 'ALL' ? undefined : brand }).then(setGaps).catch((e) => say(e.message)), [brand, say]);
   useEffect(() => { setGaps(null); load(); }, [load]);
 
-  // one entry per lead: its gaps, how many block it, and the lead's own details (taken from its first gap)
+  // one entry per lead, in the API's order (blocking first, then nearest event)
   const leads = useMemo(() => {
     const m = new Map();
-    for (const g of gaps ?? []) {
-      if (!m.has(g.record_id)) m.set(g.record_id, { id: g.record_id, first: g, gaps: [], blocking: 0 });
-      const l = m.get(g.record_id);
-      l.gaps.push(g);
-      if (g.level === 'blocking') l.blocking++;
+    for (const g of (gaps ?? []).filter(matters)) {
+      if (!m.has(g.record_id)) m.set(g.record_id, { id: g.record_id, no: g.record_no, brand: g.brand_name ?? g.brand, client: g.client ?? { name: g.client_name }, neededBy: g.needed_by, days: g.days_to_needed, gaps: [] });
+      m.get(g.record_id).gaps.push(g);
     }
     return [...m.values()];
   }, [gaps]);
-  const blockingTotal = (gaps ?? []).filter((g) => g.level === 'blocking').length;
-  const toggle = (id) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const allOpen = leads.length > 0 && leads.every((l) => open.has(l.id));
+  const rows = tab === 'blocking'
+    ? leads.map((l) => ({ ...l, gaps: l.gaps.filter((g) => g.level === 'blocking') })).filter((l) => l.gaps.length).sort(byDate)
+    : tab === 'soon' ? [...leads].sort(byDate) : leads;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 }}>
-      <div style={{ padding: '24px 28px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div>
-          <h1 className="ttl">Gaps</h1>
-          <span style={{ color: 'var(--ink2)' }}>{gaps ? `${plural(gaps.length, 'missing detail')} on ${plural(leads.length, 'lead')}. Blocking ones stop a lead moving on.` : 'Loading…'}</span>
+    <div className="leads fups">
+      <header className="phd gp phd-panel">
+        <div className="phd-t">
+          <h1 className="ttl">Follow-ups</h1>
+          <p className="mut">Details still missing on open leads · grouped so you can ask once</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div className="seg">{[['', 'All'], ['blocking', 'Blocking'], ['needed', 'Needed']].map(([k, l]) => <button key={k} type="button" className={level === k ? 'on' : ''} onClick={() => set('level', k)}>{l}</button>)}</div>
-          <div className="seg">{[['', 'Everyone'], ['me', 'Mine']].map(([k, l]) => <button key={k} type="button" className={owner === k ? 'on' : ''} onClick={() => set('owner', k)}>{l}</button>)}</div>
-          {gaps && gaps.length > 0 && <>
-            <span className="chip" style={{ height: 24 }}><b className="m">{gaps.length}</b>&nbsp;missing</span>
-            <span className="chip red" style={{ height: 24 }}><b className="m">{blockingTotal}</b>&nbsp;blocking</span>
-            <span className="chip amb" style={{ height: 24 }}><b className="m">{gaps.length - blockingTotal}</b>&nbsp;needed</span>
-            <span style={{ flexGrow: 1 }} />
-            <button type="button" className="btn gh sm" onClick={() => setOpen(allOpen ? new Set() : new Set(leads.map((l) => l.id)))}>{allOpen ? 'Collapse all' : 'Expand all'}</button>
-          </>}
+        <div className="phd-tools"><BrandSwitch /></div>
+      </header>
+
+      <div className="lbar">
+        <div className="seg gp" role="tablist" aria-label="Show">
+          {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
         </div>
       </div>
-      <div style={{ flexGrow: 1, overflow: 'auto', padding: '0 28px 28px' }}>
-        <div className="tbl gp">
-          <div className="r h gp-r"><span>Lead</span><span>What is left</span><span>Stage</span><span>Event</span><span /></div>
-          {leads.map((l) => {
-            const g = l.first, isOpen = open.has(l.id), needed = l.gaps.length - l.blocking;
-            return (
-              <div key={l.id} className="gp-lead">
-                <div className="r gp-r" role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(l.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(l.id); } }} style={{ cursor: 'pointer' }}>
-                  <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                    <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><b style={{ fontWeight: 500 }}>{g.client_name}</b><span className="bd">{g.brand}</span></span>
-                    <span className="m mut" style={{ fontSize: 11 }}>{g.record_no}</span>
-                  </span>
-                  <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span className="chip" style={{ height: 24, fontSize: 12 }}><b className="m">{l.gaps.length}</b>&nbsp;missing</span>
-                    {l.blocking > 0 && <span className="chip red" style={{ height: 24, fontSize: 12 }}><Icon name="lock" className="s" /><b className="m">{l.blocking}</b>&nbsp;blocking</span>}
-                    {needed > 0 && <span className="chip amb" style={{ height: 24, fontSize: 12 }}><b className="m">{needed}</b>&nbsp;needed</span>}
-                  </span>
-                  <span className="mut gp-stage" style={{ fontSize: 12 }}>{g.stage}</span>
-                  <span className="m gp-event" style={{ fontSize: 12, color: g.days_to_event != null && g.days_to_event <= 14 ? 'var(--red)' : 'var(--ink2)' }}>{g.event_date ? `${dayLabel(g.event_date)} · ${g.days_to_event}d` : '—'}</span>
-                  <span className="mut" style={{ justifySelf: 'end' }}><Icon name={isOpen ? 'up' : 'down'} /></span>
-                </div>
-                {/* the dropdown: everything still missing on this lead, blocking first */}
-                {isOpen && (
-                  <div className="gp-list">
-                    {l.gaps.map((x) => (
-                      <div key={`${x.field}-${x.item_id ?? ''}`} className="gp-item" style={{ color: x.level === 'blocking' ? 'var(--red)' : 'var(--ink)' }}>
-                        <span className="rd" style={{ background: x.level === 'blocking' ? 'var(--red)' : 'var(--amb)' }} />
-                        <span>{x.level === 'blocking' && <Icon name="lock" className="s" style={{ marginRight: 4 }} />}{x.item_label ? `${x.item_label}: ` : ''}{x.label}</span>
-                        <span className="mut" style={{ fontSize: 11, marginLeft: 'auto' }}>{x.level === 'blocking' ? 'blocks the next stage' : 'needed'}</span>
-                      </div>
-                    ))}
-                    <div style={{ paddingTop: 6 }}><button type="button" className="btn sm" onClick={() => nav(`/leads/${l.id}`)}>Open {g.record_no}</button></div>
-                  </div>
-                )}
+
+      {!gaps && <p className="mut">Loading…</p>}
+      {gaps && rows.length === 0 && (
+        <GlassPanel className="fu-none"><Icon name="check" />{tab === 'blocking' ? 'Nothing is blocking a lead right now.' : 'Nothing missing on open leads.'}</GlassPanel>
+      )}
+      {rows.map((l) => {
+        const w = who(l.client), gate = l.gaps.find((g) => g.level === 'blocking');
+        const soon = l.days != null && l.days <= SOON_DAYS;
+        const text = askAll(l, l.gaps);
+        const editing = draft?.id === l.id;
+        return (
+          <GlassPanel key={l.id} className="fu-row">
+            <div className="fu-main">
+              <Avatar name={w.name} label={w.label} size={40} />
+              <span className="fu-who">
+                <span><b>{w.name}</b><span className="mut"> · {l.no} · {l.brand}</span></span>
+                <span className={soon || gate ? 'od-soon' : 'mut'}>
+                  {l.neededBy ? `Needed by ${dueText(l.neededBy)}` : 'No date yet'}{gate?.blocks ? ` · blocks moving to ${gate.blocks}` : ''}
+                </span>
+              </span>
+              <span className="fu-pills">{pills(l.gaps).map((p) => <span key={p} className="chip amb">{p}</span>)}</span>
+              <span className="fu-btns">
+                <button type="button" className="btn" onClick={() => nav(`/leads/${l.id}`)}>Open</button>
+                <button type="button" className="btn pri" disabled={!text} title={text ? undefined : 'These are for the team to fill in, not the customer'}
+                  onClick={() => setDraft(editing ? null : { id: l.id, text })}>Ask on WhatsApp</button>
+              </span>
+            </div>
+            {editing && (
+              <div className="fu-draft">
+                <textarea className="inp" rows={3} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} aria-label={`Message to ${w.name}`} autoFocus />
+                <span className="fu-draft-b">
+                  <button type="button" className="btn pri" disabled={!draft.text.trim() || !l.client.phone} onClick={() => { openWhatsApp(l.client.phone, draft.text); setDraft(null); }}>Open in WhatsApp</button>
+                  <button type="button" className="btn gh" onClick={() => setDraft(null)}>Cancel</button>
+                </span>
               </div>
-            );
-          })}
-          {gaps && gaps.length === 0 && <div className="r" style={{ gridTemplateColumns: '1fr' }}><span className="chip grn" style={{ justifySelf: 'start' }}><Icon name="check" small />Nothing missing</span></div>}
-        </div>
-      </div>
+            )}
+          </GlassPanel>
+        );
+      })}
     </div>
   );
 }

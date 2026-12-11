@@ -181,6 +181,8 @@ const SuggestionSchema = new Schema({
   decided_by: { type: ObjectId, ref: 'User', default: null },
   decided_at: { type: Date, default: null },
   auto: { type: Boolean, default: false },                // accepted by the automatic pass, not a person
+  before: Mixed,                                          // what the field held just before the accept, so Undo can put it back
+  created_item_id: { type: ObjectId, default: null },     // the product line a new_item accept added, so Undo can remove it
   reviewed_at: { type: Date, default: null },             // "Keep" on the AI quality review list: a person checked it
   reviewed_by: { type: ObjectId, ref: 'User', default: null },
 });

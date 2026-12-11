@@ -6,6 +6,7 @@ import { Brand, Client, Lead, LeadEvent, Product, User } from '../models/index.j
 import { clientDto } from '../services/clients.js';
 import { eventDto } from '../services/events.js';
 import { computeGaps } from '../services/gaps.js';
+import { leadValue, lookingFor, neededBy, nextSteps } from '../services/home.js';
 import { createLead, getLead, markLost, moveStage, reopenLead, undoEvent, updateLead } from '../services/leads.js';
 import { recountLeads } from '../services/recount.js';
 import { rulesCache } from '../services/rules.js';
@@ -61,7 +62,7 @@ leadsRouter.get('/leads', async (req, res) => {
   const filter = { tenant_id: tenantId, ...req.scope.brandFilter() };
   if (q.brand) { const b = id(q.brand, 'brand'); if (!req.scope.canSeeBrand(b)) return res.json({ total: 0, leads: [] }); filter.brand_id = b; }
   if (q.stage) filter.stage = str(q.stage, 'stage', { max: 40 });
-  if (q.stage_type) filter.stage_type = oneOf(q.stage_type, 'stage_type', ['open', 'won', 'lost']);
+  if (q.stage_type) { const t = oneOf(q.stage_type, 'stage_type', ['open', 'won', 'lost', 'closed']); filter.stage_type = t === 'closed' ? { $in: ['won', 'lost'] } : t; }
   if (q.owner) filter.owner_id = q.owner === 'me' ? req.scope.user._id : id(q.owner, 'owner');
   if (q.client) filter.client_id = id(q.client, 'client');
   const search = str(q.q, 'q', { max: 100 });
@@ -74,17 +75,19 @@ leadsRouter.get('/leads', async (req, res) => {
   const limit = int(q.limit, 'limit', { min: 1, max: 200 }) ?? 50, skip = int(q.skip, 'skip', { min: 0 }) ?? 0;
   const [total, leads] = await Promise.all([Lead.countDocuments(filter), Lead.find(filter).sort({ updated_at: -1 }).skip(skip).limit(limit).lean()]);
   const [clients, users, brands] = await Promise.all([
-    Client.find({ _id: { $in: leads.map((l) => l.client_id) } }).select('name phone_e164').lean(),
+    Client.find({ _id: { $in: leads.map((l) => l.client_id) } }).select('name phone_e164 city').lean(),
     User.find({ _id: { $in: leads.map((l) => l.owner_id) } }).select('name initials').lean(),
     Brand.find({ _id: { $in: leads.map((l) => l.brand_id) } }).select('code name').lean(),
   ]).then((xs) => xs.map(byId));
+  const steps = await nextSteps(tenantId, leads, clients);
   res.json({
     total, leads: leads.map((l) => ({
       id: l._id, lead_no: l.lead_no, stage: l.stage, stage_type: l.stage_type, version: l.version,
       client: { id: l.client_id, name: clients.get(String(l.client_id))?.name ?? null, phone: clients.get(String(l.client_id))?.phone_e164 },
-      brand: { id: l.brand_id, code: brands.get(String(l.brand_id))?.code }, owner: { id: l.owner_id, initials: users.get(String(l.owner_id))?.initials },
+      brand: { id: l.brand_id, code: brands.get(String(l.brand_id))?.code, name: brands.get(String(l.brand_id))?.name }, owner: { id: l.owner_id, initials: users.get(String(l.owner_id))?.initials },
       event_date: l.fields.event_date ?? null, days_to_event: daysTo(l.fields.event_date), products: l.items.filter((i) => !i.removed_at).map((i) => i.product),
       open_gap_count: l.open_gap_count, blocking_gap_count: l.blocking_gap_count, open_issue_count: l.open_issue_count, updated_at: l.updated_at,
+      looking_for: lookingFor(l), needed_by: neededBy(l), value: leadValue(l), next_step: steps.get(String(l._id)) ?? null,
     })),
   });
 });
@@ -140,17 +143,23 @@ leadsRouter.get('/gaps', async (req, res) => {
   if (leads.length === 2000) throw badRequest('Too many leads to list at once; filter by brand or owner');
   const [clients, brands] = await Promise.all([
     Client.find({ _id: { $in: leads.map((l) => l.client_id) } }).lean(),
-    Brand.find({ _id: { $in: leads.map((l) => l.brand_id) } }).select('code').lean(),
+    Brand.find({ _id: { $in: leads.map((l) => l.brand_id) } }).select('code name').lean(),
   ]).then((xs) => xs.map(byId));
   const rules = rulesCache(req.scope.tenantId);
   const out = [];
   for (const lead of leads) {
     const client = clients.get(String(lead.client_id));
-    for (const g of computeGaps({ recordType: 'lead', stage: lead.stage, lead, client }, await rules(lead.brand_id))) {
+    const rb = await rules(lead.brand_id);
+    const neededBy = lead.fields.event_date ?? lead.fields.delivery_deadline ?? null;
+    for (const g of computeGaps({ recordType: 'lead', stage: lead.stage, lead, client }, rb)) {
       if (level && g.level !== level) continue;
       out.push({ ...g, record_type: 'lead', record_id: lead._id, record_no: lead.lead_no, record_stage: lead.stage, version: lead.version,
         brand: brands.get(String(lead.brand_id))?.code, client_name: client?.name ?? client?.phone_e164, owner_id: lead.owner_id,
-        event_date: lead.fields.event_date ?? null, days_to_event: daysTo(lead.fields.event_date) });
+        event_date: lead.fields.event_date ?? null, days_to_event: daysTo(lead.fields.event_date),
+        // Follow-ups: who to write to, the date the lead is needed by, which stage a blocking gap holds back, and measurements (asked together)
+        client: { name: client?.name ?? null, phone: client?.phone_e164 ?? null, city: client?.city ?? null }, brand_name: brands.get(String(lead.brand_id))?.name,
+        needed_by: neededBy, days_to_needed: daysTo(neededBy), measure: !!rb.defs.get(g.field)?.unit,
+        blocks: g.level === 'blocking' ? (rb.defs.get(g.field)?.blocks_move_to ?? rb.stages.lead[rb.stages.lead.indexOf(g.stage) + 1] ?? null) : null });
     }
   }
   out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'blocking' ? -1 : 1) || (a.days_to_event ?? 1e9) - (b.days_to_event ?? 1e9) || a.record_no.localeCompare(b.record_no));

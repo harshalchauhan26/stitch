@@ -8,7 +8,8 @@ import { NO_KEY, llmReady, primaryModel } from './llm.js';
 import { openEntries } from './attention.js';
 import { loadBrandRules } from './rules.js';
 import { verify } from '../lib/auditVerify.js';
-import { alertAdmins } from './alerts.js';
+import { alertAdmins, resolveAlerts } from './alerts.js';
+import { chatSettings } from './chatSettings.js';
 import { loadScope } from './scope.js';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -165,14 +166,17 @@ async function findAccount(phoneNumberId, business, channelId, customer) {
 }
 
 // A WhatsApp profile name only fills an empty name, never replaces one a person typed.
-async function findClient(tenantId, phone, name) {
+// wrote: the customer messaged the brand, which is their consent to WhatsApp (only ever fills "Unknown", never overrides "No")
+async function findClient(tenantId, phone, name, wrote = false) {
   const c = await Client.findOne({ tenant_id: tenantId, phone_e164: phone });
   if (c) {
-    if (!c.name && name) { c.name = name; await c.save(); }
+    if (!c.name && name) c.name = name;
+    if (wrote && c.whatsapp_consent === 'Unknown') c.whatsapp_consent = 'Yes';
+    if (c.isModified()) await c.save();
     return c;
   }
   try {
-    return await Client.create({ tenant_id: tenantId, phone_e164: phone, ...(name ? { name } : {}) });
+    return await Client.create({ tenant_id: tenantId, phone_e164: phone, ...(name ? { name } : {}), ...(wrote ? { whatsapp_consent: 'Yes' } : {}) });
   } catch (e) {
     if (e?.code === 11000) return Client.findOne({ tenant_id: tenantId, phone_e164: phone });   // created meanwhile
     throw e;
@@ -228,7 +232,7 @@ export async function processPayload(payload, placeOn = null) {
       continue;
     }
     matched++; tenantId = acc.tenant_id;
-    const client = await findClient(acc.tenant_id, m.customer, m.role === 'customer' ? m.customerName : null);
+    const client = await findClient(acc.tenant_id, m.customer, m.role === 'customer' ? m.customerName : null, m.role === 'customer');
     const conv = await findConversation(acc, client);
     const hash = sha(`wa:${m.wamid}`);
     if (await Message.exists({ conversation_id: conv._id, msg_hash: hash })) { summary.repeats++; pushConv(summary, conv); continue; }
@@ -274,6 +278,7 @@ export function drainInbound() {
       try {
         const r = await processPayload(row.payload, row.place_account_id ? await WhatsappAccount.findById(row.place_account_id).lean() : null);
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: r.status, tenant_id: r.tenant_id, summary: r.summary, error: null }, $inc: { attempts: 1 } });
+        await resolveAlerts('payperwa');
         // a customer message may have created the chat that waiting phone replies need: retry them now
         if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent' }, { $set: { status: 'pending', attempts: 0, error: null } });
       } catch (e) {
@@ -317,10 +322,12 @@ export async function drainReads() {
   await reads;
 }
 
-/** Reads one chat as the tenant's first admin (the actor shown in History) */
-export async function autoRead(conversationId) {
+/** Reads one chat as the tenant's first admin (the actor shown in History). manual: the "Read all unread chats" button, which ignores the tenant's Reading chats settings */
+export async function autoRead(conversationId, { manual = false } = {}) {
   const conv = await Conversation.findById(conversationId).lean();
   if (!conv || conv.status === 'archived') return null;
+  const settings = manual ? null : await chatSettings(conv.tenant_id);
+  if (settings && !settings.auto_read) return null;
   const lastCustomer = conv.last_customer_msg_at ?? conv.last_msg_at;
   if (conv.ai_read_at && lastCustomer && conv.ai_read_at > lastCustomer) return null;               // no customer message since the last read (a sweep may have just done it)
   const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
@@ -328,10 +335,15 @@ export async function autoRead(conversationId) {
   const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
   const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] })
     .sort({ updated_at: -1 }).select('_id').lean();
-  try { return await extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true }); }
+  if (!open && settings && !settings.read_unlinked) return null;                                    // "Also read chats without a lead" is off
+  try {
+    const r = await extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true });
+    await resolveAlerts('ai', conv.tenant_id);
+    return r;
+  }
   catch (e) {
     // nobody watches an automatic read, so LLM failures alert the admins
-    if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: /429|rate|limit|quota/i.test(e.message) ? 'The AI agent hit its limit' : 'The AI agent is failing', detail: e.message.slice(0, 250), link: '/chats' });
+    if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: /429|rate|limit|quota/i.test(e.message) ? 'Chat reading hit its limit' : 'Chat reading is failing', detail: e.message.slice(0, 250), link: '/quality' });
     throw e;
   }
 }
@@ -363,7 +375,7 @@ export async function sweepUnread({ gapMs = Number(process.env.AUTO_READ_GAP_MS 
     const chats = await Conversation.find(unread).sort({ ai_read_tried_at: 1, last_msg_at: 1 }).limit(max).select('_id').lean();
     out.left = Math.max(0, (await Conversation.countDocuments(unread)) - chats.length);
     for (const [i, c] of chats.entries()) {
-      try { await autoRead(c._id); out.read++; }
+      try { await autoRead(c._id, { manual }); out.read++; }
       catch (e) { out.failed++; console.error('sweep read:', e?.message ?? e); if (['llm_not_configured', 'llm_rate_limited'].includes(e?.extra?.code)) break; }   // no key, or every model is out of tokens: the rest wait for the next sweep
       if (gapMs && i < chats.length - 1) await new Promise((ok) => setTimeout(ok, gapMs));
     }
@@ -449,7 +461,11 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
     }
     todo.sort((a, b) => RANK.indexOf(a.why) - RANK.indexOf(b.why));
     Object.assign(out, { candidates: todo.length, phase: 'reading' });
+    const readOn = new Map();                                                       // tenant -> "Read new messages automatically"
     for (const [i, { conv, why }] of todo.entries()) {
+      const t = String(conv.tenant_id);
+      if (!readOn.has(t)) readOn.set(t, (await chatSettings(conv.tenant_id)).auto_read);
+      if (!readOn.get(t)) { out.skipped++; continue; }                                // stays for a later run
       const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
       const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] }).sort({ updated_at: -1 }).select('_id').lean();
       const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
@@ -550,17 +566,18 @@ export async function openFields(tenantId, leadId) {
 
 /**
  * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
- * (the automatic pass). One tenant when tenantId is given.
+ * (the automatic pass). One tenant when tenantId is given. tenantWait: also hold each run to its tenant's "Wait before adding" (the timer).
  */
-export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0 } = {}) {
+export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0, tenantWait = false } = {}) {
   const auto = typeof minConfidence === 'object' || minConfidence > 0;
   const out = { runs: 0, applied: 0, failed: 0 };
   const runs = await Extraction.find({
     ...(tenantId ? { tenant_id: tenantId } : {}),
     'suggestions.status': 'pending',
     ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
-  }).select('_id tenant_id brand_id lead_id conversation_id suggestions').lean();
+  }).select('_id tenant_id brand_id lead_id conversation_id suggestions created_at').lean();
   const scopes = new Map();                                                                  // one admin scope per tenant
+  const settings = new Map();                                                                // the automatic pass: per tenant
   const measures = new Map();                                                                // per brand
   for (const r of runs) {
     try {
@@ -571,6 +588,10 @@ export async function acceptPending({ tenantId = null, olderThanHours = 0, minCo
       // numbers and never money; the rest wait for a person. Limitation: such runs are re-checked every pass; cheap while few.
       let want = {};
       if (auto) {
+        if (!settings.has(key)) settings.set(key, await chatSettings(r.tenant_id));
+        const s = settings.get(key);
+        // "Add details without asking me" off, or not waited long enough for this tenant yet
+        if (!s.auto_accept || (tenantWait && r.created_at > new Date(Date.now() - s.accept_after_hours * 3_600_000))) continue;
         const b = String(r.brand_id);
         if (!measures.has(b)) measures.set(b, measuresOf(await loadBrandRules(r.tenant_id, r.brand_id)));
         const msgs = await Message.find({ conversation_id: r.conversation_id }).select('text role').lean();
@@ -611,13 +632,13 @@ export async function backfillTrust() {
 }
 
 /**
- * Every 15 minutes: saves suggestions unreviewed for AUTO_ACCEPT_AFTER_HOURS (default 3) that autoAcceptable allows
+ * Every 15 minutes: saves suggestions unreviewed for each tenant's "Wait before adding" (Settings; AUTO_ACCEPT_AFTER_HOURS is the default) that autoAcceptable allows
  * (thresholds from AUTO_ACCEPT_MIN_CONFIDENCE) and whose quote verify() finds. AUTO_ACCEPT=off stops it.
  */
 export function startAutoAccept() {
   if (process.env.AUTO_ACCEPT === 'off') return;
-  const hours = Number(process.env.AUTO_ACCEPT_AFTER_HOURS) || 3;
   const minConfidence = acceptThresholds();
-  const run = () => acceptPending({ olderThanHours: hours, minConfidence }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
+  // the shortest wait any tenant can pick; acceptPending then holds each run to its own tenant's wait
+  const run = () => acceptPending({ olderThanHours: 1, minConfidence, tenantWait: true }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
   setInterval(run, 15 * 60_000).unref();
 }

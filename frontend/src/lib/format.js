@@ -35,3 +35,7 @@ export const phone = (e164) => {
   const cc = s.match(/^\+(1|7|2\d|3\d|4\d|5\d|6\d|8\d|9\d{1,2})(\d+)$/);
   return cc ? `+${cc[1]} ${cc[2]}` : s;
 };
+// Orders and Dispatch: days from today to a YYYY-MM-DD date, the date as Today / Tomorrow / 14 Dec, and ORD-NA-2001 as #2001
+export const daysTo = (iso) => { if (!iso) return null; const [y, m, d] = iso.slice(0, 10).split('-').map(Number); const t = new Date(); return Math.round((new Date(y, m - 1, d) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5); };
+export const dueText = (iso) => { const n = daysTo(iso); if (n === null) return ''; if (n === 0) return 'Today'; if (n === 1) return 'Tomorrow'; const [, m, d] = iso.slice(0, 10).split('-').map(Number); return `${d} ${MON[m - 1]}`; };
+export const orderNo = (o) => { const m = String(o.order_no ?? '').match(/(\d+)$/); return m ? `#${m[1]}` : o.order_no; };

@@ -3,7 +3,7 @@
 // deleted (old leads point to them). A hand-typed product with the same SKU is adopted instead of duplicated.
 import { notFound } from '../lib/errors.js';
 import { AuditLog, Brand, Product, User } from '../models/index.js';
-import { alertAdmins } from './alerts.js';
+import { alertAdmins, resolveAlerts } from './alerts.js';
 import { actorFor, loadScope, requireBrand } from './scope.js';
 import { listActiveProducts } from './shopify.js';
 
@@ -49,7 +49,7 @@ export async function syncProducts(scope, brandId) {
 
     const fields = {
       sku, name: title, category: p.category ?? null, base_price: Math.min(...prices), currency: p.currency || brand.defaults?.currency || 'INR',
-      images: p.image ? [p.image] : [], handle: p.handle ? String(p.handle).toLowerCase() : null, url: p.url ?? null, shopify_product_id: String(p.id), active: true,
+      images: p.images?.length ? p.images : p.image ? [p.image] : [], sizes: p.sizes ?? [], handle: p.handle ? String(p.handle).toLowerCase() : null, url: p.url ?? null, shopify_product_id: String(p.id), active: true,
     };
     if (!doc) {
       await Product.create({ tenant_id: scope.tenantId, brand_id: brand._id, lead_time_days: brand.defaults?.production_days ?? null, ...fields });
@@ -89,6 +89,7 @@ export async function syncAllBrands() {
       if (!admin) continue;
       const r = await syncProducts(await loadScope(admin), brand._id);
       out.brands++; out.created += r.created; out.updated += r.updated;
+      await resolveAlerts('shopify', brand.tenant_id);
     } catch (e) {
       out.failed++;
       await alertAdmins({ kind: 'shopify', tenantId: brand.tenant_id, title: `Shopify products could not be fetched for ${brand.name}`, detail: String(e?.message ?? e).slice(0, 250), link: '/products' });

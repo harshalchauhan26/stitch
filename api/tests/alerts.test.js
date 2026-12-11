@@ -1,4 +1,5 @@
-// Admins are told (bell + e-mail) when the AI fails or hits its limit during an automatic read; one alert per hour.
+// Admins are told (bell + e-mail) when the AI fails or hits its limit during an automatic read; the same alert within 24
+// hours is counted on the one e-mail, and a later good read marks it resolved.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { HttpError } from '../src/lib/errors.js';
@@ -25,4 +26,14 @@ test('a limit error alerts the admin once, even across several failing reads', a
   assert.equal(n.length, 1);
   assert.match(n[0].title, /hit its limit/);
   assert.equal(await MailOutbox.countDocuments({ type: 'alert.ai' }), 1);
+
+  let [m] = (await t.api('GET', '/mail?type=alert.ai', undefined, o.admin)).body;
+  assert.equal(m.alert.count, 2, 'the repeat is counted on the one e-mail');
+  assert.match(m.alert.detail, /429/);
+  assert.equal(m.alert.resolved_at, null);
+  setLlm(async () => JSON.stringify({ new_items: [], suggestions: [] }));
+  await Conversation.updateOne({ _id: conv }, { $set: { ai_read_at: null } });
+  await autoRead(conv);
+  [m] = (await t.api('GET', '/mail?type=alert.ai', undefined, o.admin)).body;
+  assert.ok(m.alert.resolved_at, 'a good read resolves it');
 });

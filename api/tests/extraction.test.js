@@ -2,6 +2,7 @@
 // Covers the prompt, lead creation, suggestions and exceptions, accept / dismiss, scope guards and model errors.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
+import { Client } from '../src/models/index.js';
 import { setLlm } from '../src/services/llm.js';
 import { seedOrg, startApp } from './helpers.js';
 
@@ -131,4 +132,30 @@ describe('guards', () => {
     assert.equal(bad.status, 502);
     assert.equal(bad.body.code, 'llm_bad_output');
   });
+});
+
+test('the New lead form reads pasted messages without saving anything, and plain text counts as the customer', async () => {
+  const before = { leads: (await t.api('GET', '/leads', undefined, o.tokens.priya)).body.length };
+  answer({ new_items: [{ product: 'Bridal lehenga', quantity: 1, message: 1, evidence: 'bridal lehenga' }],
+    suggestions: [{ field: 'event_date', value: '2026-12-14', message: 1, evidence: '14 Dec' }, { field: 'waist', item: 1, value: '71 cm', message: 3 }, { field: 'city', value: 'Pune', message: 0 }] });
+  // copied from WhatsApp Web: the time comes first
+  const web = CHAT.replace(/^\[(\d+\/\d+\/\d+), ([^\]]+)\]/gm, '[$2, $1]');
+  const r = ok(await t.api('POST', '/leads/read-chat', { brand_id: o.na.id, text: web }, o.tokens.priya));
+  assert.deepEqual(r.customer, { phone: '+919811122222', name: null });
+  assert.equal(r.customer_wrote, true);
+  assert.equal((await Client.findOne({ phone_e164: '+919811122222' }).lean()).whatsapp_consent, 'Yes', 'the uploaded chat has the customer writing first: consent');
+  assert.equal(r.suggestions.find((s) => s.field === 'event_date').value, '2026-12-14');
+  const item = r.suggestions.find((s) => s.scope === 'new_item');
+  assert.equal(item.value.product, 'Bridal lehenga');
+  assert.ok(item.value.fields.waist > 27 && item.value.fields.waist < 29, 'the measurement rides on the product, in inches');
+  assert.ok(!r.suggestions.some((s) => s.field === 'city'), 'the brand\'s own line is not the customer\'s city');
+  assert.match(seen.user, /bridal lehenga/i);
+  assert.equal((await t.api('GET', '/leads', undefined, o.tokens.priya)).body.length, before.leads, 'no lead was created');
+
+  answer({ suggestions: [{ field: 'event_date', value: '2027-01-20', message: 0 }] });
+  const plain = ok(await t.api('POST', '/leads/read-chat', { brand_id: o.na.id, text: 'wedding on 20 jan, need a lehenga' }, o.tokens.priya));
+  assert.equal(plain.suggestions[0].value, '2027-01-20');
+  assert.ok(seen.user.includes('wedding on 20 jan'));
+  assert.equal((await t.api('POST', '/leads/read-chat', { brand_id: o.vm.id, text: 'hi' }, o.tokens.priya)).status, 404, 'another brand');
+  assert.equal((await t.api('POST', '/leads/read-chat', { brand_id: o.na.id, text: ' ' }, o.tokens.priya)).status, 400);
 });

@@ -1,33 +1,102 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
+import { Button, GlassPanel, SOFT } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { inr, plural, toPaise, toRupees } from '../lib/format.js';
+import { ago, inr, label, toPaise, toRupees } from '../lib/format.js';
+import { who } from '../lib/inbox.js';
 
-// Each brand's catalogue. Shopify-synced products are read-only here (the next sync would overwrite edits);
-// hand-added ones are editable. Adding, editing and syncing are for admins and pod leads (the API enforces it).
+// a soft photo placeholder, the same tint for the same product
+const tint = (name = '') => SOFT[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % SOFT.length];
+const asked = (n) => (n ? `Asked about in ${n} chat${n === 1 ? '' : 's'} this month` : 'Not asked about this month');
+
+function Photo({ p, className = '' }) {
+  const [bg, fg] = tint(p.name);
+  return p.images?.[0]
+    ? <img className={`pr-photo ${className}`} src={p.images[0]} alt={p.name} loading="lazy" />
+    : <div className={`pr-photo none ${className}`} style={{ background: bg, color: fg }}><span>{p.category ? label(p.category) : 'No photo yet'}</span></div>;
+}
+
+/** One product: photos, price, sizes, lead time, and the latest chats that asked about it. Hand-added ones can be edited here. */
+function ProductDrawer({ p, brandName, canEdit, onEdit, onActive, onClose }) {
+  const { say } = useApp();
+  const [chats, setChats] = useState(null);
+  useEffect(() => { setChats(null); api.productChats(p.id).then(setChats).catch((e) => say(e.message)); }, [p.id, say]);
+  useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  return (
+    <>
+      <div className="scrim" onClick={onClose} />
+      <aside className="drawer pr-drawer" aria-label={p.name}>
+        <div className="pr-dhead">
+          <span className="mut">{brandName}{p.sku ? ` · ${p.sku}` : ''}</span>
+          <button type="button" className="btn gh sm" onClick={onClose}>Close <span className="kbd">Esc</span></button>
+        </div>
+        <div className="pr-dbody">
+          <div className="pr-photos">{(p.images?.length ? p.images : [null]).map((src, i) => (src ? <img key={src} src={src} alt={`${p.name} ${i + 1}`} /> : <Photo key="none" p={p} />))}</div>
+          <h2>{p.name}</h2>
+          <div className="pr-facts">
+            <span><small>Price</small><b>{p.base_price != null ? inr(p.base_price) : '—'}</b></span>
+            <span><small>Made to order</small><b>{p.lead_time_days != null ? `${p.lead_time_days} days` : '—'}</b></span>
+            {p.category && <span><small>Type</small><b>{label(p.category)}</b></span>}
+          </div>
+          <div className="pr-sec">
+            <span className="lbl">Sizes</span>
+            {p.sizes?.length ? <div className="pr-sizes">{p.sizes.map((s) => <span key={s} className="chip">{s}</span>)}</div> : <span className="mut">{p.shopify ? 'No size option on the website' : 'Not set'}</span>}
+          </div>
+          <div className="pr-sec">
+            <span className="lbl">Recent chats that asked about it</span>
+            {!chats && <span className="mut">Loading…</span>}
+            {chats?.length === 0 && <span className="mut">No chat has asked about it yet.</span>}
+            {chats?.map((c) => (
+              <Link key={c.conversation_id} className="pr-chat" to={`/chats/${c.conversation_id}`}>
+                <b>{who(c.client).name}</b><span className="mut">{ago(c.at)}</span>
+                {c.evidence && <q>{c.evidence}</q>}
+              </Link>
+            ))}
+          </div>
+          <div className="pr-acts">
+            {p.url && <a className="btn" href={p.url} target="_blank" rel="noreferrer">Open on website</a>}
+            {canEdit && !p.shopify && <button type="button" className="btn" onClick={onEdit}>Edit</button>}
+            {canEdit && !p.shopify && (p.active
+              ? <button type="button" className="btn gh" onClick={() => window.confirm(`Switch off ${p.name}? It disappears from the pickers; existing leads and orders keep it.`) && onActive(false)}>Switch off</button>
+              : <button type="button" className="btn" onClick={() => onActive(true)}>Switch on</button>)}
+            {p.shopify && <span className="faint pr-note">Comes from the website: change it there and sync.</span>}
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+/** Products: each brand's catalogue as a photo grid, the one Stitch matches chats against. */
 export default function Products() {
-  const { brand, brands, brandById, user, say } = useApp();
+  const { brand, setBrand, brands, brandById, user, say } = useApp();
   const canEdit = ['admin', 'pod_lead'].includes(user?.role);
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
+  const [cat, setCat] = useState(null);
   const [inactive, setInactive] = useState(false);        // also list the switched-off products
-  const [form, setForm] = useState(null);                 // the add / edit box: null = closed, else { id?, brand_id, sku, name, category, price, lead }
+  const [form, setForm] = useState(null);                 // the add / edit box: null = closed
+  const [open, setOpen] = useState(null);                 // the product in the drawer
   const [syncing, setSyncing] = useState(false);
-  const [result, setResult] = useState(null);             // what the last sync did: counts and the things it could not use
+  const [result, setResult] = useState(null);             // what the last sync did, per brand
 
   const load = useCallback(() => api.productList({ brand: brand === 'ALL' ? undefined : brand, q: q.trim() || undefined, active: inactive ? 'all' : undefined })
     .then(setRows).catch((e) => say(e.message)), [brand, q, inactive, say]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);   // short pause while typing in the search box
-  useEffect(() => { setResult(null); setForm(null); }, [brand]);
+  useEffect(() => { setResult(null); setForm(null); setCat(null); }, [brand]);
 
-  const openAdd = () => setForm({ brand_id: brand === 'ALL' ? '' : brand, sku: '', name: '', category: '', price: '', lead: '' });
-  const openEdit = (p) => setForm({ id: p.id, brand_id: p.brand_id, sku: p.sku, name: p.name, category: p.category ?? '', price: toRupees(p.base_price), lead: p.lead_time_days ?? '' });
+  const cats = useMemo(() => [...new Set((rows ?? []).map((p) => p.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
+  const visible = (rows ?? []).filter((p) => !cat || p.category === cat);
+  const current = open && (rows ?? []).find((p) => p.id === open);
 
+  const openAdd = () => { setOpen(null); setForm({ brand_id: brand === 'ALL' ? '' : brand, sku: '', name: '', category: '', price: '', lead: '', sizes: '' }); };
+  const openEdit = (p) => { setOpen(null); setForm({ id: p.id, brand_id: p.brand_id, sku: p.sku, name: p.name, category: p.category ?? '', price: toRupees(p.base_price), lead: p.lead_time_days ?? '', sizes: (p.sizes ?? []).join(', ') }); };
   const save = async () => {
     const price = toPaise(form.price);
     if (Number.isNaN(price)) { say('Enter the price in rupees, e.g. 95000'); return; }
-    const body = { sku: form.sku, name: form.name, category: form.category.trim() || null, base_price: price, lead_time_days: form.lead === '' ? null : Number(form.lead) };
+    const body = { sku: form.sku, name: form.name, category: form.category.trim() || null, base_price: price, lead_time_days: form.lead === '' ? null : Number(form.lead), sizes: form.sizes.split(',').map((s) => s.trim()).filter(Boolean) };
     try {
       if (form.id) await api.updateProduct(form.id, body); else await api.createProduct({ brand_id: form.brand_id, ...body });
       say(form.id ? `${form.name} saved` : `${form.name} added`);
@@ -36,49 +105,62 @@ export default function Products() {
   };
   // Products are switched off, never deleted, so old leads and orders keep pointing at them.
   const setActive = async (p, active) => { try { await api.updateProduct(p.id, { active }); say(active ? `${p.name} is back` : `${p.name} switched off`); load(); } catch (e) { say(e.message); } };
-
-  // Needs one brand picked: each brand has its own Shopify store.
+  // each brand has its own store: one brand, or every brand in turn
   const sync = async () => {
     setSyncing(true); setResult(null);
-    try { setResult(await api.syncProducts(brand)); load(); } catch (e) { say(e.message); } finally { setSyncing(false); }
+    const out = [];
+    for (const b of brand === 'ALL' ? brands : brands.filter((x) => x.id === brand)) {
+      try { out.push({ brand: b.name, ...(await api.syncProducts(b.id)) }); } catch (e) { out.push({ brand: b.name, error: e.code === 'shopify_not_connected' ? 'website not connected yet' : e.message }); }
+    }
+    setResult(out); setSyncing(false); load();
   };
+  const empty = rows && rows.length === 0 && !q.trim() && !inactive;
 
-  const GRID = '120px minmax(0,1.6fr) 60px 110px 110px 80px 170px';
   return (
-    <div style={{ overflow: 'auto', padding: '24px 28px 40px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
-        <div style={{ flexGrow: 1 }}>
+    <div className="leads products">
+      <header className="phd gp phd-panel">
+        <div className="phd-t">
           <h1 className="ttl">Products</h1>
-          <span style={{ color: 'var(--ink2)' }}>{rows ? `${plural(rows.length, 'product')}${brand === 'ALL' ? ' across your brands' : ` in ${brandById(brand)?.name ?? 'this brand'}`}. Leads and orders pick from this list.` : 'Loading…'}</span>
+          <p className="mut">The catalogue Stitch matches chats against · synced from each brand's website</p>
         </div>
-        {canEdit && <button type="button" className="btn" disabled={brand === 'ALL' || syncing} onClick={sync} title={brand === 'ALL' ? 'Pick one brand in the top bar: each brand has its own Shopify store' : 'Pull this brand\'s active products from Shopify'}>{syncing ? 'Syncing…' : 'Sync from Shopify'}</button>}
-        {canEdit && <button type="button" className="btn pri" onClick={openAdd}><Icon name="plus" />Add product</button>}
+        <div className="phd-tools">
+          <div className="srch">
+            <Icon name="search" className="mut" style={{ position: 'absolute', left: 12 }} />
+            <input data-search className="inp" aria-label="Search products" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), e.target.blur())} />
+          </div>
+          {canEdit && <Button disabled={syncing} onClick={sync}>{syncing ? 'Syncing…' : 'Sync from website'}</Button>}
+          {canEdit && <Button variant="primary" icon="plus" onClick={openAdd}>Add product</Button>}
+        </div>
+      </header>
+
+      <div className="lbar">
+        <div className="seg gp" role="tablist" aria-label="Brand">
+          {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}
+        </div>
+        {canEdit && <button type="button" className={`chip${inactive ? ' blu' : ''}`} onClick={() => setInactive((x) => !x)}>Switched off</button>}
+        <span style={{ flexGrow: 1 }} />
+        {cats.length > 0 && (
+          <div className="bpills" role="group" aria-label="Type">
+            {[null, ...cats].map((c) => <button key={c ?? 'all'} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c ? label(c) : 'All'}</button>)}
+          </div>
+        )}
       </div>
 
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input className="inp" placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260, height: 28, fontSize: 12 }} />
-        <label className="mut" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={inactive} onChange={(e) => setInactive(e.target.checked)} />Show switched-off products</label>
-      </div>
-
-      {/* last sync result */}
       {result && (
-        <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="lbl">Shopify sync</div>
-          <span style={{ fontSize: 13 }}>{result.created} added · {result.updated} updated · {result.unchanged} unchanged · {result.deactivated} switched off (no longer active in Shopify)</span>
-          {result.exceptions.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--red)', borderRadius: 8 }}>
-              <div className="lbl" style={{ color: 'var(--red)' }}>Could not use · {result.exceptions.length}</div>
-              {result.exceptions.map((e, i) => (
-                <span key={i} style={{ fontSize: 12 }}><b style={{ fontWeight: 600 }}>{e.title || e.shopify_id}</b>{e.sku ? ` (${e.sku})` : ''} <span className="chip" style={{ fontSize: 10, height: 18 }}>{e.code}</span> <span className="mut">{e.reason}</span></span>
-              ))}
+        <GlassPanel className="pr-box">
+          <span className="lbl">Sync from website</span>
+          {result.map((r) => (
+            <div key={r.brand} className="pr-sync">
+              <b>{r.brand}</b>
+              {r.error ? <span className="mut">{r.error}</span> : <span>{r.created} added · {r.updated} updated · {r.unchanged} unchanged · {r.deactivated} switched off</span>}
+              {r.exceptions?.map((e, i) => <span key={i} className="mut pr-exc">{e.title || e.shopify_id}{e.sku ? ` (${e.sku})` : ''}: {e.reason}</span>)}
             </div>
-          )}
-        </section>
+          ))}
+        </GlassPanel>
       )}
 
-      {/* add / edit box (hand-typed products only) */}
       {form && (
-        <section className="tbl" style={{ padding: 16, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '10px 14px', alignItems: 'center', maxWidth: 640 }}>
+        <GlassPanel className="pr-box pr-form">
           <span className="lbl" style={{ gridColumn: '1 / -1' }}>{form.id ? 'Edit product' : 'Add product'}</span>
           {!form.id && (<>
             <span className="mut">Brand</span>
@@ -88,41 +170,41 @@ export default function Products() {
           </>)}
           <span className="mut">SKU</span><input className="inp" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="e.g. NA-LEH-030" />
           <span className="mut">Name</span><input className="inp" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Bridal lehenga · emerald" />
-          <span className="mut">Category</span><input className="inp" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. lehenga" />
+          <span className="mut">Type</span><input className="inp" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. Lehenga" />
           <span className="mut">Price (₹)</span><input className="inp" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="e.g. 210000" />
-          <span className="mut">Lead time (days)</span><input className="inp" value={form.lead} onChange={(e) => setForm({ ...form, lead: e.target.value })} placeholder="e.g. 45" />
+          <span className="mut">Made to order in (days)</span><input className="inp" value={form.lead} onChange={(e) => setForm({ ...form, lead: e.target.value })} placeholder="e.g. 45" />
+          <span className="mut">Sizes</span><input className="inp" value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} placeholder="e.g. XS, S, M, L, Made to measure" />
           <span />
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn pri" disabled={!form.sku.trim() || !form.name.trim() || (!form.id && !form.brand_id)} onClick={save}>Save</button>
             <button type="button" className="btn gh" onClick={() => setForm(null)}>Cancel</button>
           </div>
-        </section>
+        </GlassPanel>
       )}
 
-      <div className="tbl">
-        <div className="r h" style={{ gridTemplateColumns: GRID }}><span>SKU</span><span>Product</span><span>Brand</span><span>Category</span><span>Price</span><span>Lead time</span><span /></div>
-        {(rows ?? []).map((p) => (
-          <div key={p.id} className="r" style={{ gridTemplateColumns: GRID, opacity: p.active ? 1 : 0.55 }}>
-            <span className="m" style={{ fontSize: 12 }}>{p.sku}</span>
-            <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
-              <b style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
-              {p.shopify && <span className="chip blu" style={{ fontSize: 10, height: 18 }} title="Comes from Shopify: changed there and picked up by the next sync">Shopify</span>}
-              {!p.active && <span className="chip" style={{ fontSize: 10, height: 18 }}>off</span>}
-            </span>
-            <span className="bd" style={{ justifySelf: 'start' }}>{brandById(p.brand_id)?.code ?? '—'}</span>
-            <span className="mut" style={{ fontSize: 12 }}>{p.category ?? '—'}</span>
-            <span className="m" style={{ fontSize: 12 }}>{p.base_price != null ? inr(p.base_price) : '—'}</span>
-            <span className="m mut" style={{ fontSize: 12 }}>{p.lead_time_days != null ? `${p.lead_time_days} d` : '—'}</span>
-            <span style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-              {canEdit && !p.shopify && <button type="button" className="btn gh sm" onClick={() => openEdit(p)}>Edit</button>}
-              {canEdit && !p.shopify && (p.active
-                ? <button type="button" className="btn gh sm" onClick={() => window.confirm(`Switch off ${p.name}? It disappears from the pickers; existing leads and orders keep it.`) && setActive(p, false)}>Switch off</button>
-                : <button type="button" className="btn sm" onClick={() => setActive(p, true)}>Switch on</button>)}
-            </span>
-          </div>
-        ))}
-        {rows && rows.length === 0 && <div className="r mut" style={{ gridTemplateColumns: '1fr' }}>No products yet.{canEdit ? ' Add one, or sync from Shopify.' : ''}</div>}
-      </div>
+      {empty ? (
+        <GlassPanel className="pr-empty">
+          <Icon name="tag" />
+          <b>Connect a brand website to import products</b>
+          <span className="mut">Stitch matches what customers ask about against this catalogue. Sync each brand's store, or add products by hand.</span>
+          {canEdit && <div className="pr-acts"><Button variant="primary" disabled={syncing} onClick={sync}>{syncing ? 'Syncing…' : 'Sync from website'}</Button><Button onClick={openAdd}>Add by hand</Button></div>}
+        </GlassPanel>
+      ) : (
+        <div className="pr-grid">
+          {visible.map((p) => (
+            <button key={p.id} type="button" className={`gp pr-card${p.active ? '' : ' off'}`} onClick={() => setOpen(p.id)}>
+              <Photo p={p} />
+              <b className="pr-name">{p.name}</b>
+              <span className="pr-line"><span className="mut">{brandById(p.brand_id)?.name ?? '—'}</span><b>{p.base_price != null ? inr(p.base_price) : ''}</b></span>
+              <span className="pr-asked">{p.active ? asked(p.asked) : 'Switched off'}</span>
+            </button>
+          ))}
+          {rows && visible.length === 0 && <span className="mut">No products match.</span>}
+        </div>
+      )}
+
+      {current && <ProductDrawer p={current} brandName={brandById(current.brand_id)?.name ?? ''} canEdit={canEdit} onClose={() => setOpen(null)}
+        onEdit={() => openEdit(current)} onActive={(v) => setActive(current, v)} />}
     </div>
   );
 }

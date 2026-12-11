@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { NavLink, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
+import { ReadingChats, Upload } from '../components/ChatTools.jsx';
+import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { phone, plural, ROLE_LABEL } from '../lib/format.js';
@@ -177,19 +179,22 @@ function BrandSetup({ brand, onSaved }) {
 }
 
 // ------------------------------------------------------------------ brands: onboarding + list
+const newBrandForm = (templates) => ({ name: '', code: '', template: templates[0]?.key ?? 'womenswear', instagram: '', website: '', phones: '', teams: [], custom: false, stages: DEFAULT_PIPELINE.map(([name, type]) => ({ name, type })) });
+
 function BrandsTab() {
   const { say, reloadMe, user } = useApp();
   const [params] = useSearchParams();
   const [brands, setBrands] = useState(null);
   const [teams, setTeams] = useState([]);
   const [templates, setTemplates] = useState([]);
-  const [sel, setSel] = useState(params.get('brand'));        // /settings/brands?brand=<id> opens that brand
+  const [sel, setSel] = useState(params.get('brand'));        // /settings/fields?brand=<id> opens that brand, ?onboard=1 the onboarding form
   const [form, setForm] = useState(null);
   const [check, setCheck] = useState(null);
   const timer = useRef();
   const admin = user?.role === 'admin';
   const load = useCallback(() => Promise.all([api.brands().then(setBrands), api.teams().then(setTeams), api.templates().then(setTemplates)]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (admin && params.get('onboard') && templates.length) setForm((x) => x ?? newBrandForm(templates)); }, [admin, params, templates]);
 
   // live duplicate check while typing
   useEffect(() => {
@@ -225,7 +230,7 @@ function BrandsTab() {
             <span className="mut" style={{ fontSize: 11 }}>{[b.teams?.map((t) => t.name).join(', '), b.whatsapp_accounts?.map((a) => phone(a.phone)).join(', ')].filter(Boolean).join(' · ')}</span>
           </button>
         ))}
-        {admin && <button type="button" className="btn pri" onClick={() => { setSel(null); setForm({ name: '', code: '', template: templates[0]?.key ?? 'womenswear', instagram: '', website: '', phones: '', teams: [], custom: false, stages: DEFAULT_PIPELINE.map(([name, type]) => ({ name, type })) }); }}><Icon name="plus" />Onboard a brand</button>}
+        {admin && <button type="button" className="btn pri" onClick={() => { setSel(null); setForm(newBrandForm(templates)); }}><Icon name="plus" />Onboard a brand</button>}
       </div>
       <div>
         {form && (
@@ -257,7 +262,6 @@ function BrandsTab() {
             </div>
           </section>
         )}
-        {selected && !form && admin && <WhatsappNumbers key={`wa-${selected.id}`} brand={selected} onSaved={load} />}
         {selected && !form && <BrandSetup key={selected.id} brand={selected} onSaved={load} />}
         {!selected && !form && <p className="mut">Pick a brand to set up its pipeline and fields{admin ? ', or onboard a new one' : ''}.</p>}
       </div>
@@ -425,21 +429,133 @@ function PayperwaTab() {
   );
 }
 
+// ------------------------------------------------------------------ brands & numbers
+// One row per brand: its numbers and whether live messages arrive (a PayPerWA channel on a number). Admins open a row to
+// name numbers and connect them, add a number, or onboard a brand (in Order fields).
+function BrandsNumbersTab({ admin }) {
+  const { say, reloadMe } = useApp();
+  const [list, setList] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [add, setAdd] = useState(null);                     // { brand, phone, name }
+  const load = useCallback(() => api.brands().then(setList).catch((e) => say(e.message)), [say]);
+  useEffect(() => { load(); }, [load]);
+  const addNumber = async () => {
+    try { await api.addWhatsappAccount(add.brand, add.phone.trim(), add.name.trim()); setAdd(null); await load(); await reloadMe(); say('Number added'); } catch (e) { say(e.message); }
+  };
+  if (!list) return <GlassPanel className="set-card"><span className="mut">Loading…</span></GlassPanel>;
+  return (
+    <>
+      <GlassPanel className="set-card">
+        <div className="set-h"><h2>Brands &amp; WhatsApp numbers</h2></div>
+        {list.map((b) => {
+          const nums = (b.whatsapp_accounts ?? []).filter((a) => a.active);
+          const live = nums.some((a) => a.payperwa_channel_id);
+          return (
+            <div key={b.id} className="set-brand-w">
+              <div className="set-row set-brand">
+                <Avatar name={b.name} size={40} />
+                <span className="set-t"><b>{b.name}{b.status === 'archived' && <span className="mut"> · archived</span>}</b><span className="mut">{nums.map((a) => phone(a.phone)).join(' · ') || 'No WhatsApp number yet'}</span></span>
+                <Pill tone={live ? 'ok' : undefined}>{live ? 'Connected' : 'Not connected'}</Pill>
+                {admin && <button type="button" className="ask" aria-expanded={open === b.id} onClick={() => setOpen(open === b.id ? null : b.id)}>{open === b.id ? 'Close' : 'Numbers'}</button>}
+                <Link className="ask" to={`/settings/fields?brand=${b.id}`}>Order fields</Link>
+              </div>
+              {admin && open === b.id && <WhatsappNumbers brand={b} onSaved={() => { load(); reloadMe(); }} />}
+            </div>
+          );
+        })}
+        {admin && (add ? (
+          <div className="set-form">
+            <select className="inp" value={add.brand} onChange={(e) => setAdd({ ...add, brand: e.target.value })} aria-label="Brand"><option value="">Which brand?</option>{list.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+            <input className="inp" value={add.phone} onChange={(e) => setAdd({ ...add, phone: e.target.value })} placeholder="+91 98111 00004" aria-label="WhatsApp number" autoFocus />
+            <input className="inp" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="Name (optional), e.g. Delivery updates" aria-label="Name of the number" />
+            <Button variant="primary" small disabled={!add.brand || !add.phone.trim()} onClick={addNumber}>Add</Button>
+            <Button variant="ghost" small onClick={() => setAdd(null)}>Cancel</Button>
+          </div>
+        ) : (
+          <div className="set-acts">
+            <Button icon="plus" onClick={() => setAdd({ brand: list.length === 1 ? list[0].id : '', phone: '', name: '' })}>Add WhatsApp number</Button>
+            <Button variant="ghost" to="/settings/fields?onboard=1">Onboard a brand</Button>
+          </div>
+        ))}
+      </GlassPanel>
+      {admin && (
+        <GlassPanel className="set-card">
+          <div className="set-h"><h2>Live messages (PayPerWA)</h2><span className="mut">How messages reach Stitch as they are sent. Connect each number above with its channel id.</span></div>
+          <PayperwaTab />
+        </GlassPanel>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ team (admins)
+function TeamTab() {
+  return (
+    <>
+      <GlassPanel className="set-card"><div className="set-h"><h2>Teams</h2></div><TeamsTab /></GlassPanel>
+      <GlassPanel className="set-card"><div className="set-h"><h2>People</h2></div><PeopleTab /></GlassPanel>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ notifications: what Stitch tells whom (nothing to switch yet)
+const MAILS = ['A lead is won and its order is opened', 'A payment is asked for (a link sent or a payment pending)', 'A spec or measurement correction is saved',
+  'A spec change waits for a pod lead, and when it is approved', 'The customer signs off the measurements', 'A shipment is created or changes status', 'Every shipment is delivered and the order closes'];
+function NotificationsTab({ admin }) {
+  return (
+    <GlassPanel className="set-card">
+      <div className="set-h"><h2>Notifications</h2><span className="mut">What Stitch tells the team, and where.</span></div>
+      <div className="set-row"><span className="set-t"><b>In Stitch</b><span className="mut">The bell in the menu shows what is new for you. Admins are also told there when chat reading stops working.</span></span></div>
+      <div className="set-row set-top">
+        <span className="set-t"><b>E-mails to the team</b><span className="mut">Sent to the people who handle the brand when:</span>
+          <ul className="set-list">{MAILS.map((m) => <li key={m}>{m}</li>)}</ul>
+        </span>
+      </div>
+      {admin && <div className="set-acts"><Button to="/mail">Open the e-mail log</Button><Button variant="ghost" to="/live">Live feed</Button></div>}
+    </GlassPanel>
+  );
+}
+
+const SECTIONS = [['reading', 'Reading chats'], ['brands', 'Brands & numbers'], ['fields', 'Order fields'], ['team', 'Team', true], ['notifications', 'Notifications'], ['upload', 'Upload chats']];
+const OLD = { chats: 'reading', teams: 'team', people: 'team', payperwa: 'brands' };      // links to the earlier tabs
+
 export default function Settings() {
   const { tab } = useParams();
+  const [params] = useSearchParams();
+  const nav = useNavigate();
   const { user } = useApp();
   const admin = user?.role === 'admin';
-  const tabs = [['brands', 'Brands'], ...(admin ? [['teams', 'Teams'], ['people', 'People'], ['payperwa', 'PayPerWA']] : [])];
-  if (!tabs.some(([k]) => k === tab)) return <Navigate to="/settings/brands" replace />;
+  const sections = SECTIONS.filter(([, , adminOnly]) => admin || !adminOnly);
+  if (OLD[tab]) return <Navigate to={`/settings/${OLD[tab]}`} replace />;
+  // the stages and fields editor used to be the Brands tab: /settings/brands?brand=<id> still opens it
+  if (tab === 'brands' && params.get('brand')) return <Navigate to={`/settings/fields?brand=${params.get('brand')}`} replace />;
+  if (!sections.some(([k]) => k === tab)) return <Navigate to="/settings/reading" replace />;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flexGrow: 1 }}>
-      <div style={{ padding: '24px 28px 12px' }}><h1 className="ttl">Settings</h1><span className="mut">Brand onboarding, each brand's pipeline and fields, teams and people.</span></div>
-      <nav className="tabs">{tabs.map(([k, l]) => <NavLink key={k} to={`/settings/${k}`} className={({ isActive }) => (isActive ? 'on' : '')}>{l}</NavLink>)}</nav>
-      <div style={{ overflow: 'auto', padding: '20px 28px 40px' }}>
-        {tab === 'brands' && <BrandsTab />}
-        {tab === 'teams' && <TeamsTab />}
-        {tab === 'people' && <PeopleTab />}
-        {tab === 'payperwa' && <PayperwaTab />}
+    <div className="set">
+      <header className="phd gp phd-panel">
+        <div className="phd-t"><h1 className="ttl">Settings</h1><p className="mut">Brands, WhatsApp numbers, team and how Stitch reads chats</p></div>
+      </header>
+      <div className="set-grid">
+        <GlassPanel as="nav" className="set-nav" aria-label="Settings sections">
+          {sections.map(([k, l]) => <NavLink key={k} to={`/settings/${k}`} className={({ isActive }) => (isActive ? 'on' : '')}>{l}</NavLink>)}
+          <span className="set-sep" />
+          {/* pages that left the main menu */}
+          {[['/products', 'Products'], ['/gaps', 'Follow-ups'], ['/dispatches', 'Dispatch']].map(([to, l]) => <NavLink key={to} to={to} className="sub">{l}</NavLink>)}
+          {admin && <NavLink to="/quality" className="sub">Chat reading quality</NavLink>}
+        </GlassPanel>
+        <div className="set-main">
+          {tab === 'reading' && <ReadingChats admin={admin} />}
+          {tab === 'brands' && <BrandsNumbersTab admin={admin} />}
+          {tab === 'fields' && (
+            <GlassPanel className="set-card">
+              <div className="set-h"><h2>Order fields</h2><span className="mut">Each brand's stages, and which fields it asks for at each one.</span></div>
+              <BrandsTab />
+            </GlassPanel>
+          )}
+          {tab === 'team' && <TeamTab />}
+          {tab === 'notifications' && <NotificationsTab admin={admin} />}
+          {tab === 'upload' && <GlassPanel className="set-card"><div className="set-h"><h2>Upload an old chat</h2></div><Upload onUploaded={(id) => nav(`/chats/${id}`)} /></GlassPanel>}
+        </div>
       </div>
     </div>
   );

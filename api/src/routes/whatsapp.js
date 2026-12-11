@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { HttpError, conflict, notFound } from '../lib/errors.js';
 import { id, str } from '../lib/validate.js';
-import { PayperwaEndpoint, WaInbound, WhatsappAccount } from '../models/index.js';
+import { Conversation, PayperwaEndpoint, WaInbound, WhatsappAccount } from '../models/index.js';
 import { requireRole } from '../services/scope.js';
 import { checkCaller, checkPayPerWA, kickInbound, signatureOk } from '../services/whatsappInbound.js';
 import { requireAuth } from './auth.js';
@@ -114,7 +114,10 @@ whatsappRouter.get('/whatsapp/inbound', requireAuth, async (req, res) => {
   const filter = { tenant_id: { $in: [req.scope.tenantId, null] } };          // unmatched calls have no tenant yet
   if (req.query.status) filter.status = String(req.query.status);
   const rows = await WaInbound.find(filter).sort({ created_at: -1 }).limit(100).lean();
-  res.json(rows.map(inboundDto));
+  // the brand each call's chat belongs to (a call does not say it itself)
+  const convs = await Conversation.find({ _id: { $in: rows.map((r) => r.summary?.conversations?.[0]).filter(Boolean) } }).select('brand_id').lean();
+  const brandOf = new Map(convs.map((c) => [String(c._id), c.brand_id]));
+  res.json(rows.map((r) => ({ ...inboundDto(r), brand_id: brandOf.get(String(r.summary?.conversations?.[0])) ?? null })));
 });
 
 // totals over every stored call (the list above is capped at 100)
@@ -126,7 +129,11 @@ whatsappRouter.get('/whatsapp/inbound-stats', requireAuth, async (req, res) => {
   ]);
   const by = Object.fromEntries(rows.map((r) => [r._id, r]));
   const n = (s) => by[s]?.calls ?? 0;
-  res.json({ total: rows.reduce((a, r) => a + r.calls, 0), processed: n('processed'), unmatched: n('unmatched'), failed: n('failed'), pending: n('pending'), stored_messages: rows.reduce((a, r) => a + r.stored, 0) });
+  // chats Stitch has read, and when it last read one
+  const read = { tenant_id: req.scope.tenantId, ai_read_at: { $ne: null } };
+  const [readChats, last] = await Promise.all([Conversation.countDocuments(read), Conversation.findOne(read).sort({ ai_read_at: -1 }).select('ai_read_at').lean()]);
+  res.json({ total: rows.reduce((a, r) => a + r.calls, 0), processed: n('processed'), unmatched: n('unmatched'), failed: n('failed'), pending: n('pending'), stored_messages: rows.reduce((a, r) => a + r.stored, 0),
+    read_chats: readChats, last_read_at: last?.ai_read_at ?? null });
 });
 
 whatsappRouter.post('/whatsapp/inbound/:id/retry', requireAuth, async (req, res) => {

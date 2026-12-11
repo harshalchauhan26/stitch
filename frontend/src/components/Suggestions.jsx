@@ -5,8 +5,6 @@ import { inr } from '../lib/format.js';
 const extras = (v) => Object.entries(v.fields ?? {}).map(([k, x]) => `${k.replace(/_/g, ' ')} ${x}`).join(', ');
 const show = (s) => (s.scope === 'new_item' ? `${s.value.product} × ${s.value.quantity}${s.value.fields ? ` · ${extras(s.value)}` : ''}` : s.type === 'currency' ? inr(s.value) : String(s.value));
 const shown = (v) => (v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-// confidence chip colour: green = stated outright, amber = indirect, red = weak guess (same bands as the model's instructions)
-const tone = (c) => (c == null ? '' : c >= 0.8 ? 'grn' : c >= 0.6 ? 'amb' : 'red');
 
 /**
  * Review of what the model proposed from a chat, shared by the Chats page and the lead drawer.
@@ -25,8 +23,7 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <span className="mut" style={{ fontSize: 12 }}>
-        {st.messages_read != null && <>Read {st.messages_read} of {st.messages_total} messages{st.truncated ? ' (the newest part)' : ''} · </>}
-        {pending.length + decided.length} found · {st.already_filled ?? 0} already filled · {missingNames.length} not in the chat{run.model ? ` · ${run.model}` : ''}
+        {pending.length + decided.length} found · {st.already_filled ?? 0} already filled · {missingNames.length} not in the chat
       </span>
 
       {pending.length > 0 && (
@@ -42,19 +39,18 @@ export default function Suggestions({ run, items = [], busy, onDecide }) {
             {itemName(s.item_id) && <span className="chip" style={{ fontSize: 10, height: 18 }}>{itemName(s.item_id)}</span>}
             <b style={{ fontWeight: 600 }}>{show(s)}</b>
             {s.previous != null && <span className="mut">was <s>{s.type === 'currency' ? inr(s.previous) : shown(s.previous)}</s></span>}
-            {s.confidence != null && <span className={`chip ${tone(s.confidence)}`} style={{ fontSize: 10, height: 18 }}>{Math.round(s.confidence * 100)}%</span>}
-            {s.derived && <span className="chip red" style={{ fontSize: 10, height: 18 }} title="Not written in the chat: the AI worked it out. Check it before accepting">worked out · check</span>}
+            {s.derived && <span className="chip red" style={{ fontSize: 10, height: 18 }} title="Not written in the chat: Stitch worked it out. Check it before accepting">worked out · check</span>}
             <span style={{ flexGrow: 1 }} />
             <button type="button" className="btn sm" disabled={busy} onClick={() => onDecide('accept', [s.id])}>Accept</button>
             <button type="button" className="btn gh sm" disabled={busy} onClick={() => onDecide('dismiss', [s.id])}>Dismiss</button>
           </div>
           {s.evidence && (s.evidence_type === 'paraphrase'
-            ? <span className="mut" style={{ fontSize: 11, opacity: 0.7 }} title="Not the exact words of the message">AI summary: {s.evidence}</span>
+            ? <span className="mut" style={{ fontSize: 11, opacity: 0.7 }} title="Not the exact words of the message">{s.evidence}</span>
             : <span className="mut" style={{ fontSize: 11, fontStyle: 'italic' }}>“{s.evidence}”</span>)}
           {s.note && <span className="chip amb" style={{ fontSize: 11, height: 'auto', padding: '2px 8px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>Check: {s.note}</span>}
         </div>
       ))}
-      {pending.length === 0 && decided.length === 0 && <span className="mut" style={{ fontSize: 12 }}>The model found nothing it could fill from this chat.</span>}
+      {pending.length === 0 && decided.length === 0 && <span className="mut" style={{ fontSize: 12 }}>Nothing in this chat could fill a field.</span>}
 
       {/* already decided: accepted, dismissed or failed */}
       {decided.length > 0 && (

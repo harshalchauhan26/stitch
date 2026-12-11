@@ -17,6 +17,7 @@ const ProductSchema = new Schema({
   customisable_fields: { type: [String], default: [] },
   lead_time_days: { type: Number, default: null },
   images: { type: [String], default: [] },
+  sizes: { type: [String], default: [] },                 // from the website's Size option, or typed in
   shopify_product_id: { type: String, default: null },
   handle: { type: String, default: null },                 // the product's address in the store (/products/<handle>): how a pasted link is matched
   url: { type: String, default: null },                    // the product page, to open from a lead
@@ -80,6 +81,11 @@ const OrderSchema = new Schema({
   fields: { type: Mixed, default: () => ({}) },
   shopify: {
     order_id: { type: String, default: null }, last_sync_at: { type: Date, default: null }, out_of_sync: { type: Boolean, default: false },
+  },
+  // Dispatch page ticks before a parcel leaves (the payment and the customer's approval come from the order itself)
+  dispatch_check: {
+    invoice: { type: Boolean, default: false }, packed: { type: Boolean, default: false }, courier_booked: { type: Boolean, default: false },
+    courier: { type: String, default: null }, awb: { type: String, default: null }, tracking_link: { type: String, default: null },
   },
   open_gap_count: { type: Number, default: 0 },
   blocking_gap_count: { type: Number, default: 0 },

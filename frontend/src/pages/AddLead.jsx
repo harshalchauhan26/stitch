@@ -1,50 +1,90 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
-import FieldControl, { LevelChip } from '../components/FieldControl.jsx';
+import { Button, FieldRow, GlassPanel } from '../components/ui.jsx';
+import { readExport } from '../components/ChatTools.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
-import { inr } from '../lib/format.js';
+import { showSugg } from '../lib/inbox.js';
+import { phone } from '../lib/format.js';
 
-const CLIENT_KEYS = ['client_name', 'phone', 'whatsapp_consent', 'email', 'city', 'customer_type'];
+// Suggestions that fill an input on the form; the rest are kept in the "From the chat" list and saved with the lead
+const CLIENT_KEY = { client_name: 'name', email: 'email', city: 'city', customer_type: 'customer_type' };
+const keyOf = (s) => `${s.scope}|${s.field}`;
+// a product suggestion shows its name first, then what the chat said about it
+const shown = (s) => (s.scope === 'new_item' ? [s.value.product, showSugg(s).replace(/^× 1$/, '')].filter(Boolean).join(' · ') : showSugg(s));
 
-/** Add a lead by hand: the brand, the customer, the products, and whatever the brand asks for at its first stage. */
+/** New lead: paste or upload the chat and Stitch fills the form, or type it in. Only the number is needed. */
 export default function AddLead() {
   const nav = useNavigate();
-  const { brands, brand: current, user, say, refreshSummary } = useApp();
+  const { brands, brand: current, say, refreshSummary } = useApp();
   const [brandId, setBrandId] = useState(current !== 'ALL' ? current : brands.length === 1 ? brands[0].id : '');
-  const [setup, setSetup] = useState(null);              // the brand's fields + pipeline
+  const [fieldKeys, setFieldKeys] = useState([]);
   const [products, setProducts] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [owner, setOwner] = useState(user?.id ?? '');
-  const [client, setClient] = useState({ phone: '', name: '', email: '', city: '', whatsapp_consent: 'Unknown' });
-  const [fields, setFields] = useState({});
-  const [items, setItems] = useState([{ product_id: '', product: '', quantity: 1 }]);
-  const [more, setMore] = useState(false);
+  const [client, setClient] = useState({ phone: '', name: '', city: '' });
+  const [needed, setNeeded] = useState('');
+  const [looking, setLooking] = useState('');
+  const [chat, setChat] = useState('');
+  const [read, setRead] = useState(null);                 // { suggestions, customer_wrote } from the last "Fill the form"
+  const [decided, setDecided] = useState({});             // suggestion key -> 'added' | 'skipped'
+  const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dup, setDup] = useState(null);
   const [error, setError] = useState(null);
+  const file = useRef();
 
-  useEffect(() => { api.users().then(setUsers).catch(() => {}); }, []);
   useEffect(() => {
-    setSetup(null); setProducts([]); setFields({});
+    setFieldKeys([]); setProducts([]); setRead(null); setDecided({});
     if (!brandId) return;
-    api.brandFields(brandId).then(setSetup).catch((e) => say(e.message));
+    api.brandFields(brandId).then((d) => setFieldKeys(d.fields.filter((f) => f.active !== false).map((f) => f.key))).catch((e) => say(e.message));
     api.products(brandId).then(setProducts).catch(() => {});
   }, [brandId, say]);
 
-  const firstStage = setup?.pipeline?.[0]?.name;
-  const stageFields = useMemo(() => (setup?.fields ?? []).filter((f) => f.stage === firstStage && f.scope === 'lead' && !f.computed && f.level && f.active !== false && !CLIENT_KEYS.includes(f.key)), [setup, firstStage]);
-  const main = stageFields.filter((f) => f.level !== 'optional' || f.custom);
-  const extra = stageFields.filter((f) => f.level === 'optional' && !f.custom);
+  // "Needed by" is the delivery deadline, or the event date for a brand that does not use one
+  const neededKey = fieldKeys.includes('delivery_deadline') || !fieldKeys.includes('event_date') ? 'delivery_deadline' : 'event_date';
+  const labelOf = (s) => (s.scope === 'new_item' ? 'Looking for' : formOf(s) === 'needed' ? 'Needed by' : s.label);
+  const formOf = (s) => (s.scope === 'client' && (s.field === 'client_name' || s.field === 'city') ? 'client' : s.scope === 'new_item' ? 'item' : s.scope === 'lead' && s.field === neededKey ? 'needed' : null);
+
+  const fill = async (text = chat) => {
+    if (!brandId) { setError('Choose the brand first, so Stitch knows which fields to look for'); return; }
+    if (!text.trim()) return;
+    setReading(true); setError(null);
+    try {
+      const r = await api.readChat({ brand_id: brandId, text });
+      setRead(r); setDecided({});
+      setClient((c) => ({ ...c, phone: c.phone || phone(r.customer.phone ?? '') || '', name: c.name || r.customer.name || '' }));
+      say(r.suggestions.length ? `Stitch found ${r.suggestions.length} detail${r.suggestions.length === 1 ? '' : 's'}: check them on the right` : 'Nothing to fill in from this chat');
+    } catch (e) { setError(e.message); } finally { setReading(false); }
+  };
+  const upload = async (f) => {
+    if (!f) return;
+    try { const text = await readExport(f); setChat(text); await fill(text); } catch (e) { setError(e.message); }
+  };
+
+  const decide = (s, how) => {
+    setDecided((d) => ({ ...d, [keyOf(s)]: how }));
+    if (how !== 'added') return;
+    const to = formOf(s);
+    if (to === 'client') setClient((c) => ({ ...c, [CLIENT_KEY[s.field]]: String(s.value) }));
+    if (to === 'needed') setNeeded(s.value);
+    if (to === 'item') setLooking(s.value.product);
+  };
+  const pending = (read?.suggestions ?? []).filter((s) => !decided[keyOf(s)]);
+  const added = (read?.suggestions ?? []).filter((s) => decided[keyOf(s)] === 'added');
+  const kept = added.filter((s) => !formOf(s));            // added and not shown in an input
 
   const submit = async (confirmNew = false) => {
     setBusy(true); setError(null);
+    const item = added.find((s) => s.scope === 'new_item' && s.value.product === looking.trim())?.value;
+    const match = products.find((p) => p.name.toLowerCase() === looking.trim().toLowerCase());
     const body = {
-      brand_id: brandId, owner_id: owner || undefined, confirm_new_purchase: confirmNew || undefined,
-      client: Object.fromEntries(Object.entries(client).filter(([, v]) => v !== '' && v != null)),
-      fields: Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== '')),
-      items: items.filter((i) => i.product_id || i.product.trim()).map((i) => (i.product_id ? { product_id: i.product_id, quantity: Number(i.quantity) || 1 } : { product: i.product.trim(), quantity: Number(i.quantity) || 1 })),
+      brand_id: brandId, confirm_new_purchase: confirmNew || undefined, intake_method: read ? 'Chat export' : undefined,
+      client: Object.fromEntries(Object.entries({
+        ...Object.fromEntries(kept.filter((s) => s.scope === 'client' && CLIENT_KEY[s.field]).map((s) => [CLIENT_KEY[s.field], s.value])),
+        ...client, ...(read?.customer_wrote ? { whatsapp_consent: 'Yes' } : {}),                    // the customer wrote first
+      }).filter(([, v]) => v !== '' && v != null)),
+      fields: { ...Object.fromEntries(kept.filter((s) => s.scope === 'lead').map((s) => [s.field, s.value])), ...(needed ? { [neededKey]: needed } : {}) },
+      items: item ? [item] : match ? [{ product_id: match.id }] : looking.trim() ? [{ product: looking.trim() }] : [],
     };
     try {
       const lead = await api.createLead(body);
@@ -52,83 +92,95 @@ export default function AddLead() {
       say(lead.warnings?.length ? `${lead.lead_no} created. ${lead.warnings.join(' ')}` : `${lead.lead_no} created`);
       nav(`/leads/${lead.id}`);
     } catch (e) {
-      if (e.code === 'open_lead_exists') setDup(e);
-      else setError(e.message);
+      if (e.code === 'open_lead_exists') setDup(e); else setError(e.message);
     } finally { setBusy(false); }
   };
 
   const set = (k) => (e) => setClient({ ...client, [k]: e.target.value });
   return (
-    <div style={{ overflow: 'auto', padding: '24px 28px 40px' }}>
-      <div style={{ maxWidth: 780, display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
-          <div style={{ flexGrow: 1 }}><h1 className="ttl">Add a lead</h1><span style={{ color: 'var(--ink2)' }}>Type in what the customer said on WhatsApp. Anything you leave out shows up as a gap to follow up.</span></div>
-          <Link className="btn" to="/chats"><Icon name="chat" />Start from a WhatsApp chat</Link>
-          <Link className="btn gh" to="/leads">Cancel</Link>
+    <div className="leads nl">
+      <header className="phd gp phd-panel">
+        <div className="phd-t">
+          <h1 className="ttl">New lead</h1>
+          <p className="mut">Paste the chat or type what the customer said. Anything missing becomes a follow-up.</p>
         </div>
+        <div className="phd-tools"><Button to="/leads">Cancel</Button></div>
+      </header>
 
-        <section className="tbl" style={{ padding: 16, display: 'grid', gridTemplateColumns: '170px 1fr', gap: '10px 14px', alignItems: 'center' }}>
-          <span className="lbl">Brand</span>
-          <select className="inp" value={brandId} onChange={(e) => setBrandId(e.target.value)} autoFocus>
-            <option value="">Choose the brand the customer contacted</option>{brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-          {setup && <><span className="mut" style={{ fontSize: 12 }}>Pipeline</span><div className="stg">{setup.pipeline.filter((s) => s.type !== 'lost').map((s, i) => <span key={s.name} className={i === 0 ? 'cur' : ''}>{s.name}</span>)}</div></>}
-          <span className="lbl">Owner</span>
-          <select className="inp" value={owner} onChange={(e) => setOwner(e.target.value)}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
-        </section>
-
-        <section className="tbl" style={{ padding: 16, display: 'grid', gridTemplateColumns: '170px 1fr', gap: '10px 14px', alignItems: 'center' }}>
-          <span className="lbl" style={{ gridColumn: '1 / -1' }}>Customer</span>
-          <span className="mut">Phone / WhatsApp *</span><input className="inp" placeholder="+91 98111 15326" value={client.phone} onChange={set('phone')} />
-          <span className="mut">Name</span><input className="inp" value={client.name} onChange={set('name')} />
-          <span className="mut">WhatsApp consent</span>
-          <select className="inp" value={client.whatsapp_consent} onChange={set('whatsapp_consent')}>{['Unknown', 'Yes', 'No'].map((o) => <option key={o}>{o}</option>)}</select>
-          <span className="mut">Email</span><input className="inp" value={client.email} onChange={set('email')} />
-          <span className="mut">City</span><input className="inp" value={client.city} onChange={set('city')} />
-        </section>
-
-        <section className="tbl" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <span className="lbl">Products</span>
-          {items.map((it, i) => (
-            <div key={i} style={{ display: 'flex', gap: 8 }}>
-              <select className="inp" value={it.product_id} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, product_id: e.target.value } : x)))} disabled={!brandId}>
-                <option value="">Not from the catalogue</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} · {inr(p.base_price)}</option>)}
-              </select>
-              {!it.product_id && <input className="inp" placeholder="What they want, e.g. Bridal lehenga" value={it.product} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, product: e.target.value } : x)))} style={{ flexGrow: 1 }} />}
-              <input className="inp" aria-label="Quantity" value={it.quantity} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)))} style={{ width: 60 }} />
-              {items.length > 1 && <button type="button" className="btn gh ic" aria-label="Remove" onClick={() => setItems(items.filter((_, j) => j !== i))}><Icon name="x" /></button>}
-            </div>
-          ))}
-          <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setItems([...items, { product_id: '', product: '', quantity: 1 }])}><Icon name="plus" />Another product</button>
-        </section>
-
-        {setup && (
-          <section className="tbl" style={{ padding: 16, display: 'grid', gridTemplateColumns: '170px 1fr', gap: '10px 14px', alignItems: 'center' }}>
-            <span className="lbl" style={{ gridColumn: '1 / -1' }}>{setup.pipeline[0].name} · what {brands.find((b) => b.id === brandId)?.name} asks first</span>
-            {[...main, ...(more ? extra : [])].map((f) => (
-              <div key={f.key} style={{ display: 'contents' }}>
-                <span className="mut" style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>{f.label}<LevelChip level={f.level} />{f.custom && <span className="chip blu" style={{ fontSize: 10, height: 18 }}>brand</span>}</span>
-                <FieldControl def={f} value={fields[f.key]} onSave={(k, v) => setFields((x) => ({ ...x, [k]: v }))} />
-              </div>
-            ))}
-            {extra.length > 0 && <button type="button" className="btn gh sm" style={{ gridColumn: '1 / -1', justifySelf: 'start' }} onClick={() => setMore((m) => !m)}>{more ? 'Fewer fields' : `More fields (${extra.length})`}</button>}
-          </section>
-        )}
-
-        {dup && (
-          <div className="chip amb" style={{ height: 'auto', padding: 12, whiteSpace: 'normal', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
-            <span>{dup.message}</span>
-            <span style={{ display: 'flex', gap: 8 }}>
-              <Link className="btn sm" to={`/leads/${dup.lead_id}`}>Open {dup.lead_no}</Link>
-              <button type="button" className="btn sm pri" onClick={() => { setDup(null); submit(true); }}>It's a separate purchase: create it</button>
-            </span>
+      <div className="nl-grid">
+        <GlassPanel className="nl-card">
+          <h2 className="nl-h">Start from a chat</h2>
+          <p className="mut nl-sub">Paste messages or drop a WhatsApp export. Stitch fills the form, and you check it.</p>
+          <textarea className="inp nl-chat" placeholder="Paste the WhatsApp messages here…" value={chat} onChange={(e) => setChat(e.target.value)} aria-label="Pasted chat"
+            onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files?.[0]); }} />
+          <div className="nl-btns">
+            <Button variant="primary" disabled={reading || !chat.trim()} onClick={() => fill()}>{reading ? 'Reading…' : 'Fill the form'}</Button>
+            <Button disabled={reading} onClick={() => file.current?.click()}>Upload export</Button>
+            <input ref={file} type="file" accept=".txt,.zip,text/plain,application/zip" hidden onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
           </div>
-        )}
-        {error && <span className="chip red" style={{ height: 'auto', padding: 10, whiteSpace: 'normal' }}>{error}</span>}
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button type="button" className="btn pri" disabled={busy || !brandId || !client.phone.trim()} onClick={() => submit(false)}>{busy ? 'Saving…' : 'Create lead'}</button>
-          <span className="mut" style={{ fontSize: 12, alignSelf: 'center' }}>Saving is always allowed: missing details become gaps on the lead.</span>
-        </div>
+        </GlassPanel>
+
+        <GlassPanel className="nl-card nl-form">
+          <span className="lbl">Brand</span>
+          <div className="nl-brands">
+            {brands.map((b) => <button key={b.id} type="button" className={`btn${b.id === brandId ? ' pri' : ''}`} aria-pressed={b.id === brandId} onClick={() => setBrandId(b.id)}>{b.name}</button>)}
+          </div>
+
+          <span className="lbl">Customer</span>
+          <div className="nl-two">
+            <label><span>WhatsApp number <b className="nl-req">*</b></span><input className="inp" placeholder="+91 98765 43210" value={client.phone} onChange={set('phone')} inputMode="tel" /></label>
+            <label>Name<input className="inp" placeholder="Optional" value={client.name} onChange={set('name')} /></label>
+            <label>City<input className="inp" placeholder="Optional" value={client.city} onChange={set('city')} /></label>
+            <label>Needed by<input className="inp" type="date" value={needed} onChange={(e) => setNeeded(e.target.value)} /></label>
+          </div>
+
+          <span className="lbl">Looking for</span>
+          <div className="nl-search">
+            <Icon name="search" className="mut" />
+            <input className="inp" list="nl-products" placeholder={brandId ? 'Search the catalogue or type a product' : 'Choose the brand first'} value={looking} onChange={(e) => setLooking(e.target.value)} disabled={!brandId} />
+            <datalist id="nl-products">{products.map((p) => <option key={p.id} value={p.name} />)}</datalist>
+          </div>
+
+          {(pending.length > 0 || kept.length > 0) && (
+            <div className="nl-found">
+              <div className="nl-found-h">
+                <span className="lbl">From the chat</span>
+                {pending.length > 1 && <button type="button" className="lnk" onClick={() => pending.forEach((s) => decide(s, 'added'))}>Add all</button>}
+              </div>
+              {pending.map((s) => (
+                <FieldRow key={keyOf(s)} label={labelOf(s)} picked tip={s.evidence ? `“${s.evidence}”` : undefined}
+                  aside={<>
+                    <button type="button" className="ic-btn ok" aria-label={`Add ${labelOf(s)}`} title="Add" onClick={() => decide(s, 'added')}><Icon name="check" /></button>
+                    <button type="button" className="ic-btn" aria-label={`Skip ${labelOf(s)}`} title="Skip" onClick={() => decide(s, 'skipped')}><Icon name="x" /></button>
+                  </>}>
+                  {shown(s)}
+                </FieldRow>
+              ))}
+              {kept.map((s) => (
+                <FieldRow key={keyOf(s)} label={labelOf(s)}
+                  aside={<button type="button" className="ic-btn" aria-label={`Remove ${s.label}`} title="Remove" onClick={() => setDecided((d) => ({ ...d, [keyOf(s)]: 'skipped' }))}><Icon name="x" /></button>}>
+                  {shown(s)}
+                </FieldRow>
+              ))}
+            </div>
+          )}
+
+          {dup && (
+            <div className="nl-dup">
+              <span>{dup.message}</span>
+              <span className="nl-btns">
+                <Link className="btn sm" to={`/leads/${dup.lead_id}`}>Open {dup.lead_no}</Link>
+                <Button small variant="primary" onClick={() => { setDup(null); submit(true); }}>It's a separate purchase: create it</Button>
+              </span>
+            </div>
+          )}
+          {error && <span className="chip red nl-err">{error}</span>}
+
+          <div className="nl-foot">
+            <span className="mut">Only the number is needed. You can save now and fill the rest later.</span>
+            <Button variant="primary" disabled={busy || !brandId || !client.phone.trim()} onClick={() => submit(false)}>{busy ? 'Saving…' : 'Create lead'}</Button>
+          </div>
+        </GlassPanel>
       </div>
     </div>
   );
