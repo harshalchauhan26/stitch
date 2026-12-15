@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
+import { BrandSwitch } from '../components/PageHeader.jsx';
 import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
 import { loadPages } from '../lib/pages.js';
@@ -339,7 +340,7 @@ const SHOW = { reply: { label: 'Waiting for a reply', test: (r) => r.needs_reply
 export default function Inbox() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { brandById, say } = useApp();
+  const { brand, brandById, say } = useApp();
   const [rows, setRows] = useState(null);
   const [tab, setTab] = useState('needs');
   const [q, setQ] = useState('');
@@ -356,7 +357,7 @@ export default function Inbox() {
   }, [say]);
   useEffect(() => { load(); return () => cancel.current?.(); }, [load]);
 
-  const dated = (rows ?? []).filter((r) => inRange(r.last_msg_at, dates));
+  const dated = (rows ?? []).filter((r) => (brand === 'ALL' || r.brand_id === brand) && inRange(r.last_msg_at, dates));
   const needs = dated.filter(status);
   const term = q.trim().toLowerCase(), digits = term.replace(/\D/g, '');
   const list = (show ? dated.filter(SHOW[show].test) : tab === 'needs' ? needs : dated).filter((r) => !term
@@ -367,7 +368,7 @@ export default function Inbox() {
   // on a wide screen the middle would sit empty: open the first chat in the current tab
   useEffect(() => {
     if (!id && rows && list[0] && window.matchMedia('(min-width: 901px)').matches) nav(`/chats/${list[0].id}${show ? `?show=${show}` : ''}`, { replace: true });
-  }, [id, rows, tab, show, dates]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, rows, tab, show, dates, brand]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // J / K = next / previous chat in the list, R = write a reply
   useEffect(() => {
@@ -388,8 +389,9 @@ export default function Inbox() {
     <div className={`inbox${id ? ' sel' : ''}`}>
       <GlassPanel className="ib-list" aria-label="Chats">
         <div className="ib-lhead">
-          <div style={{ display: 'flex', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <h1 className="ttl" style={{ flexGrow: 1 }}>Inbox</h1>
+            <BrandSwitch />
             <Link className="btn ic" to="/settings/upload" aria-label="Upload a chat export" title="Upload a chat export (Settings → Upload chats)"><Icon name="plus" /></Link>
           </div>
           <div className="srch" style={{ width: '100%' }}>
@@ -405,7 +407,7 @@ export default function Inbox() {
         {show && <div style={{ padding: '0 16px 6px' }}><button type="button" className="chip blu" onClick={() => setParams({})} aria-label={`Stop showing only: ${SHOW[show].label}`}>{SHOW[show].label}<Icon name="x" small /></button></div>}
         <div className="ib-rows">
           {!rows && <Skeleton rows={8} avatar />}
-          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term || dates.range ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
+          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term || dates.range || brand !== 'ALL' ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
           {list.map((r) => {
             const w = who(r.client), st = status(r), b = brandById(r.brand_id);
             return (

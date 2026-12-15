@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import OrderDrawer from '../components/OrderDrawer.jsx';
+import { BrandSwitch } from '../components/PageHeader.jsx';
 import { Button, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
@@ -164,6 +165,7 @@ export default function Dispatches() {
           <p className="mut">{orders ? `${count(['pack', 'due'])} ready to pack · ${count(['way'])} on the way · ${count(['done'])} delivered this week` : 'Loading…'}</p>
         </div>
         <div className="phd-tools">
+          <BrandSwitch />
           <Button disabled={!labels.length} onClick={() => window.print()}>Print labels</Button>
           <Button variant="primary" icon="plus" onClick={newShipment}>New shipment</Button>
         </div>
