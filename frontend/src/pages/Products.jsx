@@ -173,7 +173,7 @@ export default function Products() {
           {result.map((r) => (
             <div key={r.brand} className="pr-sync">
               <b>{r.brand}</b>
-              {r.error ? <span className="mut">{r.error}</span> : <span>{r.created} added · {r.updated} updated · {r.unchanged} unchanged · {r.deactivated} switched off</span>}
+              {r.error ? <span className="mut">{r.error}</span> : <span>{r.created} added · {r.updated} updated · {r.unchanged} unchanged · {r.deactivated} switched off{r.linked ? ` · ${r.linked} lead products linked` : ''}</span>}
               {r.exceptions?.length > 0 && (
                 <details>
                   <summary className="mut">{r.exceptions.length} skipped</summary>

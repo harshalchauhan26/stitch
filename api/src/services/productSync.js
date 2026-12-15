@@ -2,7 +2,8 @@
 // SKU = first variant SKU (else handle), price = lowest variant price. Products gone from Shopify are deactivated, never
 // deleted (old leads point to them). A hand-typed product with the same SKU is adopted instead of duplicated.
 import { notFound } from '../lib/errors.js';
-import { AuditLog, Brand, Product, User } from '../models/index.js';
+import { nameFromHandle } from '../lib/productMatch.js';
+import { AuditLog, Brand, Lead, Product, User } from '../models/index.js';
 import { alertAdmins, resolveAlerts } from './alerts.js';
 import { actorFor, loadScope, requireBrand } from './scope.js';
 import { listActiveProducts, loopBrand } from './shopify.js';
@@ -25,7 +26,7 @@ export async function syncProducts(scope, brandId) {
   const bySku = new Map(mine.map((p) => [p.sku, p]));
   const seen = new Set();                    // every Shopify id returned, even unusable ones: they still exist in Shopify
   const usedSkus = new Set();                // two Shopify products must not claim the same SKU
-  const r = { created: 0, updated: 0, unchanged: 0, deactivated: 0, exceptions: [] };
+  const r = { created: 0, updated: 0, unchanged: 0, deactivated: 0, linked: 0, exceptions: [] };
   const skip = (p, code, reason, sku = null) => r.exceptions.push({ code, shopify_id: p.id, title: p.title ?? null, sku, reason });
 
   // oldest first, so when two products share a SKU the original keeps it, run after run
@@ -70,9 +71,23 @@ export async function syncProducts(scope, brandId) {
     if (doc.shopify_product_id && doc.active && !seen.has(doc.shopify_product_id)) { doc.active = false; await doc.save(); r.deactivated++; }
   }
 
+  // A lead's product named from a chat's product link before the catalogue had it ("Womens Ivory Anarkali Rbd1014wck 60"):
+  // point it at that product now. Only an empty product link is filled; the name, price and the rest of the lead stay as they are.
+  const LINKED = /\s*\((?:from\s+)?link\)\s*$/i;
+  const byLinkName = new Map((await Product.find({ tenant_id: scope.tenantId, brand_id: brand._id, active: true, handle: { $ne: null } }).select('handle').lean())
+    .map((p) => [nameFromHandle(p.handle).toLowerCase(), p._id]));
+  if (byLinkName.size) {
+    for (const l of await Lead.find({ tenant_id: scope.tenantId, brand_id: brand._id, items: { $elemMatch: { product_id: null, removed_at: null } } }).select('items').lean()) {
+      for (const it of l.items) {
+        const pid = !it.product_id && !it.removed_at && byLinkName.get(String(it.product).replace(LINKED, '').trim().toLowerCase());
+        if (pid) r.linked += (await Lead.updateOne({ _id: l._id, items: { $elemMatch: { _id: it._id, product_id: null } } }, { $set: { 'items.$.product_id': pid } })).modifiedCount;
+      }
+    }
+  }
+
   await AuditLog.create({
     tenant_id: scope.tenantId, actor: actorFor(scope, brand._id), action: 'products.synced', target_type: 'brand', target_id: brand._id,
-    data: { created: r.created, updated: r.updated, unchanged: r.unchanged, deactivated: r.deactivated, exceptions: r.exceptions.length },
+    data: { created: r.created, updated: r.updated, unchanged: r.unchanged, deactivated: r.deactivated, linked: r.linked, exceptions: r.exceptions.length },
   });
   return r;
 }

@@ -194,3 +194,20 @@ describe('picking a brand\'s Loop brand in the app', () => {
     } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; setShopify(async () => shop); }
   });
 });
+
+describe('leads made before the catalogue', () => {
+  test('a lead product named from a chat link is linked to that product by the next sync; nothing else on the lead changes', async () => {
+    const { Lead } = await import('../src/models/index.js');
+    const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+91 98100 77001', name: 'Link Lead' },
+      items: [{ product: 'Ivory Anarkali Rbd1014wck 60 (link)', quantity: 2, unit_price: 5000000 }, { product: 'Something else' }] }, o.admin), 201);
+    shop = [...shop, product(77, { title: 'Ivory Anarkali', handle: 'ivory-anarkali-rbd1014wck-60', variants: [{ sku: 'na-p-77', price: '79999' }] })];
+    const r = ok(await sync());
+    assert.equal(r.linked, 1);
+    const [a, b] = (await Lead.findById(lead.id).lean()).items;
+    const p77 = bySku(await list(), 'NA-P-77');
+    assert.equal(String(a.product_id), p77.id);
+    assert.deepEqual([a.product, a.quantity, a.unit_price], ['Ivory Anarkali Rbd1014wck 60 (link)', 2, 5000000], 'name, quantity and price stay');
+    assert.equal(b.product_id, null, 'a product not named from a link is left alone');
+    assert.equal(ok(await sync()).linked, 0, 'linked once');
+  });
+});
