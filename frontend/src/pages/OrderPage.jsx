@@ -93,6 +93,13 @@ export default function OrderPage() {
   useEffect(() => { if (d?.brand?.id) api.products(d.brand.id).then(setProducts).catch(() => {}); }, [d?.brand?.id]);
 
   const changed = () => { api.leadEvents(id).then(setEvents).catch(() => {}); };
+  // Read chat again: the whole chat, for this lead; what it finds waits as suggestions and "From the chat" entries
+  const [reading, setReading] = useState(false);
+  const readAgain = async () => {
+    setReading(true);
+    try { const r = await api.extract(chats[0].id, { lead_id: id, full: true }); await Promise.all([load(), loadSide()]); say(`Chat read: ${r.stats?.found ?? 0} found`); }
+    catch (e) { say(e.message); } finally { setReading(false); }
+  };
   const { local, undo, decide, doUndo } = useChatDecide({ run, setRun, reloadLead: load, onChanged: changed });
 
   const fail = async (e) => {
@@ -202,6 +209,7 @@ export default function OrderPage() {
           </div>
           <div className="op-acts">
             {conv && <Button to={`/chats/${conv.id}`}>Open chat</Button>}
+            {conv && open && <Button disabled={reading} onClick={readAgain}>{reading ? 'Reading the chat…' : 'Read chat again'}</Button>}
             {d.converted_order_id && <Button to={`/orders/${d.converted_order_id}`}>Open order</Button>}
             {open && <Menu options={LOST_REASONS.map((x) => ({ value: x, label: x }))} value={null} onChange={lose} align="right" trigger={<>Mark lost</>} />}
             {d.stage_type === 'lost' && <Button variant="primary" onClick={reopen}>Reopen</Button>}

@@ -79,7 +79,7 @@ function Thread({ conv }) {
 }
 
 // ---------------------------------------------------------------- reading a chat that has no lead yet
-function ReadChat({ convId, client, onRead, again }) {
+function ReadChat({ convId, client, onRead, again, leadId }) {
   const { say } = useApp();
   const [leads, setLeads] = useState([]);              // this customer's open leads with this brand
   const [picking, setPicking] = useState(false);       // "Add to an existing lead…" search open
@@ -100,10 +100,11 @@ function ReadChat({ convId, client, onRead, again }) {
       const r = await api.extract(convId, body);
       say(r.lead.created ? `${r.lead.lead_no} started from this chat` : 'Chat read');
       onRead(r);
-    } catch (e) { setErr(e); } finally { setBusy(false); }
+    } catch (e) { setErr(e); if (again) say(e.message); } finally { setBusy(false); }
   };
   const create = (confirm = false) => go({ create_lead: true, confirm_new_purchase: confirm || undefined });
-  if (again) return <Button variant="ghost" small disabled={busy} onClick={() => go(leads[0] ? { lead_id: leads[0].id } : { create_lead: true })}>{busy ? 'Reading…' : 'Read this chat again'}</Button>;
+  // again: the whole chat, for the lead open in the panel (a re-read is for what the last read missed, not only new lines)
+  if (again) return <Button variant="ghost" small disabled={busy} onClick={() => go({ lead_id: leadId ?? leads[0]?.id, full: true })}>{busy ? 'Reading the whole chat…' : 'Read this chat again'}</Button>;
   const w = who(client), open = leads[0];
   const pick = (l) => (
     <button key={l.id} type="button" className="rc-pick" disabled={busy} onClick={() => go({ lead_id: l.id })}>
@@ -222,6 +223,7 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
         <div className="ib-ptop">
           <span className="mut" style={{ fontSize: 13 }}>{lead.lead_no} · {lead.brand.name}</span>
           <span style={{ flexGrow: 1 }} />
+          {open && <ReadChat convId={conv.id} leadId={lead.id} onRead={onRead} again />}
           {open
             ? <Menu options={LOST_REASONS.map((x) => ({ value: x, label: x }))} value={null} onChange={lose} align="right" className="linkbtn" trigger={<>Mark lost</>} />
             : lead.stage_type === 'lost' && <button type="button" className="linkbtn" onClick={reopen}>Reopen</button>}
@@ -247,7 +249,6 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
         <span className="lbl">Order</span>
         <GlassPanel inner className="fcard">{rowsOf(cards.order)}</GlassPanel>
         {cards.customer.length > 0 && <><span className="lbl">Customer</span><GlassPanel inner className="fcard">{rowsOf(cards.customer)}</GlassPanel></>}
-        <div style={{ display: 'flex', justifyContent: 'center' }}><ReadChat convId={conv.id} onRead={onRead} again /></div>
       </div>
       {undo && (
         <div className="ib-toast" role="status">

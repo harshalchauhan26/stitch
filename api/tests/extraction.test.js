@@ -177,7 +177,8 @@ test('a payment link the team sends in the chat marks "payment link sent" and mo
   assert.ok(events.some((e) => e.type === 'stage.moved' && e.reason === 'Payment link sent in the chat'));
 
   ok(await t.api('POST', `/leads/${lead.id}/stage`, { version: now.version, to: 'New', reason: 'Customer asked to wait' }, o.tokens.priya));
-  ok(await t.api('POST', `/conversations/${c}/extract`, { lead_id: lead.id, full: true }, o.tokens.priya), 201);
+  const again = ok(await t.api('POST', `/conversations/${c}/extract`, { lead_id: lead.id, full: true }, o.tokens.priya), 201);
+  assert.deepEqual([again.stats.full, again.stats.messages_read], [true, 2], 'Read again reads the whole chat, not only new lines');
   now = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
   assert.deepEqual([now.stage, now.fields.payment_link_sent], ['New', 'Yes'], 'a lead moved back by hand stays there');
 });
