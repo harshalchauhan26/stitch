@@ -87,10 +87,10 @@ test('OpenAI answers first when it works, with the parameters its model accepts'
   process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x';
   const bodies = [];
   globalThis.fetch = async (_u, o) => { bodies.push(JSON.parse(o.body)); return reply(200, OK); };
-  assert.equal((await complete({ system: 's', user: 'u' })).model, 'gpt-5-mini');
+  assert.equal((await complete({ system: 's', user: 'u' })).model, 'gpt-6.1-terra');
   assert.equal(bodies.length, 1, 'Groq is not called');
   const b = bodies[0];
-  assert.deepEqual([b.temperature, b.max_tokens, b.reasoning_effort, b.max_completion_tokens > 0], [undefined, undefined, 'low', true], 'gpt-5 models refuse temperature and max_tokens');
+  assert.deepEqual([b.temperature, b.max_tokens, b.reasoning_effort, b.max_completion_tokens > 0], [undefined, undefined, 'low', true], 'gpt-5 and later refuse temperature and max_tokens');
   process.env.OPENAI_MODEL = 'gpt-4.1-mini';
   await complete({ system: 's', user: 'u' });
   assert.deepEqual([bodies[1].temperature, bodies[1].reasoning_effort], [0, undefined], 'a non-reasoning model keeps temperature 0');
@@ -99,6 +99,14 @@ test('OpenAI answers first when it works, with the parameters its model accepts'
 test('when every provider fails, the error names each one', async () => {
   process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x'; process.env.GROQ_FALLBACK_MODELS = '';
   globalThis.fetch = async (u) => (new URL(u).host.includes('openai.com') ? reply(500, 'boom') : reply(429, 'try again in 5h'));
-  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => /OpenAI \(gpt-5-mini\) answered 500/.test(e.message) && /Groq/.test(e.message) && e.extra.code === 'llm_rate_limited');
+  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => /OpenAI \(gpt-6.1-terra\) answered 500/.test(e.message) && /Groq/.test(e.message) && e.extra.code === 'llm_rate_limited');
+  delete process.env.GROQ_FALLBACK_MODELS;
+});
+
+test('a shut-down model is named, so the alert does not blame a rate limit', async () => {
+  process.env.OPENAI_API_KEY = 'o'; process.env.GROQ_API_KEY = 'x'; process.env.GROQ_FALLBACK_MODELS = '';
+  globalThis.fetch = async (u) => (new URL(u).host.includes('openai.com')
+    ? reply(404, JSON.stringify({ error: { message: 'The model `gpt-6.1-terra` has been deprecated', code: 'model_not_found' } })) : reply(429, 'try again in 5h'));
+  await assert.rejects(complete({ system: 's', user: 'u' }), (e) => e.extra.code === 'llm_rate_limited' && e.extra.retired.join() === 'OpenAI gpt-6.1-terra');
   delete process.env.GROQ_FALLBACK_MODELS;
 });

@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { firstAdmin, loadConfig, productionProblems } from './config.js';
 import { connect } from './db.js';
 import { ensureCollections, ensureIndexes, Tenant } from './models/index.js';
+import { setModels } from './services/llm.js';
 import { bootstrap } from './services/bootstrap.js';
 import { startMailWorker } from './services/mail.js';
 import { startWebhookWorker } from './services/webhooks.js';
@@ -26,6 +27,8 @@ const first = firstAdmin();
 // ADMIN_EMAIL / ADMIN_PASSWORD only matter on the very first start, when there is no company yet
 if (first.problems.length && !await Tenant.exists({ slug: first.tenant.slug })) refuse(first.problems);
 const { created } = await bootstrap(first);
+// model names saved in Settings → Reading chats (one company per server: see llm.js)
+setModels((await Tenant.findOne({ slug: first.tenant.slug }).select('chat_reading.models').lean())?.chat_reading?.models);
 if (created) console.log(`Created tenant "${first.tenant.name}". Sign in as ${first.email}${config.prod ? '' : ` / ${first.password}`}`);
 
 if (config.webhookWorker) startWebhookWorker();

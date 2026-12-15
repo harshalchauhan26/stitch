@@ -9,6 +9,7 @@ import { brandFields, createCustomField, CUSTOM_LEVELS, stagesFor, updateBrandFi
 import { recountLeads } from '../services/recount.js';
 import { actorFor, requireBrand, requireRole } from '../services/scope.js';
 import { chatSettingsView, saveChatSettings } from '../services/chatSettings.js';
+import { testModels } from '../services/llm.js';
 
 export const settingsRouter = Router();
 
@@ -21,6 +22,7 @@ const defDto = (d) => ({
 // Settings → Reading chats: everyone can see them, admins change them
 settingsRouter.get('/settings/chat-reading', async (req, res) => res.json(await chatSettingsView(req.scope.tenantId)));
 settingsRouter.put('/settings/chat-reading', async (req, res) => res.json(await saveChatSettings(req.scope, req.body)));
+settingsRouter.post('/settings/chat-reading/test', async (req, res) => { requireRole(req.scope, 'admin'); res.json(await testModels()); });
 
 settingsRouter.get('/field-defs', async (req, res) => {
   res.json((await FieldDef.find({ tenant_id: req.scope.tenantId, active: true, brand_id: null }).sort({ scope: 1, key: 1 }).lean()).map(defDto));

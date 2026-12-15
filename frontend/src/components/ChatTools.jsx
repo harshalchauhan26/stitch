@@ -82,6 +82,48 @@ const ROWS = [
 ];
 
 /** The reading switches (admins change them), and for admins: read every unread chat now, add every waiting detail now. */
+// The AI models that read chats, tried in this order. Keys stay on the server; only the model names are set here.
+const PROVIDERS = [['openai', 'OpenAI'], ['gemini', 'Gemini'], ['groq', 'Groq (backup)']];
+function AiModels({ s, admin, onSaved }) {
+  const { say } = useApp();
+  const [names, setNames] = useState(s.models);
+  const [busy, setBusy] = useState(null);
+  const [checks, setChecks] = useState(null);
+  const changed = PROVIDERS.some(([p]) => (names[p] ?? '') !== (s.models[p] ?? ''));
+  const save = async () => {
+    setBusy('save');
+    try { const r = await api.saveChatReading({ models: names }); onSaved(r); setNames(r.models); setChecks(null); say('Saved. The next chat read uses these models'); }
+    catch (e) { say(e.message); } finally { setBusy(null); }
+  };
+  const test = async () => {
+    setBusy('test');
+    try { setChecks(await api.testModels()); } catch (e) { say(e.message); } finally { setBusy(null); }
+  };
+  return (
+    <div className="set-models">
+      <span className="set-t"><b>AI models</b><span className="mut">Type the model name each service should use; leave a box empty for the default. Tried in this order: when one fails the next one reads the chat.</span></span>
+      {PROVIDERS.map(([p, label]) => {
+        const c = checks?.find((x) => x.name === label.split(' ')[0]);
+        return (
+          <label key={p} className="set-model">
+            <span>{label}</span>
+            <input className="inp" value={names[p] ?? ''} placeholder={s.model_defaults[p]} disabled={!admin || !s.model_keys[p]} spellCheck={false}
+              aria-label={`${label} model`} onChange={(e) => setNames({ ...names, [p]: e.target.value })} />
+            {!s.model_keys[p] ? <span className="mut">No key on the server</span>
+              : c ? <span className={c.ok ? 'set-ok' : 'err-t'} title={c.error ?? undefined}>{c.ok ? `✓ ${c.model} answers` : `✗ ${c.model}: ${c.error}`}</span> : <span />}
+          </label>
+        );
+      })}
+      {admin && (
+        <div className="set-acts">
+          <Button variant="primary" disabled={!changed || busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save models'}</Button>
+          <Button disabled={changed || busy === 'test'} title={changed ? 'Save first' : undefined} onClick={test}>{busy === 'test' ? 'Testing…' : 'Test models'}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ReadingChats({ admin }) {
   const { say } = useApp();
   const [s, setS] = useState(null);
@@ -127,6 +169,7 @@ export function ReadingChats({ admin }) {
           {[1, 3, 6, 24].map((h) => <option key={h} value={h}>{plural(h, 'hour')}</option>)}
         </select>
       </div>
+      <AiModels s={s} admin={admin} onSaved={setS} />
       {admin ? (
         <div className="set-acts">
           <Button disabled={busy === 'read' || unread === 0} onClick={readAll}>{busy === 'read' ? 'Starting…' : unread ? `Read ${plural(unread, 'unread chat')} now` : unread === 0 ? 'Every chat is read' : 'Read all unread chats now'}</Button>

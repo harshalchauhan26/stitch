@@ -11,6 +11,7 @@ const TenantSchema = new Schema({
   chat_reading: {
     auto_read: { type: Boolean, default: null }, read_unlinked: { type: Boolean, default: null },
     auto_accept: { type: Boolean, default: null }, accept_after_hours: { type: Number, default: null },
+    models: { openai: { type: String, default: null }, gemini: { type: String, default: null }, groq: { type: String, default: null } },   // empty = the server's default
   },
 }, baseOptions('tenants'));
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { Client, Conversation } from '../src/models/index.js';
-import { setLlm } from '../src/services/llm.js';
+import { complete, setLlm } from '../src/services/llm.js';
 import { autoRead } from '../src/services/whatsappInbound.js';
 import { seedOrg, startApp } from './helpers.js';
 
@@ -54,4 +54,33 @@ test('an upload finds the brand number from the file, and asks only when it cann
   // Priya sees one brand: its number is used
   const na = ok(await t.api('POST', '/conversations', { file_name: 'WhatsApp Chat with +91 98111 70004.txt', text: '[12/10/26, 10:02:00 AM] +91 98111 70004: Hello' }, o.tokens.priya), 201);
   assert.equal(String((await Conversation.findById(na.id).lean()).brand_id), o.na.id);
+});
+
+test('an admin types a model name in Settings and the next read uses it, without a restart; empty goes back to the default', async () => {
+  const keep = process.env.OPENAI_API_KEY, realFetch = globalThis.fetch;
+  process.env.OPENAI_API_KEY = 'o';
+  setLlm(null);
+  const sent = [];
+  globalThis.fetch = async (u, init) => {
+    if (!String(u).includes('openai.com')) return realFetch(u, init);
+    sent.push(JSON.parse(init.body).model);
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }] }), { status: 200 });
+  };
+  try {
+    const d = ok(await t.api('GET', '/settings/chat-reading', undefined, o.tokens.priya));
+    assert.deepEqual([d.models.openai, d.model_defaults.openai, d.model_keys.openai], [null, 'gpt-6.1-terra', true]);
+    assert.equal((await t.api('PUT', '/settings/chat-reading', { models: { openai: 'gpt-x' } }, o.tokens.priya)).status, 403);
+    assert.equal((await t.api('PUT', '/settings/chat-reading', { models: { openai: 'bad name; drop' } }, o.admin)).status, 400);
+    const s = ok(await t.api('PUT', '/settings/chat-reading', { models: { openai: '  gpt-6-luna ' } }, o.admin));
+    assert.equal(s.models.openai, 'gpt-6-luna');
+    await complete({ system: 's', user: 'u' });
+    const test = ok(await t.api('POST', '/settings/chat-reading/test', {}, o.admin));
+    assert.deepEqual(test.map((r) => [r.name, r.model, r.ok]), [['OpenAI', 'gpt-6-luna', true]]);
+    ok(await t.api('PUT', '/settings/chat-reading', { models: { openai: '' } }, o.admin));
+    await complete({ system: 's', user: 'u' });
+    assert.deepEqual(sent, ['gpt-6-luna', 'gpt-6-luna', 'gpt-6.1-terra']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (keep === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = keep;
+  }
 });

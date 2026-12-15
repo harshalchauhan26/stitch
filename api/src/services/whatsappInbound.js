@@ -345,7 +345,7 @@ export async function autoRead(conversationId, { manual = false } = {}) {
   }
   catch (e) {
     // nobody watches an automatic read, so LLM failures alert the admins
-    if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: /429|rate|limit|quota/i.test(e.message) ? 'Chat reading hit its limit' : 'Chat reading is failing', detail: e.message.slice(0, 250), link: '/quality' });
+    if (String(e?.extra?.code).startsWith('llm_')) await alertAdmins({ kind: 'ai', tenantId: conv.tenant_id, title: e.extra.retired?.length ? `Chat reading model shut down: ${e.extra.retired.join(', ')}` : /429|rate|limit|quota/i.test(e.message) ? 'Chat reading hit its limit' : 'Chat reading is failing', detail: e.message.slice(0, 250), link: '/quality' });
     throw e;
   }
 }

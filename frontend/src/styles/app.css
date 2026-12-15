@@ -662,3 +662,9 @@ button.q-tile:hover{transform:translateY(-2px)}
 .empty-card .btn{margin-top:6px}
 .q-dev button.chip{min-height:32px;padding:0 12px}
 .q-more{align-self:flex-start;margin-top:6px}
+/* Settings → Reading chats: AI models */
+.set-models{display:grid;gap:10px;padding:16px 0;border-top:1px solid var(--ln2)}
+.set-model{display:grid;grid-template-columns:130px minmax(0,280px) minmax(0,1fr);gap:12px;align-items:center;font-size:13px}
+.set-model>span:last-child{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-ok{color:var(--grn)}
+@media (max-width:900px){.set-model{grid-template-columns:1fr}}

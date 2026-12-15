@@ -105,6 +105,7 @@ export default {
   readUnread: () => req('POST', '/conversations/read-unread', {}),                // admin: runs in the background
   chatReading: () => req('GET', '/settings/chat-reading'),                        // Settings → Reading chats
   saveChatReading: (body) => req('PUT', '/settings/chat-reading', body),          // admin
+  testModels: () => req('POST', '/settings/chat-reading/test'),                     // admin: one tiny request to each AI model
   uploadChat: (body) => req('POST', '/conversations', body),
   chatLeads: (id) => req('GET', `/conversations/${id}/suggestions`),              // the customer's open leads with this brand
   extract: (id, body) => req('POST', `/conversations/${id}/extract`, body),       // { lead_id } or { create_lead: true, owner_id?, confirm_new_purchase? }
