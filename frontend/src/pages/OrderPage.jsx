@@ -289,8 +289,8 @@ export default function OrderPage() {
 
           {open && attention.length > 0 && (
             <GlassPanel className="op-card op-pad">
-              <div className="ph-h" style={{ padding: '0 0 8px' }}><h2>From the chat, no field for it</h2></div>
-              <Attention list={attention} items={d.items} onResolve={resolveAttention} fields={d.layout.flatMap((x) => x.fields).filter((f) => !f.computed && !['phone', 'product'].includes(f.key))} />
+              <div className="ph-h" style={{ padding: '0 0 8px' }}><h2>From the chat, to place</h2><span className="mut" style={{ fontSize: 13 }}>Pick the field (and product), then Save</span></div>
+              <Attention list={[...attention].sort((a, b) => (a.code === 'unassigned' ? 0 : 1) - (b.code === 'unassigned' ? 0 : 1))} items={d.items} onResolve={resolveAttention} fields={d.layout.flatMap((x) => x.fields).filter((f) => !f.computed && !['phone', 'product'].includes(f.key))} />
             </GlassPanel>
           )}
 

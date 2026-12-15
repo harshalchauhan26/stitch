@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
+import Attention from '../components/Attention.jsx';
 import { BrandSwitch } from '../components/PageHeader.jsx';
 import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
@@ -154,6 +155,13 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
   const [stage, setStage] = useState(null);                 // a stage move in flight, shown at once
   const { local, undo, decide: decideRaw, doUndo: undoRaw, reset } = useChatDecide({ run, setRun, reloadLead, onChanged });
   useEffect(() => { reset(); setStage(null); }, [lead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // what a read found but could not place on its own: "which product?" (a measurement on a lead with two products)
+  const [attention, setAttention] = useState([]);
+  useEffect(() => { if (lead?.id) api.leadAttention(lead.id).then(setAttention).catch(() => {}); else setAttention([]); }, [lead?.id, run?.id]);
+  const resolveAttention = async (entry, body) => {
+    try { setAttention(await api.resolveAttention(lead.id, entry, body)); await reloadLead(); onChanged(); say(body.action === 'apply' ? 'Saved from the chat' : 'Dismissed'); } catch (e) { say(e.message); }
+  };
+  const placeIt = attention.filter((e) => e.code === 'unassigned');
 
   const cards = useMemo(() => (lead ? buildCards(lead, run, local) : null), [lead, run, local]);
   const pending = (run?.suggestions ?? []).filter((s) => s.status === 'pending');
@@ -244,6 +252,10 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
           </div>
         )}
 
+        {open && placeIt.length > 0 && <>
+          <span className="lbl">From the chat: which product?</span>
+          <Attention list={placeIt} items={lead.items} onResolve={resolveAttention} fields={cards.defs ? [...cards.defs.values()].filter((f) => !f.computed) : []} />
+        </>}
         <span className="lbl">Main details</span>
         <GlassPanel inner className="fcard">{rowsOf(cards.main)}</GlassPanel>
         <span className="lbl">Order</span>
