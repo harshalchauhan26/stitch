@@ -700,3 +700,10 @@ button.q-tile:hover{transform:translateY(-2px)}
 .pp-more{padding:8px 12px;font-size:12px}
 /* a card whose product list is open sits above the cards after it (each glass card is its own layer) */
 .gp:has(.pp-list){position:relative;z-index:7}
+
+/* chat: a block per day, so a day's sticky label leaves with that day; the "older" note does not stick */
+.mc-dayg{display:flex;flex-direction:column;gap:inherit}
+.mc-day.mc-older{position:static}
+/* a reply typed on the phone, whose text WhatsApp does not pass on */
+.mb.out.ph{background:transparent;color:var(--ink2);border:1px dashed var(--ln);box-shadow:none;font-style:italic;font-size:13px}
+.mb.out.ph .mb-time{color:var(--ink2)}

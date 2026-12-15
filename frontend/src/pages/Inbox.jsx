@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
@@ -56,25 +56,34 @@ function buildCards(lead, run, local) {
 }
 
 // ---------------------------------------------------------------- conversation
+// PayPerWA sends no text for a reply typed on the WhatsApp phone app: shown as a quiet note, not a message
+const PHONE_REPLY = '[reply typed on the phone, text not available]';
 function Thread({ conv }) {
-  let day = null;
+  // one block per day: its date label sticks only while that day is on screen, so labels never pile up
+  const days = [];
+  for (const m of conv.messages) {
+    const k = new Date(m.ts).toDateString();
+    if (days.at(-1)?.k !== k) days.push({ k, ts: m.ts, list: [] });
+    days.at(-1).list.push(m);
+  }
+  const todayK = new Date().toDateString();
   return (
     <>
-      {conv.message_count > conv.messages.length && <div className="mc-day">Older messages not shown</div>}
-      {conv.messages.map((m) => {
-        const d = new Date(m.ts), k = d.toDateString(), out = m.role === 'staff';
-        const today = k === new Date().toDateString();
-        const sep = k !== day ? (day = k, <div className="mc-day">{today ? 'Today' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>) : null;
-        return (
-          <Fragment key={m.id}>
-            {sep}
-            <div className={`mb ${out ? 'out' : 'in'}`}>
-              <span style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{m.text || <i className="mut">‹{m.media}›</i>}</span>
-              <span className="mb-time">{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
-            </div>
-          </Fragment>
-        );
-      })}
+      {conv.message_count > conv.messages.length && <div className="mc-day mc-older">Older messages not shown</div>}
+      {days.map((g) => (
+        <section key={g.k} className="mc-dayg">
+          <div className="mc-day">{g.k === todayK ? 'Today' : new Date(g.ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+          {g.list.map((m) => {
+            const d = new Date(m.ts), out = m.role === 'staff', phone = m.text === PHONE_REPLY;
+            return (
+              <div key={m.id} className={`mb ${out ? 'out' : 'in'}${phone ? ' ph' : ''}`}>
+                <span style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{phone ? 'Replied from the phone (text not available)' : m.text || <i className="mut">‹{m.media}›</i>}</span>
+                <span className="mb-time">{d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+              </div>
+            );
+          })}
+        </section>
+      ))}
     </>
   );
 }
