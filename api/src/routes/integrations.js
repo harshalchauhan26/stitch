@@ -3,13 +3,47 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { bool, id, int, str } from '../lib/validate.js';
-import { Brand, Client, Conversation, Extraction, FieldDef, MailOutbox, Notification, Outbox, Product, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
+import { ApiKey, Brand, Client, Conversation, Extraction, FieldDef, MailOutbox, Notification, Outbox, Product, User, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { syncProducts } from '../services/productSync.js';
 import { loopBrands } from '../services/shopify.js';
 import { pingEndpoint } from '../services/webhooks.js';
 import { requireBrand, requireRole } from '../services/scope.js';
+import { hashKey } from './gms.js';
 
 export const integrationsRouter = Router();
+
+// ---------- API keys (admins): what another system (GMS) reads Stitch with ----------
+const keyDto = (k, users = new Map()) => ({
+  id: k._id, name: k.name, hint: k.hint, brand_ids: k.brand_ids, expires_at: k.expires_at, created_at: k.created_at,
+  created_by: users.get(String(k.created_by)) ?? null, revoked_at: k.revoked_at, revoked_by: users.get(String(k.revoked_by)) ?? null,
+  last_used_at: k.last_used_at, uses: k.uses,
+  status: k.revoked_at ? 'revoked' : k.expires_at && k.expires_at <= new Date() ? 'expired' : 'active',
+});
+integrationsRouter.get('/api-keys', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const keys = await ApiKey.find({ tenant_id: req.scope.tenantId }).sort({ created_at: -1 }).lean();
+  const users = new Map((await User.find({ _id: { $in: keys.flatMap((k) => [k.created_by, k.revoked_by]).filter(Boolean) } }).select('name').lean()).map((u) => [String(u._id), u.name]));
+  res.json(keys.map((k) => keyDto(k, users)));
+});
+integrationsRouter.post('/api-keys', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const name = str(req.body?.name, 'Name', { required: true, max: 80 });
+  const brandIds = [...new Set((Array.isArray(req.body?.brand_ids) ? req.body.brand_ids : []).map((b) => String(id(b, 'brand'))))];
+  if (brandIds.length && (await Brand.countDocuments({ _id: { $in: brandIds }, tenant_id: req.scope.tenantId })) !== brandIds.length) throw badRequest('One of the brands is not yours');
+  const on = str(req.body?.expires_on, 'Expiry date', { max: 10 });
+  if (on && !/^\d{4}-\d{2}-\d{2}$/.test(on)) throw badRequest('Expiry date must look like 2027-06-30');
+  const expires = on ? new Date(`${on}T23:59:59+05:30`) : null;               // the end of that day, India time
+  if (expires && expires <= new Date()) throw badRequest('The expiry date has already passed');
+  const key = `stk_${crypto.randomBytes(24).toString('base64url')}`;
+  const k = await ApiKey.create({ tenant_id: req.scope.tenantId, name, hash: hashKey(key), hint: key.slice(-4), brand_ids: brandIds, expires_at: expires, created_by: req.scope.user._id });
+  res.status(201).json({ ...keyDto(k.toObject(), new Map([[String(req.scope.user._id), req.scope.user.name]])), key });   // the only time the key is sent
+});
+integrationsRouter.post('/api-keys/:id/revoke', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  const k = await ApiKey.findOneAndUpdate({ _id: id(req.params.id), tenant_id: req.scope.tenantId, revoked_at: null }, { $set: { revoked_at: new Date(), revoked_by: req.scope.user._id } }, { new: true }).lean();
+  if (!k) throw notFound('Active API key');
+  res.json(keyDto(k));
+});
 
 // ---------- products (the brand's catalogue) ----------
 const productDto = (p) => ({

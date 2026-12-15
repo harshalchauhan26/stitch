@@ -8,7 +8,7 @@ Read-only. GMS pulls Stitch's leads, one row per lead. No customer names, phone 
 GET https://stitch-lgh2.onrender.com/api/v1/gms/leads
 ```
 
-Header: `x-api-key: <key>`. Stitch sends the key separately; it is not in this document.
+Header: `x-api-key: <key>`. Stitch sends the key separately; it is not in this document. Keep it secret: anyone with it can read the feed. If it leaks, tell Stitch and they will revoke it and make a new one.
 
 ```
 curl -H "x-api-key: $STITCH_KEY" "https://stitch-lgh2.onrender.com/api/v1/gms/leads?brand=RB&from=2026-12-01&to=2026-12-15&page=1&limit=200"
@@ -87,9 +87,8 @@ Errors are JSON: `{ "error": "message", "code": "..." }`.
 
 | Status | When |
 |---|---|
-| 400 | A bad option: unknown brand code (the message lists the valid codes), a date not in `YYYY-MM-DD`, `from` after `to`, `limit` over 500. |
-| 401 `bad_key` | `x-api-key` missing or wrong. |
-| 503 `gms_off` | The feed is switched off on Stitch's side. |
+| 400 | A bad option: a brand code this key cannot read (the message lists the ones it can), a date not in `YYYY-MM-DD`, `from` after `to`, `limit` over 500. |
+| 401 `bad_key` | `x-api-key` missing, wrong, revoked or past its expiry date. |
 
 ## Not in the feed
 

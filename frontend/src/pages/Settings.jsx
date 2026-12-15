@@ -429,6 +429,98 @@ function PayperwaTab() {
   );
 }
 
+// ------------------------------------------------------------------ API keys (admins)
+// Keys another system (GMS) reads the lead feed with. A key is shown once when made; Stitch keeps only a hash of it.
+const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null);
+function ApiKeysTab() {
+  const { say } = useApp();
+  const [keys, setKeys] = useState(null);
+  const [brands, setBrands] = useState([]);
+  const [form, setForm] = useState({ name: '', brand_ids: [], expires_on: '' });
+  const [made, setMade] = useState(null);                   // the key just made: its only showing
+  const feedUrl = `${window.location.origin}/api/v1/gms/leads`;
+  const load = useCallback(() => api.apiKeys().then(setKeys).catch((e) => say(e.message)), [say]);
+  useEffect(() => { load(); api.brands().then(setBrands).catch(() => {}); }, [load]);
+  const copy = (text) => navigator.clipboard?.writeText(text).then(() => say('Copied'));
+  const brandNames = (ids) => (ids.length ? ids.map((id) => brands.find((b) => b.id === id)?.code ?? '?').join(', ') : 'All brands');
+  const create = async () => {
+    try { const k = await api.addApiKey({ ...form, expires_on: form.expires_on || undefined }); setMade(k); setForm({ name: '', brand_ids: [], expires_on: '' }); load(); }
+    catch (e) { say(e.message); }
+  };
+  const revoke = async (k) => {
+    if (!window.confirm(`Revoke "${k.name}"? Anything using it is refused straight away. This cannot be undone.`)) return;
+    try { await api.revokeApiKey(k.id); say('Revoked'); load(); } catch (e) { say(e.message); }
+  };
+  const toggle = (id) => setForm((f) => ({ ...f, brand_ids: f.brand_ids.includes(id) ? f.brand_ids.filter((x) => x !== id) : [...f.brand_ids, id] }));
+  if (!keys) return <div className="mut">Loading…</div>;
+  const cols = { gridTemplateColumns: '1.1fr 1fr 1.2fr 1.2fr 70px 90px' };
+  return (
+    <GlassPanel className="set-card">
+      <div className="set-h"><h2>API keys</h2><span className="mut">Keys that let another system, such as GMS, read Stitch's leads. No customer names, phone numbers or emails are sent.</span></div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <section className="tbl" style={box}>
+        <div className="lbl">Lead feed address</div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <code className="m" style={{ overflowWrap: 'anywhere' }}>{feedUrl}</code>
+          <button type="button" className="btn sm" onClick={() => copy(feedUrl)}>Copy</button>
+        </div>
+        <span className="mut" style={{ fontSize: 12 }}>The other system sends its key in the x-api-key header. Give its developer the feed instructions (docs/GMS_API.md) and the key, separately.</span>
+      </section>
+
+      {made && (
+        <section className="tbl" style={{ ...box, borderColor: 'var(--accent, #2f9e44)' }} role="status">
+          <div className="lbl">New key for {made.name}: copy it now</div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <code className="m" style={{ overflowWrap: 'anywhere' }}>{made.key}</code>
+            <button type="button" className="btn pri sm" onClick={() => copy(made.key)}>Copy key</button>
+            <button type="button" className="btn gh sm" onClick={() => setMade(null)}>Done</button>
+          </div>
+          <span className="mut" style={{ fontSize: 12 }}>This is the only time it is shown. Stitch keeps only a scrambled copy. If it is lost, revoke it and make a new one. Send it privately, not with the instructions.</span>
+        </section>
+      )}
+
+      <div className="tbl">
+        <div className="r h" style={cols}><span>Name</span><span>Brands</span><span>Made</span><span>Last used</span><span>Calls</span><span /></div>
+        {keys.map((k) => (
+          <div key={k.id} className="r" style={{ ...cols, opacity: k.status === 'active' ? 1 : 0.6 }}>
+            <span><b style={{ fontWeight: 500 }}>{k.name}</b> <span className="m mut">…{k.hint}</span>
+              {k.status !== 'active' && <span className="chip" style={{ marginLeft: 8 }}>{k.status}</span>}
+              {k.status === 'active' && k.expires_at && <span className="mut" style={{ display: 'block', fontSize: 12 }}>expires {when(k.expires_at)}</span>}
+              {k.status === 'revoked' && <span className="mut" style={{ display: 'block', fontSize: 12 }}>by {k.revoked_by ?? 'an admin'}, {when(k.revoked_at)}</span>}
+            </span>
+            <span>{brandNames(k.brand_ids)}</span>
+            <span className="mut" style={{ fontSize: 12 }}>{when(k.created_at)}{k.created_by ? ` by ${k.created_by}` : ''}</span>
+            <span className="mut" style={{ fontSize: 12 }}>{when(k.last_used_at) ?? 'never'}</span>
+            <span className="m">{k.uses}</span>
+            <span style={{ justifySelf: 'end' }}>{k.status === 'active' && <button type="button" className="btn gh sm" onClick={() => revoke(k)}>Revoke</button>}</span>
+          </div>
+        ))}
+        {!keys.length && <div className="r" style={{ gridTemplateColumns: '1fr' }}><span className="mut">No keys yet: nothing outside Stitch can read the lead feed.</span></div>}
+      </div>
+
+      <section className="tbl" style={box}>
+        <div className="lbl">Make a key</div>
+        <input className="inp" placeholder="Who it is for, e.g. GMS" aria-label="Key name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ maxWidth: 320 }} />
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="mut" style={{ fontSize: 13 }}>Brands it can read:</span>
+          {brands.map((b) => (
+            <label key={b.id} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+              <input type="checkbox" checked={form.brand_ids.includes(b.id)} onChange={() => toggle(b.id)} />{b.name}
+            </label>
+          ))}
+          <span className="mut" style={{ fontSize: 12 }}>{form.brand_ids.length ? '' : 'none ticked = all brands'}</span>
+        </div>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+          <span className="mut">Stops working after (optional)</span>
+          <input className="inp" type="date" value={form.expires_on} onChange={(e) => setForm({ ...form, expires_on: e.target.value })} style={{ width: 170 }} />
+        </label>
+        <div><button type="button" className="btn pri" disabled={!form.name.trim()} onClick={create}><Icon name="plus" />Make key</button></div>
+      </section>
+      </div>
+    </GlassPanel>
+  );
+}
+
 // ------------------------------------------------------------------ brands & numbers
 // One row per brand: its numbers and whether live messages arrive (a PayPerWA channel on a number). Admins open a row to
 // name numbers and connect them, add a number, or onboard a brand (in Order fields).
@@ -516,7 +608,7 @@ function NotificationsTab({ admin }) {
   );
 }
 
-const SECTIONS = [['reading', 'Reading chats'], ['brands', 'Brands & numbers'], ['fields', 'Order fields'], ['team', 'Team', true], ['notifications', 'Notifications'], ['upload', 'Upload chats']];
+const SECTIONS = [['reading', 'Reading chats'], ['brands', 'Brands & numbers'], ['fields', 'Order fields'], ['team', 'Team', true], ['api', 'API keys', true], ['notifications', 'Notifications'], ['upload', 'Upload chats']];
 const OLD = { chats: 'reading', teams: 'team', people: 'team', payperwa: 'brands' };      // links to the earlier tabs
 
 export default function Settings() {
@@ -553,6 +645,7 @@ export default function Settings() {
             </GlassPanel>
           )}
           {tab === 'team' && <TeamTab />}
+          {tab === 'api' && <ApiKeysTab />}
           {tab === 'notifications' && <NotificationsTab admin={admin} />}
           {tab === 'upload' && <GlassPanel className="set-card"><div className="set-h"><h2>Upload an old chat</h2></div><Upload onUploaded={(id) => nav(`/chats/${id}`)} /></GlassPanel>}
         </div>

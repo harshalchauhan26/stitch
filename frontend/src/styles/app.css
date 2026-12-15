@@ -682,3 +682,21 @@ button.q-tile:hover{transform:translateY(-2px)}
 .st{color-scheme:light}
 .st.dark{color-scheme:dark}
 .st select option{background:var(--bg);color:var(--ink)}
+
+/* product search with pictures (Add product) */
+.pp{position:relative;flex:1 1 320px;min-width:260px}
+.pp-in{position:relative;display:flex;align-items:center}
+.pp-in .inp{width:100%;padding-left:46px}
+.pp-in>img,.pp-in>.pp-ic{position:absolute;left:8px;width:30px;height:30px;border-radius:8px;object-fit:cover;pointer-events:none}
+.pp-list{width:100%;max-height:380px;overflow:auto;z-index:60}
+.menu .pp-row{justify-content:flex-start;gap:12px;min-height:56px;padding:6px 10px}
+.menu .pp-row.on{background:var(--sf2)}
+.pp-row img,.pp-row .pp-ic{flex:none;width:44px;height:44px;border-radius:10px;object-fit:cover;background:var(--sf2)}
+.pp-ic{display:inline-grid;place-items:center;color:var(--mut,#888);font-size:18px;background:var(--sf2)}
+.pp-t{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.pp-t b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-t .mut{font-size:12px}
+.pp-p{flex:none;font-variant-numeric:tabular-nums;font-size:13px}
+.pp-more{padding:8px 12px;font-size:12px}
+/* a card whose product list is open sits above the cards after it (each glass card is its own layer) */
+.gp:has(.pp-list){position:relative;z-index:7}

@@ -8,6 +8,7 @@ import { TEXT as EVENT_TEXT } from '../components/History.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill } from '../components/ui.jsx';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
+import ProductPicker from '../components/ProductPicker.jsx';
 import { inr, label as keyLabel, phone, plural, toPaise, toRupees } from '../lib/format.js';
 import { BRAND_SIDE, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
@@ -245,10 +246,7 @@ export default function OrderPage() {
                 {open && (hidden > 0 || more[g]) && <div className="op-foot"><Button variant="ghost" small onClick={() => setMore((m) => ({ ...m, [g]: !m[g] }))}>{more[g] ? 'Fewer fields' : `More fields (${hidden})`}</Button></div>}
                 {isOrder && open && (newItem ? (
                   <div className="op-form">
-                    <select className="inp" value={newItem.product_id || ''} onChange={(e) => setNewItem({ ...newItem, product_id: e.target.value })} aria-label="Product">
-                      <option value="">Not from the catalogue</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} · {inr(p.base_price)}</option>)}
-                    </select>
-                    {!newItem.product_id && <input className="inp" placeholder="Product, e.g. Bridal lehenga" value={newItem.product || ''} onChange={(e) => setNewItem({ ...newItem, product: e.target.value })} style={{ flexGrow: 1 }} />}
+                    <ProductPicker products={products} value={newItem} onChange={(v) => setNewItem((n) => ({ ...n, ...v }))} />
                     <input className="inp" placeholder="Qty" value={newItem.quantity || ''} onChange={(e) => setNewItem({ ...newItem, quantity: e.target.value })} style={{ width: 64 }} />
                     <Button variant="primary" small disabled={!newItem.product_id && !newItem.product} onClick={addItem}>Add</Button>
                     <Button variant="ghost" small onClick={() => setNewItem(null)}>Cancel</Button>

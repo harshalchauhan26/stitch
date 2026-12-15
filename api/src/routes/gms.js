@@ -1,4 +1,5 @@
-// The lead feed for GMS: one row per lead, read with Stitch's own key (GMS_API_KEY, sent as the x-api-key header).
+// The lead feed for GMS: one row per lead, read with an API key an admin made in Settings (sent as the x-api-key header).
+// A key reads only its own business, and only the brands it was given.
 // Mounted before the login check. No customer names, phone numbers or emails are sent.
 //   GET /v1/gms/leads?brand=RB,KH&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&limit=200
 import crypto from 'node:crypto';
@@ -6,16 +7,19 @@ import { Router } from 'express';
 import { HttpError, badRequest } from '../lib/errors.js';
 import { parsePhone } from '../lib/normalise.js';
 import { int, localToDate, todayIso } from '../lib/validate.js';
-import { Brand, Client, Conversation, Lead, LeadEvent, Message, Tenant, User } from '../models/index.js';
+import { ApiKey, Brand, Client, Conversation, Lead, LeadEvent, Message, User } from '../models/index.js';
 import { PAY_LINK } from '../services/payments.js';
 
 export const gmsRouter = Router();
 
-const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
-function checkKey(req) {
-  const want = process.env.GMS_API_KEY?.trim();
-  if (!want) throw new HttpError(503, 'The GMS feed is not switched on (GMS_API_KEY is not set)', { code: 'gms_off' });
-  if (!crypto.timingSafeEqual(digest(req.get('x-api-key') ?? ''), digest(want))) throw new HttpError(401, 'Wrong or missing x-api-key', { code: 'bad_key' });
+export const hashKey = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+// found by its hash, so no key is ever compared or stored as text
+async function checkKey(req) {
+  const given = String(req.get('x-api-key') ?? '').trim();
+  const key = given && await ApiKey.findOneAndUpdate({ hash: hashKey(given), revoked_at: null, $or: [{ expires_at: null }, { expires_at: { $gt: new Date() } }] },
+    { $set: { last_used_at: new Date() }, $inc: { uses: 1 } }, { new: true }).lean();
+  if (!key) throw new HttpError(401, 'Wrong, revoked, expired or missing x-api-key', { code: 'bad_key' });
+  return key;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,18 +31,16 @@ const day = (v, label) => {
 // a phone number or email typed into the notes is not sent
 const scrub = (s) => (s == null ? null : String(s).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[hidden]').replace(/\+?\d[\d\s().-]{7,}\d/g, '[hidden]'));
 
-gmsRouter.get('/v1/gms/leads', async (req, res) => { checkKey(req); res.json(await gmsFeed(req.query)); });
+gmsRouter.get('/v1/gms/leads', async (req, res) => { res.json(await gmsFeed(await checkKey(req), req.query)); });
 
-/** One page of the feed for a query ({ brand, from, to, page, limit }) */
-export async function gmsFeed(query = {}) {
-  // ponytail: one business per Stitch install; TENANT_SLUG picks it when there are several
-  const tenant = await (process.env.TENANT_SLUG ? Tenant.findOne({ slug: process.env.TENANT_SLUG }) : Tenant.findOne().sort({ created_at: 1 })).select('_id').lean();
-  if (!tenant) return { total: 0, page: 1, limit: 0, hasMore: false, leads: [] };
-
-  const allBrands = await Brand.find({ tenant_id: tenant._id }).select('code name').lean();
+/** One page of the feed for a key ({ tenant_id, brand_ids }) and a query ({ brand, from, to, page, limit }) */
+export async function gmsFeed(key, query = {}) {
+  const tenant = { _id: key.tenant_id };
+  const allowed = (key.brand_ids ?? []).map(String);
+  const allBrands = (await Brand.find({ tenant_id: tenant._id }).sort({ code: 1 }).select('code name').lean()).filter((b) => !allowed.length || allowed.includes(String(b._id)));
   const codes = String(query.brand ?? '').split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
   const unknown = codes.filter((c) => !allBrands.some((b) => b.code === c));
-  if (unknown.length) throw badRequest(`Unknown brand code ${unknown.join(', ')}. Codes: ${allBrands.map((b) => b.code).join(', ')}`);
+  if (unknown.length) throw badRequest(`Unknown brand code ${unknown.join(', ')}. This key can read: ${allBrands.map((b) => b.code).join(', ')}`);
   const brands = codes.length ? allBrands.filter((b) => codes.includes(b.code)) : allBrands;
 
   const from = day(query.from, 'from'), to = day(query.to, 'to');

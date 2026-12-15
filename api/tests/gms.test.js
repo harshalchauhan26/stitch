@@ -1,12 +1,11 @@
-// The GMS lead feed: Stitch's own key, brand / date / page options, and no customer names, phones or emails.
+// The GMS lead feed: API keys made by an admin (shown once, brand-limited, revocable, expiring), brand / date / page options, and no customer names, phones or emails.
 // Needs the local replica set (npm run mongo:dev), like the other API tests.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { Conversation, Lead, LeadEvent, Message } from '../src/models/index.js';
+import { ApiKey, Conversation, Lead, LeadEvent, Message } from '../src/models/index.js';
 import { seedOrg, startApp } from './helpers.js';
 
-let t, o;
-const KEY = 'gms-test-key-123';
+let t, o, KEY;
 const feed = async (qs = '', key = KEY) => {
   const r = await fetch(`${t.url}/v1/gms/leads${qs}`, { headers: key ? { 'x-api-key': key } : {} });
   return { status: r.status, body: await r.json() };
@@ -14,11 +13,16 @@ const feed = async (qs = '', key = KEY) => {
 const ok = (r, status = 201) => { assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
 
 before(async () => { t = await startApp(); o = await seedOrg(t); });
-after(async () => { delete process.env.GMS_API_KEY; await t.close(); });
+after(async () => { await t.close(); });
 
 test('the GMS feed: key, brands, dates, pages, and no customer contact details', async () => {
-  assert.equal((await feed()).status, 503, 'no GMS_API_KEY: the feed is off');
-  process.env.GMS_API_KEY = KEY;
+  assert.equal((await t.api('POST', '/api-keys', { name: 'GMS' }, o.tokens.priya)).status, 403, 'only an admin makes keys');
+  const made = ok(await t.api('POST', '/api-keys', { name: 'GMS' }, o.admin));
+  KEY = made.key;
+  assert.match(KEY, /^stk_/);
+  assert.equal(made.hint, KEY.slice(-4));
+  assert.ok(!JSON.stringify(ok(await t.api('GET', '/api-keys', undefined, o.admin), 200)).includes(KEY), 'the key is shown once, never listed');
+  assert.ok(!(await ApiKey.findById(made.id).lean()).hash.includes(KEY), 'only its hash is stored');
   assert.equal((await feed('', null)).status, 401, 'no key');
   assert.equal((await feed('', 'wrong')).status, 401, 'wrong key');
 
@@ -59,5 +63,24 @@ test('the GMS feed: key, brands, dates, pages, and no customer contact details',
 
   const p1 = ok(await feed('?limit=2'), 200), p2 = ok(await feed('?limit=2&page=2'), 200);
   assert.deepEqual([p1.leads.length, p1.hasMore, p2.leads.length, p2.hasMore], [2, true, 1, false]);
-  assert.deepEqual([...p1.leads, ...p2.leads].map((l) => l.lead_id), [a.lead_no, b.lead_no, c.lead_no], 'oldest first, nothing repeated across pages');
+    assert.deepEqual([...p1.leads, ...p2.leads].map((l) => l.lead_id), [a.lead_no, b.lead_no, c.lead_no], 'oldest first, nothing repeated across pages');
+
+  // a key for one brand reads only that brand
+  const vmOnly = ok(await t.api('POST', '/api-keys', { name: 'VM reader', brand_ids: [o.vm.id] }, o.admin)).key;
+  const own = ok(await feed('', vmOnly), 200);
+  assert.deepEqual([own.brands, own.total], [['VM'], 1]);
+  assert.equal((await feed('?brand=NA', vmOnly)).status, 400, 'another brand is refused');
+
+  // revoked and expired keys stop working; every use is counted
+  const list = ok(await t.api('GET', '/api-keys', undefined, o.admin), 200);
+  const gms = list.find((k) => k.id === made.id);
+  assert.deepEqual([gms.uses, !!gms.last_used_at, !!gms.created_by, gms.status], [9, true, true, 'active'], 'each call counted (a refused query too), who made it, when last used');
+  const revoked = ok(await t.api('POST', `/api-keys/${made.id}/revoke`, {}, o.admin), 200);
+  assert.equal(revoked.status, 'revoked');
+  assert.equal((await feed()).status, 401, 'a revoked key is refused');
+  assert.equal((await t.api('POST', `/api-keys/${made.id}/revoke`, {}, o.admin)).status, 404, 'already revoked');
+  assert.equal((await t.api('POST', '/api-keys', { name: 'Old', expires_on: '2020-01-01' }, o.admin)).status, 400, 'an expiry in the past');
+  const soon = ok(await t.api('POST', '/api-keys', { name: 'Soon', expires_on: '2099-01-01' }, o.admin));
+  await ApiKey.updateOne({ _id: soon.id }, { $set: { expires_at: new Date(Date.now() - 1000) } });
+  assert.equal((await feed('', soon.key)).status, 401, 'an expired key is refused');
 });

@@ -115,6 +115,24 @@ export function routeUnmapped(text, defs, today = todayIso()) {
   if (d.type === 'date') return day ? { field: d.key, value: day } : null;
   return nums.length === 1 ? { field: d.key, value: String(nums[0]) } : null;                 // number or amount (k / lakh / crore applied)
 }
+/**
+ * Several measurements in one line the AI could not place ("Chest -40\nWaist 32/33", "chest 40 waist 34") -> one
+ * { field, value } per measurement; [] when none. Each part is cut at a line break, comma or the next measurement word;
+ * "32/33" gives its first number (the quote shows the rest to the person who adds it).
+ */
+export function routeMeasures(text, defs) {
+  const units = defs.filter((d) => ['lead', 'item'].includes(d.scope) && !d.computed && d.unit === 'in' && d.aliases?.length);
+  const words = units.flatMap((d) => d.aliases).filter((a) => a.length >= 3).sort((a, b) => b.length - a.length).map(esc);
+  if (!words.length) return [];
+  const at = new RegExp(`(?=(?:^|\\b)(?:${words.join('|')})\\b)`, 'i');
+  const out = [];
+  for (const part of String(text ?? '').split(/[\n,;]+/).flatMap((p) => p.split(at))) {
+    const n = numbersIn(part)[0];
+    const m = n != null && fieldNamed(part, [n], units);
+    if (m && !out.some((o) => o.field === m.def.key)) out.push({ field: m.def.key, value: String(Math.abs(n)) });
+  }
+  return out;
+}
 const CURRENCY_MARK = /[₹$£€]|\b(rs|inr|usd|gbp|aed|eur|rupees?|dollars?|lakh|lac|crore)\b|\d\s?k\b/i;
 const GUIDE = fs.readFileSync(new URL('../prompts/extraction.md', import.meta.url), 'utf8');
 
@@ -443,11 +461,13 @@ export function validateOutput(out, ctx) {
     if (!String(u?.text ?? '').trim()) continue;
     if (!holdsValue(u.text) || staffOnly(u)) { ignored++; continue; }
     const r = routeUnmapped(u.text, fillDefs);
-    if (!r) { loose.push(u); continue; }
-    suggestions0.push({ ...r, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200), from_unmapped: u });
+    const rs = r ? [r] : routeMeasures(u.text, fillDefs);           // a line with several measurements: each one
+    if (!rs.length) { loose.push(u); continue; }
+    for (const x of rs) suggestions0.push({ ...x, item: u.item ?? null, message: u.message, confidence: 0.5, evidence: String(u.text).slice(0, 200), from_unmapped: u });
     routed++;
   }
-  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push(s?.from_unmapped ? unmappedOf(s.from_unmapped)
+  // a loose line that found its field but not its product stays "which product?" with the field, not back to unmapped
+  const raise = (s, code, reason, scope = null, extra = {}) => exceptions.push(s?.from_unmapped && code !== 'unassigned' ? unmappedOf(s.from_unmapped)
     : { code, scope, field: s?.field ?? null, item: s?.item ?? null, value: s?.value ?? null, reason, message_id: msg.get(Number(s?.message)) ?? null, evidence: evidenceOf(s), status: 'open', ...extra });
 
   // products proposed for an existing lead; item numbers past the lead's own items point at them (model numbering continues)

@@ -103,6 +103,22 @@ const PayperwaEndpointSchema = new Schema({
   calls: { type: Number, default: 0 },
 }, baseOptions('payperwa_endpoints'));
 PayperwaEndpointSchema.index({ secret: 1 }, { unique: true });
+// Keys that let another system (GMS) read Stitch's data. Only a hash is kept: the key itself is shown once, when it is made.
+const ApiKeySchema = new Schema({
+  tenant_id: tenantRef,
+  name: { type: String, required: true, trim: true },     // who has it, e.g. GMS
+  hash: { type: String, required: true },                 // sha256 of the key
+  hint: { type: String, required: true },                 // its last 4 characters, to tell keys apart
+  brand_ids: { type: [ObjectId], default: [] },            // the brands it can read; empty = all
+  expires_at: { type: Date, default: null },
+  created_by: { type: ObjectId, ref: 'User', default: null },
+  revoked_at: { type: Date, default: null },
+  revoked_by: { type: ObjectId, ref: 'User', default: null },
+  last_used_at: { type: Date, default: null },
+  uses: { type: Number, default: 0 },
+}, baseOptions('api_keys'));
+ApiKeySchema.index({ hash: 1 }, { unique: true });
+export const ApiKey = mongoose.model('ApiKey', ApiKeySchema);
 export const PayperwaEndpoint = mongoose.model('PayperwaEndpoint', PayperwaEndpointSchema);
 export const WebhookEndpoint = mongoose.model('WebhookEndpoint', WebhookEndpointSchema);
 export const Outbox = mongoose.model('Outbox', OutboxSchema);

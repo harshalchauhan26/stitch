@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { FIELD_DEFS } from '../src/catalogue.js';
 import { Extraction, Lead, Message, User } from '../src/models/index.js';
 import { openEntries } from '../src/services/attention.js';
-import { dateIn, extractFromChat, holdsValue, routeUnmapped } from '../src/services/extraction.js';
+import { dateIn, extractFromChat, holdsValue, routeMeasures, routeUnmapped } from '../src/services/extraction.js';
 import { setLlm } from '../src/services/llm.js';
 import { loadScope } from '../src/services/scope.js';
 import { acceptPending, acceptThresholds, autoAcceptable } from '../src/services/whatsappInbound.js';
@@ -107,6 +107,11 @@ test('loose words that have a field are sent to it by rules, for every chat', ()
   assert.deepEqual(r('budget 50k'), { field: 'budget_max', value: '50000' });
   assert.equal(r('I sent the photos'), null, 'never the brand\'s process fields (quote status)');
   assert.equal(r('lehenga 45k, saree 30k'), null, 'a price list stays for a person');
+  // several measurements in one message: each one
+  const m = (text) => routeMeasures(text, FIELD_DEFS);
+  assert.deepEqual(m('Chest -40\nWaist 32/33'), [{ field: 'bust', value: '40' }, { field: 'waist', value: '32' }]);
+  assert.deepEqual(m('chest 40 waist 34 hip 42').map((x) => x.field), ['bust', 'waist', 'hip']);
+  assert.deepEqual(m('wedding on 14 Dec, need it by 10th'), [], 'no measurement words: nothing');
   assert.equal(dateIn('15/01', '2026-12-10'), '2027-01-15');
   assert.deepEqual(['ok 👍', 'IMG-20261201-WA0003.jpg', '<image omitted>', '😍😍', 'thank you so much ji', '3EB0C7A1F2D4E5B6A7C8', 'This message was deleted'].filter(holdsValue), []);
   assert.ok(holdsValue('need 2 by dec'));
@@ -133,6 +138,16 @@ test('unmapped: a value with a field goes to it, chit-chat and the brand\'s line
   // chit-chat an old read kept counts for nothing in the queue and the audit
   await Extraction.updateOne({ _id: run.id }, { $push: { exceptions: { code: 'unmapped', value: 'thank you so much', reason: 'x', status: 'open' } } });
   assert.ok(!openEntries([await Extraction.findById(run.id).lean()]).some((e) => e.value === 'thank you so much'));
+});
+
+test('measurements the AI could not place reach their fields; with two products a person picks which', async () => {
+  const chat = await upload('+91 98333 50010', ['Shirt and trousers please', 'Chest -40\nWaist 32/33']);
+  setLlm(async () => JSON.stringify({ new_items: [{ product: 'Shirt', quantity: 1, message: 0 }, { product: 'Trousers', quantity: 1, message: 0 }], suggestions: [],
+    unmapped: [{ text: 'Chest -40\nWaist 32/33', message: 1 }] }));
+  const run = ok(await t.api('POST', `/conversations/${chat}/extract`, { create_lead: true, confirm_new_purchase: true }, o.tokens.priya), 201);
+  const ex = await Extraction.findById(run.id).lean();
+  assert.deepEqual(ex.exceptions.filter((e) => e.code === 'unassigned').map((e) => [e.field, e.value]).sort(), [['bust', 40], ['waist', 32]], 'which product: asked with the field and value');
+  assert.equal(ex.exceptions.filter((e) => e.code === 'unmapped').length, 0);
 });
 
 test('the automatic pass\'s mistakes are fixed after the audit: a field the brand does not use is cleared and queued, the brand\'s own text is cleared', async () => {
