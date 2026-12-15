@@ -153,6 +153,11 @@ export async function updateBrand(scope, brandId, body) {
   const { conflicts } = await checkBrand(scope.tenantId, next, brand._id);
   if (conflicts.length) throw conflict(conflicts[0].message, { code: 'duplicate_brand', conflicts });
   Object.assign(brand, next, { name_key: brandNameKey(next.name), instagram_key: instagramKey(next.instagram), website_key: websiteKey(next.website) });
+  if (body.loop_brand !== undefined) {
+    const v = str(body.loop_brand, 'Loop brand', { max: 80 });
+    if (v && !/^[a-z0-9][a-z0-9-]*$/.test(v)) throw badRequest('Loop brand must be a Loop brandId, e.g. rohit-bal');
+    brand.loop_brand = v;
+  }
   if (body.contact) {
     if (body.contact.email !== undefined) brand.contact.email = str(body.contact.email, 'Contact email', { max: 200 });
     if (body.contact.phone !== undefined) brand.contact.phone = str(body.contact.phone, 'Contact phone', { max: 40 });
@@ -185,5 +190,5 @@ export async function addWhatsappAccount(scope, brandId, body) {
 
 export const brandDto = (b, extra = {}) => ({
   id: b._id, code: b.code, name: b.name, status: b.status, template_key: b.template_key, category: b.category, lead_pipeline: pipelineOf(b).stages,
-  instagram: b.instagram, website: b.website, contact: b.contact, defaults: b.defaults, created_at: b.created_at, ...extra,
+  instagram: b.instagram, website: b.website, loop_brand: b.loop_brand ?? null, contact: b.contact, defaults: b.defaults, created_at: b.created_at, ...extra,
 });

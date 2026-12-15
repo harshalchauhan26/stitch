@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { bool, id, int, str } from '../lib/validate.js';
 import { Brand, Client, Conversation, Extraction, FieldDef, MailOutbox, Notification, Outbox, Product, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { syncProducts } from '../services/productSync.js';
+import { loopBrands } from '../services/shopify.js';
 import { pingEndpoint } from '../services/webhooks.js';
 import { requireBrand, requireRole } from '../services/scope.js';
 
@@ -109,6 +110,12 @@ integrationsRouter.patch('/products/:id', async (req, res) => {
 
 // Pull the brand's Shopify products into the catalogue. 503 shopify_not_connected until
 // SHOPIFY_<CODE>_DOMAIN and SHOPIFY_<CODE>_TOKEN are set.
+// Loop's brand list for the Products page picker; brands: null when LOOP_API_KEY is not set
+integrationsRouter.get('/loop/brands', async (req, res) => {
+  requireRole(req.scope, 'admin');
+  res.json({ brands: await loopBrands() });
+});
+
 integrationsRouter.post('/brands/:id/products/sync', async (req, res) => {
   requireRole(req.scope, 'admin', 'pod_lead');
   res.json(await syncProducts(req.scope, id(req.params.id)));

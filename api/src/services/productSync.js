@@ -78,15 +78,15 @@ export async function syncProducts(scope, brandId) {
 const everyMs = () => (Number(process.env.SHOPIFY_SYNC_EVERY_HOURS) || 24) * 3_600_000;
 
 /**
- * Syncs every brand with its own store keys (SHOPIFY_<CODE>_DOMAIN and _TOKEN) or a Loop brandId (LOOP_<CODE>),
+ * Syncs every brand with its own store keys (SHOPIFY_<CODE>_DOMAIN and _TOKEN) or a Loop brand (Products page, or LOOP_<CODE>),
  * as the tenant's first admin. A brand synced in the last SHOPIFY_SYNC_EVERY_HOURS (default 24) is skipped, so a restart
  * does not fetch again. A failure alerts the admins and moves on to the next brand.
  */
 export async function syncAllBrands() {
   const out = { brands: 0, created: 0, updated: 0, failed: 0 };
-  for (const brand of await Brand.find({ status: 'active' }).select('_id code name tenant_id').lean()) {
+  for (const brand of await Brand.find({ status: 'active' }).select('_id code name tenant_id loop_brand').lean()) {
     const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
-    if ((!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) && !loopBrand(code)) continue;
+    if ((!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) && !loopBrand(brand)) continue;
     if (await AuditLog.exists({ action: 'products.synced', target_id: brand._id, at: { $gte: new Date(Date.now() - everyMs()) } })) continue;
     try {
       const admin = await User.findOne({ tenant_id: brand.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });

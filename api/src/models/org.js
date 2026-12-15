@@ -59,6 +59,7 @@ const BrandSchema = new Schema({
   instagram_key: { type: String, default: null },
   website: { type: String, default: null },
   website_key: { type: String, default: null },
+  loop_brand: { type: String, default: null },                // Loop's brandId: products come from Loop's feed (Products page)
   template_key: { type: String, required: true },
   category: { type: String, default: null },
   lead_pipeline: { type: [StageSchema], default: () => DEFAULT_LEAD_PIPELINE.map((x) => ({ ...x })) },   // custom per brand

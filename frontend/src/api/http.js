@@ -28,6 +28,7 @@ export default {
   checkBrand: (q) => req('GET', `/brands/check${qs(q)}`),
   createBrand: (body) => req('POST', '/brands', body),
   updateBrand: (id, body) => req('PATCH', `/brands/${id}`, body),
+  loopBrands: () => req('GET', '/loop/brands'),
   whatsappAccounts: (brandId) => req('GET', `/brands/${brandId}/whatsapp-accounts`),
   addWhatsappAccount: (brandId, phone, displayName) => req('POST', `/brands/${brandId}/whatsapp-accounts`, { phone, ...(displayName ? { display_name: displayName } : {}) }),
   renameWhatsappAccount: (accountId, displayName) => req('PATCH', `/whatsapp-accounts/${accountId}`, { display_name: displayName }),

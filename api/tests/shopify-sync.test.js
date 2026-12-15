@@ -115,7 +115,7 @@ describe('who can sync, and what a synced product allows', () => {
     const r = await sync();
     assert.equal(r.status, 503);
     assert.equal(r.body.code, 'shopify_not_connected');
-    assert.match(r.body.error, /SHOPIFY_NA_DOMAIN/);
+    assert.match(r.body.error, /Loop brand on the Products page/);
     process.env.SHOPIFY_NA_DOMAIN = 'not-a-store.example.com'; process.env.SHOPIFY_NA_TOKEN = 'x';
     assert.match((await sync()).body.error, /your-store\.myshopify\.com/, 'a domain that is not a Shopify store is refused before any call is made');
     delete process.env.SHOPIFY_NA_DOMAIN; delete process.env.SHOPIFY_NA_TOKEN;
@@ -164,5 +164,32 @@ describe('Loop product feed', () => {
       assert.deepEqual(asked.map(([u, k]) => [u.split('?')[0], k]), [['https://loop.growify.in/api/v1/stitch/products', 'test-key'], ['https://rb-store.myshopify.com/products.json', null]],
         'the key goes only to Loop');
     } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; delete process.env.LOOP_NA; setShopify(async () => shop); }
+  });
+});
+
+describe('picking a brand\'s Loop brand in the app', () => {
+  test('an admin picks it from Loop\'s list; the daily sync then fetches that brand; clearing it stops that', async () => {
+    const { syncAllBrands } = await import('../src/services/productSync.js');
+    const { AuditLog } = await import('../src/models/index.js');
+    assert.deepEqual(ok(await t.api('GET', '/loop/brands', undefined, o.admin)), { brands: null }, 'no LOOP_API_KEY: nothing to pick');
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => (String(url).startsWith('https://loop.growify.in/')   // Loop is faked; the app itself is called for real
+      ? { ok: true, status: 200, json: async () => ({ brands: [{ brandId: 'rohit-bal', name: 'Rohit Bal', shop: 'x.myshopify.com' }] }), text: async () => '' }
+      : real(url, opts));
+    process.env.LOOP_API_KEY = 'test-key';
+    let calls = 0;
+    setShopify(async () => { calls++; return shop; });
+    try {
+      assert.deepEqual(ok(await t.api('GET', '/loop/brands', undefined, o.admin)).brands, [{ id: 'rohit-bal', name: 'Rohit Bal' }]);
+      assert.equal((await t.api('GET', '/loop/brands', undefined, o.tokens.meera)).status, 403, 'admins only');
+      assert.equal((await t.api('PATCH', `/brands/${o.na.id}`, { loop_brand: 'Rohit Bal!' }, o.admin)).status, 400);
+      assert.equal(ok(await t.api('PATCH', `/brands/${o.na.id}`, { loop_brand: 'rohit-bal' }, o.admin)).loop_brand, 'rohit-bal');
+      await AuditLog.deleteMany({ action: 'products.synced' });
+      assert.equal((await syncAllBrands()).brands, 1);
+      assert.equal(calls, 1);
+      assert.equal(ok(await t.api('PATCH', `/brands/${o.na.id}`, { loop_brand: '' }, o.admin)).loop_brand, null);
+      await AuditLog.deleteMany({ action: 'products.synced' });
+      assert.equal((await syncAllBrands()).brands, 0, 'cleared: not fetched');
+    } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; setShopify(async () => shop); }
   });
 });

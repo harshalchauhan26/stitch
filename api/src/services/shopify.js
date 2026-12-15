@@ -1,7 +1,7 @@
 // The only place that calls Shopify. Tests swap it with setShopify(). Each brand has its own store, read from env by code:
 //   SHOPIFY_<CODE>_DOMAIN (your-store.myshopify.com), SHOPIFY_<CODE>_TOKEN (Admin API token, read_products scope only),
 //   SHOPIFY_API_VERSION (default 2025-01)
-// Or from Loop's product feed: LOOP_API_KEY (one key) and LOOP_<CODE>=<Loop brandId> for each brand that should use it.
+// Or from Loop's product feed: LOOP_API_KEY (one key), and the brand's Loop brandId picked on the Products page (or LOOP_<CODE>).
 import { HttpError } from '../lib/errors.js';
 
 let override = null;
@@ -28,8 +28,11 @@ async function loop(path) {
   return res.json();
 }
 
-/** code -> the brand's Loop brandId, or null when this brand does not use Loop */
-export const loopBrand = (code) => (process.env.LOOP_API_KEY?.trim() && process.env[`LOOP_${code}`]?.trim()) || null;
+const codeOf = (brand) => String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+/** brand -> its Loop brandId, or null when this brand does not use Loop */
+export const loopBrand = (brand) => (process.env.LOOP_API_KEY?.trim() && (brand.loop_brand || process.env[`LOOP_${codeOf(brand)}`]?.trim())) || null;
+/** Loop's brands, for the picker: [{ id, name }]; null without LOOP_API_KEY */
+export const loopBrands = async () => (process.env.LOOP_API_KEY?.trim() ? ((await loop('/brands')).brands ?? []).map((b) => ({ id: b.brandId, name: b.name })) : null);
 
 // Loop sends no handle (the end of a product link, which is how a chat's link finds its product). The store's public
 // product list has it by product id, so it is read from there. Best effort: without it, links fall back to the name.
@@ -78,11 +81,11 @@ const MAX_PAGES = 50;                    // 100 products a page, so up to 5,000 
  */
 export async function listActiveProducts(brand) {
   if (override) return override(brand);
-  const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+  const code = codeOf(brand);
   const domain = (process.env[`SHOPIFY_${code}_DOMAIN`] || '').trim();
   const token = (process.env[`SHOPIFY_${code}_TOKEN`] || '').trim();
-  if ((!domain || !token) && loopBrand(code)) return fromLoop(loopBrand(code));
-  if (!domain || !token) throw new HttpError(503, `Shopify is not connected for ${brand.name} yet (set SHOPIFY_${code}_DOMAIN and SHOPIFY_${code}_TOKEN, or LOOP_${code})`, { code: 'shopify_not_connected' });
+  if ((!domain || !token) && loopBrand(brand)) return fromLoop(loopBrand(brand));
+  if (!domain || !token) throw new HttpError(503, `Shopify is not connected for ${brand.name} yet: pick its Loop brand on the Products page`, { code: 'shopify_not_connected' });
   // only a real store address is accepted, so a typo in .env can never send the token somewhere else
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain)) throw new HttpError(503, `SHOPIFY_${code}_DOMAIN must look like your-store.myshopify.com`, { code: 'shopify_not_connected' });
   const url = `https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION || '2025-01'}/graphql.json`;

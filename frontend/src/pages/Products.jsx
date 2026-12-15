@@ -71,8 +71,14 @@ function ProductDrawer({ p, brandName, canEdit, onEdit, onActive, onClose }) {
 
 /** Products: each brand's catalogue as a photo grid, the one Stitch matches chats against. */
 export default function Products() {
-  const { brand, setBrand, brands, brandById, user, say } = useApp();
+  const { brand, setBrand, brands, brandById, user, say, reloadMe } = useApp();
   const canEdit = ['admin', 'pod_lead'].includes(user?.role);
+  const [loop, setLoop] = useState(null);                 // Loop's brands (admin), null = Loop not connected
+  useEffect(() => { if (user?.role === 'admin') api.loopBrands().then((r) => setLoop(r.brands)).catch(() => setLoop(null)); }, [user?.role]);
+  // where this brand's products come from: one of Loop's brands, picked here
+  const setLoopBrand = async (v) => {
+    try { await api.updateBrand(brand, { loop_brand: v || null }); await reloadMe(); say(v ? 'Saved. Press Sync from website to fetch the products now, or wait for the daily sync.' : 'Loop switched off for this brand'); } catch (e) { say(e.message); }
+  };
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
   const [cat, setCat] = useState(null);
@@ -133,6 +139,25 @@ export default function Products() {
         </div>
       </header>
 
+      {rows && <div className="lbar">
+        <div className="seg gp" role="tablist" aria-label="Brand">
+          {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}
+        </div>
+        {canEdit && <button type="button" className={`chip${inactive ? ' blu' : ''}`} aria-pressed={inactive} title="Switched-off products are kept but Stitch no longer matches chats against them" onClick={() => setInactive((x) => !x)}>{inactive ? 'Showing switched-off' : 'Show switched-off'}</button>}
+        {loop && brand !== 'ALL' && (
+          <select className="inp set-sel" aria-label="Products come from (Loop)" title="Which of Loop's brands this brand's products come from" value={brandById(brand)?.loop_brand ?? ''} onChange={(e) => setLoopBrand(e.target.value)} style={{ height: 36 }}>
+            <option value="">Loop: not connected</option>
+            {loop.map((b) => <option key={b.id} value={b.id}>Loop: {b.name}</option>)}
+          </select>
+        )}
+        <span style={{ flexGrow: 1 }} />
+        {cats.length > 0 && (
+          <div className="bpills" role="group" aria-label="Type">
+            {[null, ...cats].map((c) => <button key={c ?? 'all'} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c ? label(c) : 'All'}</button>)}
+          </div>
+        )}
+      </div>}
+
       {empty && (
         <GlassPanel className="pr-empty">
           <Icon name="tag" />
@@ -141,19 +166,6 @@ export default function Products() {
           {canEdit && <div className="pr-acts"><Button variant="primary" disabled={syncing} onClick={sync}>{syncing ? 'Syncing…' : 'Sync from website'}</Button><Button onClick={openAdd}>Add by hand</Button></div>}
         </GlassPanel>
       )}
-
-      {!empty && <div className="lbar">
-        <div className="seg gp" role="tablist" aria-label="Brand">
-          {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" role="tab" aria-selected={brand === b.id} className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}
-        </div>
-        {canEdit && <button type="button" className={`chip${inactive ? ' blu' : ''}`} aria-pressed={inactive} title="Switched-off products are kept but Stitch no longer matches chats against them" onClick={() => setInactive((x) => !x)}>{inactive ? 'Showing switched-off' : 'Show switched-off'}</button>}
-        <span style={{ flexGrow: 1 }} />
-        {cats.length > 0 && (
-          <div className="bpills" role="group" aria-label="Type">
-            {[null, ...cats].map((c) => <button key={c ?? 'all'} type="button" className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c ? label(c) : 'All'}</button>)}
-          </div>
-        )}
-      </div>}
 
       {result && (
         <GlassPanel className="pr-box">
