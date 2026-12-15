@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import { Avatar, Button, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
@@ -27,6 +28,7 @@ function LeadsList() {
   const [rows, setRows] = useState(null);
   const [total, setTotal] = useState(0);
   const [q, setQ] = useState('');
+  const [dates, setDates] = useState(NO_DATES);
   const [over, setOver] = useState(null);
   const [params, setParams] = useSearchParams();
   const dueWeek = params.get('due') === 'week';                         // from Home's "Due this week" tile
@@ -50,10 +52,11 @@ function LeadsList() {
   const needCount = (rows ?? []).filter((l) => l.next_step).length;
   const visible = useMemo(() => (rows ?? []).filter((l) => {
     if (tab === 'needs' && !l.next_step) return false;
+    if (!inRange(l.created_at, dates)) return false;
     if (dueWeek && !(l.days_to_event != null && l.days_to_event >= 0 && l.days_to_event <= 6)) return false;
     const s = q.trim().toLowerCase();
     return !s || `${l.client.name ?? ''} ${l.client.phone} ${l.lead_no} ${l.looking_for.join(' ')}`.toLowerCase().includes(s);
-  }), [rows, tab, q, dueWeek]);
+  }), [rows, tab, q, dueWeek, dates]);
 
   // Board: the open and won stages, in pipeline order; with all brands, every brand's stages in turn
   const columns = useMemo(() => {
@@ -125,6 +128,7 @@ function LeadsList() {
           {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
         </div>
         {dueWeek && <button type="button" className="chip blu" onClick={() => setParams({})} aria-label="Show all leads">Needed in the next 7 days<Icon name="x" small /></button>}
+        <DateFilter label="Added" value={dates} onChange={setDates} />
         <span style={{ flexGrow: 1 }} />
         <div className="bpills" role="group" aria-label="Brand">
           {[{ id: 'ALL', name: 'All brands' }, ...brands].map((b) => <button key={b.id} type="button" className={brand === b.id ? 'on' : ''} onClick={() => setBrand(b.id)}>{b.name}</button>)}

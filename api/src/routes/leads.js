@@ -86,7 +86,7 @@ leadsRouter.get('/leads', async (req, res) => {
       client: { id: l.client_id, name: clients.get(String(l.client_id))?.name ?? null, phone: clients.get(String(l.client_id))?.phone_e164 },
       brand: { id: l.brand_id, code: brands.get(String(l.brand_id))?.code, name: brands.get(String(l.brand_id))?.name }, owner: { id: l.owner_id, initials: users.get(String(l.owner_id))?.initials },
       event_date: l.fields.event_date ?? null, days_to_event: daysTo(l.fields.event_date), products: l.items.filter((i) => !i.removed_at).map((i) => i.product),
-      open_gap_count: l.open_gap_count, blocking_gap_count: l.blocking_gap_count, open_issue_count: l.open_issue_count, updated_at: l.updated_at,
+      open_gap_count: l.open_gap_count, blocking_gap_count: l.blocking_gap_count, open_issue_count: l.open_issue_count, created_at: l.created_at, updated_at: l.updated_at,
       looking_for: lookingFor(l), needed_by: neededBy(l), value: leadValue(l), next_step: steps.get(String(l._id)) ?? null,
     })),
   });

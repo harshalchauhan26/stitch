@@ -3,7 +3,7 @@
 // Needs the local replica set (npm run mongo:dev), like the other API tests.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { setShopify } from '../src/services/shopify.js';
+import { listActiveProducts, setShopify } from '../src/services/shopify.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o;
@@ -120,5 +120,49 @@ describe('who can sync, and what a synced product allows', () => {
     assert.match((await sync()).body.error, /your-store\.myshopify\.com/, 'a domain that is not a Shopify store is refused before any call is made');
     delete process.env.SHOPIFY_NA_DOMAIN; delete process.env.SHOPIFY_NA_TOKEN;
     setShopify(async () => shop);
+  });
+});
+
+describe('the automatic sync', () => {
+  test('a brand with a Loop brandId is fetched once a day: a restart or the next hourly check does not fetch it again', async () => {
+    const { syncAllBrands } = await import('../src/services/productSync.js');
+    const { AuditLog } = await import('../src/models/index.js');
+    let calls = 0;
+    setShopify(async () => { calls++; return shop; });
+    await AuditLog.deleteMany({ action: 'products.synced' });                 // nothing synced yet
+    assert.equal((await syncAllBrands()).brands, 0, 'no store keys and no Loop brandId: not fetched');
+    process.env.LOOP_API_KEY = 'test-key'; process.env.LOOP_NA = 'noor-atelier';
+    try {
+      assert.equal((await syncAllBrands()).brands, 1);
+      assert.equal((await syncAllBrands()).brands, 0, 'synced less than a day ago');
+      assert.equal(calls, 1);
+      await AuditLog.updateMany({ action: 'products.synced' }, { $set: { at: new Date(Date.now() - 25 * 3_600_000) } });
+      assert.equal((await syncAllBrands()).brands, 1, 'a day later it is fetched again');
+    } finally { delete process.env.LOOP_API_KEY; delete process.env.LOOP_NA; setShopify(async () => shop); }
+  });
+});
+
+describe('Loop product feed', () => {
+  test('a Loop product gets its handle from the store\'s public list by product id, so a chat\'s product link finds it', async () => {
+    const real = globalThis.fetch, asked = [];
+    globalThis.fetch = async (url, opts) => {
+      asked.push([String(url), opts?.headers?.['x-api-key'] ?? null]);
+      const body = String(url).startsWith('https://loop.growify.in/')
+        ? { shop: 'rb-store.myshopify.com', currency: null, hasMore: false, products: [
+          { productId: '11', title: 'Ivory Anarkali', productType: 'Anarkali', imageUrl: 'https://cdn.example/11.jpg', variants: [{ title: 'M / Ivory', sku: 'RB-1-M', price: 79999 }] },
+          { productId: '12', title: 'Not on the website', variants: [{ title: 'S', sku: 'RB-2-S', price: 500 }] }] }
+        : { products: [{ id: 11, handle: 'ivory-anarkali-rb-1' }] };
+      return { ok: true, status: 200, json: async () => body, text: async () => '' };
+    };
+    setShopify(null);
+    process.env.LOOP_API_KEY = 'test-key'; process.env.LOOP_NA = 'rohit-bal';
+    try {
+      const [a, b] = await listActiveProducts({ code: 'NA', name: 'Noor Atelier' });
+      assert.deepEqual([a.id, a.handle, a.url, a.sizes, a.category, a.image, a.currency], ['gid://shopify/Product/11', 'ivory-anarkali-rb-1',
+        'https://rb-store.myshopify.com/products/ivory-anarkali-rb-1', ['M'], 'Anarkali', 'https://cdn.example/11.jpg', null]);
+      assert.equal(b.handle, null, 'not in the public list: no handle, still listed');
+      assert.deepEqual(asked.map(([u, k]) => [u.split('?')[0], k]), [['https://loop.growify.in/api/v1/stitch/products', 'test-key'], ['https://rb-store.myshopify.com/products.json', null]],
+        'the key goes only to Loop');
+    } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; delete process.env.LOOP_NA; setShopify(async () => shop); }
   });
 });

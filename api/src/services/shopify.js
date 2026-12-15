@@ -1,6 +1,7 @@
 // The only place that calls Shopify. Tests swap it with setShopify(). Each brand has its own store, read from env by code:
 //   SHOPIFY_<CODE>_DOMAIN (your-store.myshopify.com), SHOPIFY_<CODE>_TOKEN (Admin API token, read_products scope only),
 //   SHOPIFY_API_VERSION (default 2025-01)
+// Or from Loop's product feed: LOOP_API_KEY (one key) and LOOP_<CODE>=<Loop brandId> for each brand that should use it.
 import { HttpError } from '../lib/errors.js';
 
 let override = null;
@@ -14,6 +15,61 @@ const QUERY = `query ($cursor: String) {
     nodes { id title handle onlineStoreUrl productType featuredImage { url } images(first: 6) { nodes { url } } variants(first: 50) { nodes { sku price selectedOptions { name value } } } }
   }
 }`;
+// ---------------------------------------------------------------- Loop's product feed
+const LOOP = 'https://loop.growify.in/api/v1/stitch';
+const SIZE = /^(x{0,3}s|m|x{0,4}l|\d?x{1,3}l|\d{1,2}|free ?size)$/i;     // variant titles are "M" or "M / Red": keep the size part
+
+async function loop(path) {
+  let res;
+  try { res = await fetch(LOOP + path, { headers: { 'x-api-key': process.env.LOOP_API_KEY.trim() }, signal: AbortSignal.timeout(60_000) }); }
+  catch (e) { throw new HttpError(502, `Could not reach Loop: ${e.message}`, { code: 'shopify_error' }); }
+  if (res.status === 401) throw new HttpError(502, 'Loop refused the key: check LOOP_API_KEY', { code: 'shopify_error' });
+  if (!res.ok) throw new HttpError(502, `Loop answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`, { code: 'shopify_error' });
+  return res.json();
+}
+
+/** code -> the brand's Loop brandId, or null when this brand does not use Loop */
+export const loopBrand = (code) => (process.env.LOOP_API_KEY?.trim() && process.env[`LOOP_${code}`]?.trim()) || null;
+
+// Loop sends no handle (the end of a product link, which is how a chat's link finds its product). The store's public
+// product list has it by product id, so it is read from there. Best effort: without it, links fall back to the name.
+async function publicHandles(shop) {
+  const out = new Map();
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop ?? '')) return out;     // only Shopify's own address, from Loop
+  try {
+    for (let page = 1; page <= 200; page++) {
+      const r = await fetch(`https://${shop}/products.json?limit=250&page=${page}`, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) break;
+      const ps = (await r.json()).products ?? [];
+      for (const p of ps) if (p.handle) out.set(String(p.id), String(p.handle));
+      if (ps.length < 250) break;
+    }
+  } catch { /* store closed or slow: keep what came back */ }
+  return out;
+}
+
+async function fromLoop(loopId) {
+  const out = [];
+  let shop = null;
+  for (let page = 1; page <= 200; page++) {                               // 500 a page: up to 100,000 products
+    const j = await loop(`/products?brandId=${encodeURIComponent(loopId)}&limit=500&page=${page}`);
+    shop = j.shop ?? shop;
+    for (const p of j.products ?? []) {
+      out.push({ id: `gid://shopify/Product/${p.productId}`, title: p.title, handle: p.handle ?? null, url: p.url ?? null, category: p.productType || null,
+        image: p.imageUrl ?? null, images: p.imageUrl ? [p.imageUrl] : [], currency: j.currency || null,
+        sizes: [...new Set((p.variants ?? []).flatMap((v) => String(v.title ?? '').split(' / ').map((x) => x.trim()).filter((x) => SIZE.test(x))))],
+        variants: (p.variants ?? []).map((v) => ({ sku: v.sku, price: v.price })) });
+    }
+    if (!j.hasMore) break;
+  }
+  const handles = out.some((p) => !p.handle) ? await publicHandles(shop) : new Map();
+  for (const p of out) {
+    p.handle ??= handles.get(p.id.split('/').pop()) ?? null;
+    if (p.handle && !p.url) p.url = `https://${shop}/products/${p.handle}`;          // Shopify sends it on to the store's own address
+  }
+  return out;
+}
+
 const MAX_PAGES = 50;                    // 100 products a page, so up to 5,000 products per brand
 
 /**
@@ -25,7 +81,8 @@ export async function listActiveProducts(brand) {
   const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
   const domain = (process.env[`SHOPIFY_${code}_DOMAIN`] || '').trim();
   const token = (process.env[`SHOPIFY_${code}_TOKEN`] || '').trim();
-  if (!domain || !token) throw new HttpError(503, `Shopify is not connected for ${brand.name} yet (set SHOPIFY_${code}_DOMAIN and SHOPIFY_${code}_TOKEN)`, { code: 'shopify_not_connected' });
+  if ((!domain || !token) && loopBrand(code)) return fromLoop(loopBrand(code));
+  if (!domain || !token) throw new HttpError(503, `Shopify is not connected for ${brand.name} yet (set SHOPIFY_${code}_DOMAIN and SHOPIFY_${code}_TOKEN, or LOOP_${code})`, { code: 'shopify_not_connected' });
   // only a real store address is accepted, so a typo in .env can never send the token somewhere else
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain)) throw new HttpError(503, `SHOPIFY_${code}_DOMAIN must look like your-store.myshopify.com`, { code: 'shopify_not_connected' });
   const url = `https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION || '2025-01'}/graphql.json`;

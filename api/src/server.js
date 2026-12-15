@@ -34,7 +34,7 @@ if (created) console.log(`Created tenant "${first.tenant.name}". Sign in as ${fi
 if (config.webhookWorker) startWebhookWorker();
 if (config.mailWorker) startMailWorker();
 kickInbound();                                     // WhatsApp calls stored but not processed before a restart
-startAutoProductSync();                           // every 6 hours: fetch each connected brand's Shopify products
+startAutoProductSync();                           // once a day per brand: its Shopify products (own store keys or Loop)
 // once per item, in the background: trust flags on pending suggestions, then past exceptions through today's mapping
 backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
   .then(reprocessExceptions).then((r) => console.log('exceptions reprocessed:', JSON.stringify(r)))

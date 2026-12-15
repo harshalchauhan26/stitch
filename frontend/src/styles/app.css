@@ -668,3 +668,10 @@ button.q-tile:hover{transform:translateY(-2px)}
 .set-model>span:last-child{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .set-ok{color:var(--grn)}
 @media (max-width:900px){.set-model{grid-template-columns:1fr}}
+/* date filter: Inbox, Leads, Orders */
+.dfilt{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.dfilt .inp{height:36px;font-size:13px;width:auto}
+.dfilt input.inp{width:140px}
+.ib-lhead .dfilt{display:grid;grid-template-columns:1fr 1fr}
+.ib-lhead .dfilt select.inp{grid-column:1/-1}
+.ib-lhead .dfilt .inp{width:100%}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import OrderDrawer, { ORDER_STAGES } from '../components/OrderDrawer.jsx';
@@ -24,15 +25,17 @@ export default function Orders() {
   const { brand, say } = useApp();
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
+  const [dates, setDates] = useState(NO_DATES);
   const [tab, setTab] = useState('board');
   const [over, setOver] = useState(null);
 
   const load = useCallback(() => api.orders({ brand: brand === 'ALL' ? undefined : brand, limit: 200 }).then((r) => setRows(r.orders)).catch((e) => say(e.message)), [brand, say]);
   useEffect(() => { setRows(null); load(); }, [load]);
   const visible = useMemo(() => (rows ?? []).filter((o) => {
+    if (!inRange(o.order_date, dates)) return false;
     const s = q.trim().toLowerCase();
     return !s || `${o.client.name ?? ''} ${who(o.client).name} ${o.client.phone ?? ''} ${o.order_no} ${o.products.join(' ')}`.toLowerCase().includes(s);
-  }), [rows, q]);
+  }), [rows, q, dates]);
   const week = useMemo(() => visible.filter((o) => !SHIPPED.includes(o.stage) && daysTo(o.due) !== null && daysTo(o.due) <= 6).sort((a, b) => a.due.localeCompare(b.due)), [visible]);
   const inProduction = (rows ?? []).filter((o) => ORDER_STAGES.indexOf(o.stage) < ORDER_STAGES.indexOf('Ready to ship')).length;
   const ready = (rows ?? []).filter((o) => o.stage === 'Ready to ship').length;
@@ -94,6 +97,7 @@ export default function Orders() {
         <div className="seg gp" role="tablist" aria-label="Show">
           {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}{k === 'week' && week.length > 0 ? ` · ${week.length}` : ''}</button>)}
         </div>
+        <DateFilter label="Placed" value={dates} onChange={setDates} />
       </div>
 
       {rows && rows.length === 0 && (

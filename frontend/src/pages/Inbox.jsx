@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
+import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
 import { loadPages } from '../lib/pages.js';
 import { api } from '../api/index.js';
@@ -342,6 +343,7 @@ export default function Inbox() {
   const [rows, setRows] = useState(null);
   const [tab, setTab] = useState('needs');
   const [q, setQ] = useState('');
+  const [dates, setDates] = useState(NO_DATES);
   const [params, setParams] = useSearchParams();
   const show = SHOW[params.get('show')] ? params.get('show') : null;   // from a Home tile
   const replyRef = useRef(null);
@@ -354,9 +356,10 @@ export default function Inbox() {
   }, [say]);
   useEffect(() => { load(); return () => cancel.current?.(); }, [load]);
 
-  const needs = (rows ?? []).filter(status);
+  const dated = (rows ?? []).filter((r) => inRange(r.last_msg_at, dates));
+  const needs = dated.filter(status);
   const term = q.trim().toLowerCase(), digits = term.replace(/\D/g, '');
-  const list = (show ? (rows ?? []).filter(SHOW[show].test) : tab === 'needs' ? needs : rows ?? []).filter((r) => !term
+  const list = (show ? dated.filter(SHOW[show].test) : tab === 'needs' ? needs : dated).filter((r) => !term
     || who(r.client).name.toLowerCase().includes(term) || (digits.length >= 3 && (r.client?.phone ?? '').includes(digits))
     || (r.lead?.lead_no ?? '').toLowerCase().includes(term));
   const row = rows?.find((r) => r.id === id);
@@ -364,7 +367,7 @@ export default function Inbox() {
   // on a wide screen the middle would sit empty: open the first chat in the current tab
   useEffect(() => {
     if (!id && rows && list[0] && window.matchMedia('(min-width: 901px)').matches) nav(`/chats/${list[0].id}${show ? `?show=${show}` : ''}`, { replace: true });
-  }, [id, rows, tab, show]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, rows, tab, show, dates]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // J / K = next / previous chat in the list, R = write a reply
   useEffect(() => {
@@ -397,11 +400,12 @@ export default function Inbox() {
             <button type="button" role="tab" aria-selected={tab === 'needs'} className={tab === 'needs' ? 'on' : ''} onClick={() => setTab('needs')}>Needs you · {needs.length}</button>
             <button type="button" role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>All chats</button>
           </div>
+          <DateFilter label="Last message" value={dates} onChange={setDates} />
         </div>
         {show && <div style={{ padding: '0 16px 6px' }}><button type="button" className="chip blu" onClick={() => setParams({})} aria-label={`Stop showing only: ${SHOW[show].label}`}>{SHOW[show].label}<Icon name="x" small /></button></div>}
         <div className="ib-rows">
           {!rows && <Skeleton rows={8} avatar />}
-          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
+          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term || dates.range ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
           {list.map((r) => {
             const w = who(r.client), st = status(r), b = brandById(r.brand_id);
             return (
@@ -434,7 +438,7 @@ export default function Inbox() {
                 <span className="ib-none-ic"><Icon name="check" /></span>
                 <b>You're all caught up</b>
                 <span className="mut">No chat is waiting on you.</span>
-                <Button variant="primary" onClick={() => { setParams({}); setTab('all'); setQ(''); }}>See all chats</Button>
+                <Button variant="primary" onClick={() => { setParams({}); setTab('all'); setQ(''); setDates(NO_DATES); }}>See all chats</Button>
               </>
             ) : (
               <>

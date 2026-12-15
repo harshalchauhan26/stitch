@@ -5,7 +5,7 @@ import { notFound } from '../lib/errors.js';
 import { AuditLog, Brand, Product, User } from '../models/index.js';
 import { alertAdmins, resolveAlerts } from './alerts.js';
 import { actorFor, loadScope, requireBrand } from './scope.js';
-import { listActiveProducts } from './shopify.js';
+import { listActiveProducts, loopBrand } from './shopify.js';
 
 // "1800.00" -> 180000 paise; anything else -> null
 const toPaise = (v) => {
@@ -75,15 +75,19 @@ export async function syncProducts(scope, brandId) {
   return r;
 }
 
+const everyMs = () => (Number(process.env.SHOPIFY_SYNC_EVERY_HOURS) || 24) * 3_600_000;
+
 /**
- * Syncs every brand with SHOPIFY_<CODE>_DOMAIN and _TOKEN set, as the tenant's first admin.
- * A Shopify failure alerts the admins and moves on to the next brand.
+ * Syncs every brand with its own store keys (SHOPIFY_<CODE>_DOMAIN and _TOKEN) or a Loop brandId (LOOP_<CODE>),
+ * as the tenant's first admin. A brand synced in the last SHOPIFY_SYNC_EVERY_HOURS (default 24) is skipped, so a restart
+ * does not fetch again. A failure alerts the admins and moves on to the next brand.
  */
 export async function syncAllBrands() {
   const out = { brands: 0, created: 0, updated: 0, failed: 0 };
   for (const brand of await Brand.find({ status: 'active' }).select('_id code name tenant_id').lean()) {
     const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
-    if (!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) continue;
+    if ((!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) && !loopBrand(code)) continue;
+    if (await AuditLog.exists({ action: 'products.synced', target_id: brand._id, at: { $gte: new Date(Date.now() - everyMs()) } })) continue;
     try {
       const admin = await User.findOne({ tenant_id: brand.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
       if (!admin) continue;
@@ -98,10 +102,10 @@ export async function syncAllBrands() {
   return out;
 }
 
-/** Syncs a minute after start-up, then every SHOPIFY_SYNC_EVERY_HOURS (default 6). SHOPIFY_SYNC=off stops it. */
+/** Checks a minute after start-up, then every hour, and syncs the brands that are due. SHOPIFY_SYNC=off stops it. */
 export function startAutoProductSync() {
   if (process.env.SHOPIFY_SYNC === 'off') return;
   const run = () => syncAllBrands().then((r) => { if (r.brands || r.failed) console.log('auto product sync:', JSON.stringify(r)); }).catch((e) => console.error('auto product sync:', e?.message ?? e));
   setTimeout(run, 60_000).unref();
-  setInterval(run, (Number(process.env.SHOPIFY_SYNC_EVERY_HOURS) || 6) * 3_600_000).unref();
+  setInterval(run, 3_600_000).unref();
 }
