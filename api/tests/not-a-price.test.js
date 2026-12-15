@@ -28,6 +28,6 @@ test('an amount whose evidence is a tracking line is refused; a real price in th
     ],
   }));
   const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
-  assert.deepEqual(run.suggestions.map((s) => s.field), ['shipping_cost', 'currency'], 'the one with a currency stays even though it mentions tracking (the lead currency is added with it)');
+  assert.deepEqual(run.suggestions.map((s) => s.field), ['shipping_cost', 'currency', 'country', 'lead_source'], 'the one with a currency stays even though it mentions tracking (the lead currency is added with it)');
   assert.deepEqual(run.exceptions.map((e) => [e.field, e.code]), [['quote_amount', 'not_a_price']]);
 });

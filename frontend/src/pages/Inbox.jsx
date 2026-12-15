@@ -9,7 +9,7 @@ import { loadPages } from '../lib/pages.js';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, fullDate, label as keyLabel, phone, plural, productName, readable } from '../lib/format.js';
-import { BRAND_SIDE, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
+import { BRAND_SIDE, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
 
 // Inbox: chat list | conversation | the lead's order panel. Chat details Stitch picked up wait in the panel until someone
@@ -27,15 +27,18 @@ function buildCards(lead, run, local) {
   const pend = (run?.suggestions ?? []).filter((s) => s.status === 'pending');
   const pendBy = new Map(pend.filter((s) => s.scope !== 'new_item').map((s) => [key(s.scope, s.field, s.item_id), s]));
   const gapBy = new Map(lead.gaps.map((g) => [key(g.scope, g.field, g.item_id), g]));
-  const order = new Map(), customer = new Map();
+  const main = new Map(), order = new Map(), customer = new Map();
+  const lf = lead.fields ?? {};
+  const cv = { client_name: lead.client.name, email: lead.client.email, city: lead.client.city, customer_type: lead.client.customer_type };
   const put = (into, scope, field, itemId, value, labelText) => {
     const k = key(scope, field, itemId);
-    if (into.has(k)) return;
+    if (main.has(k) || into.has(k)) return;
     const d = defs.get(`${scope}:${field}`), s = pendBy.get(k), gap = gapBy.get(k);
     const shown = local.has(k) ? local.get(k) : fmt(d?.type ?? ITEM_TYPE[field], value);
     if (shown == null && !s && !gap && !labelText) return;                     // empty and not needed: not worth a row
     into.set(k, { k, label: labelText ?? d?.label ?? s?.label ?? gap?.label ?? keyLabel(field), value: shown, s, gap, def: d });
   };
+  for (const [sc, f] of MAIN_FIELDS) put(main, sc, f, null, sc === 'client' ? cv[f] : lf[f], defs.get(`${sc}:${f}`)?.label ?? keyLabel(f));
   for (const it of lead.items) {
     put(order, 'item', 'product', it.id, `${it.product} × ${it.quantity ?? 1}`, lead.items.length > 1 ? `Product ${lead.items.indexOf(it) + 1}` : 'Product');
     put(order, 'item', 'unit_price', it.id, it.unit_price, 'Price');
@@ -44,13 +47,11 @@ function buildCards(lead, run, local) {
     for (const g of lead.gaps) if (g.scope === 'item' && String(g.item_id) === String(it.id)) put(order, 'item', g.field, it.id, null);
   }
   for (const s of pend) if (s.scope === 'new_item') order.set(`new:${s.id}`, { k: `new:${s.id}`, label: `Add ${s.value.product.toLowerCase()}`, value: null, s });
-  const lf = lead.fields ?? {};
-  const cv = { client_name: lead.client.name, email: lead.client.email, city: lead.client.city, customer_type: lead.client.customer_type };
   for (const [f, v] of Object.entries(lf)) if (!HIDDEN.includes(f)) put(CUSTOMER_LEAD.includes(f) ? customer : order, 'lead', f, null, v);
   for (const [f, v] of Object.entries(cv)) if (f !== 'client_name') put(customer, 'client', f, null, v);
   for (const s of [...pendBy.values()].filter((x) => x.scope !== 'item')) put(s.scope === 'client' || CUSTOMER_LEAD.includes(s.field) ? customer : order, s.scope, s.field, null, s.scope === 'client' ? cv[s.field] : lf[s.field]);
   for (const g of lead.gaps.filter((x) => x.scope !== 'item')) put(g.scope === 'client' || CUSTOMER_LEAD.includes(g.field) ? customer : order, g.scope, g.field, null, null);
-  return { order: [...order.values()], customer: [...customer.values()], defs };
+  return { main: [...main.values()], order: [...order.values()], customer: [...customer.values()], defs };
 }
 
 // ---------------------------------------------------------------- conversation
@@ -156,7 +157,7 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
   const cards = useMemo(() => (lead ? buildCards(lead, run, local) : null), [lead, run, local]);
   const pending = (run?.suggestions ?? []).filter((s) => s.status === 'pending');
   // Y / N follow the order the rows are shown in
-  const queue = cards ? [...cards.order, ...cards.customer].filter((r) => r.s).map((r) => r.s.id) : [];
+  const queue = cards ? [...cards.main, ...cards.order, ...cards.customer].filter((r) => r.s).map((r) => r.s.id) : [];
   const focused = queue.includes(focus) ? focus : queue[0];
   const msgText = (s) => conv?.messages.find((m) => m.id === s.source_message_id)?.text || s.evidence || '';
 
@@ -241,6 +242,8 @@ function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onCha
           </div>
         )}
 
+        <span className="lbl">Main details</span>
+        <GlassPanel inner className="fcard">{rowsOf(cards.main)}</GlassPanel>
         <span className="lbl">Order</span>
         <GlassPanel inner className="fcard">{rowsOf(cards.order)}</GlassPanel>
         {cards.customer.length > 0 && <><span className="lbl">Customer</span><GlassPanel inner className="fcard">{rowsOf(cards.customer)}</GlassPanel></>}

@@ -10,6 +10,7 @@ import { conversationsRouter } from './routes/conversations.js';
 import { enquiriesRouter } from './routes/enquiries.js';
 import { extractionRouter } from './routes/extraction.js';
 import { fulfilmentRouter } from './routes/fulfilment.js';
+import { gmsRouter } from './routes/gms.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { leadsRouter } from './routes/leads.js';
 import { ordersRouter } from './routes/orders.js';
@@ -33,6 +34,7 @@ export function createApp(config) {
   api.use(authRouter);
   api.use(whatsappRouter);                           // Meta / the provider: checked by signature, not by login
   api.use(enquiriesRouter);                          // the landing-page form is open to anyone; its list route checks the login itself
+  api.use(gmsRouter);                                // GMS reads the lead feed with Stitch's key, not a login
   api.use(requireAuth);
   api.use(orgRouter); 
   api.use(settingsRouter);

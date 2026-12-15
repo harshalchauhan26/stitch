@@ -21,8 +21,11 @@ const dateOrNull = (v, label) => {
 };
 const ymd = (d) => (d ? todayIso(new Date(d)) : null);   // the calendar day in business time, not UTC
 
-/** Lead fields derived from the lead's advance payments */
-export function leadPaymentFields(payments) {
+// a payment link in a team message (Razorpay, PayU, Stripe, PayPal, UPI, a Shopify invoice or checkout ...)
+export const PAY_LINK = /(rzp\.io\/|razorpay\.(com|me)\/|payit\.cc\/|paypal\.(com|me)\/|(buy|checkout)\.stripe\.com\/|cashfree\.com\/|payu\.in\/|instamojo\.com\/|upi:\/\/pay|\/invoices\/|\/checkouts\/)/i;
+
+/** Lead fields derived from the lead's advance payments (and a payment link the team sent in the chat) */
+export function leadPaymentFields(payments, lead = null) {
   const adv = payments.filter((p) => p.kind === 'advance');
   const live = adv.filter((p) => LIVE.includes(p.status));
   const received = adv.filter((p) => p.status === 'received').sort((a, b) => new Date(b.received_at) - new Date(a.received_at))[0];
@@ -30,7 +33,7 @@ export function leadPaymentFields(payments) {
   return {
     advance_amount: live.length ? live.reduce((n, p) => n + p.amount, 0) : null,
     // money already received counts as "link sent": the gate is about a committed customer, not the link itself
-    payment_link_sent: linked || received ? 'Yes' : null,
+    payment_link_sent: linked || received || lead?.chat_payment_link_at ? 'Yes' : null,
     payment_mode: received?.mode ?? null,
     transaction_id: received?.transaction_ref ?? null,
     payment_received_date: ymd(received?.received_at),
@@ -50,7 +53,7 @@ export function orderMoney(total, payments) {
 export async function syncLeadPayments(session, scope, lead, event) {
   if (lead.stage_type !== 'open') return lead.version;
   const payments = await Payment.find({ lead_id: lead._id, tenant_id: lead.tenant_id }).session(session).lean();
-  const computed = leadPaymentFields(payments);
+  const computed = leadPaymentFields(payments, lead);
   const fields = { ...lead.fields };
   const changes = [];
   for (const [k, v] of Object.entries(computed)) {
@@ -62,6 +65,27 @@ export async function syncLeadPayments(session, scope, lead, event) {
   const client = await Client.findById(lead.client_id).session(session).lean();
   const gaps = computeGaps({ recordType: 'lead', stage: lead.stage, lead: { ...lead, fields }, client }, rb);
   return commitWrite(session, scope, 'lead', lead, { $set: { fields, ...gapCounts(gaps) } }, { ...event, changes: [...(event.changes || []), ...changes], source: 'system' });
+}
+
+/**
+ * The team sent a payment link in the chat: "Payment link sent" becomes Yes and the lead moves forward to the brand's
+ * "Awaiting payment" stage. Never to Won, never backward; once per lead (a lead moved back by hand stays where it is).
+ */
+export async function markChatPaymentLink(scope, leadId, messageId = null) {
+  return withTransaction(async (session) => {
+    let lead = await getLead(scope, leadId, session);
+    if (lead.stage_type !== 'open' || lead.chat_payment_link_at) return false;
+    const { open } = (await loadBrandRules(lead.tenant_id, lead.brand_id)).pipeline;
+    const to = open.find((s) => /awaiting payment|advance pending/i.test(s));
+    const move = to && open.indexOf(to) > open.indexOf(lead.stage);
+    await commitWrite(session, scope, 'lead', lead, { $set: { chat_payment_link_at: new Date(), ...(move ? { stage: to, stage_changed_at: new Date() } : {}) } }, {
+      type: move ? 'stage.moved' : 'lead.updated', reason: 'Payment link sent in the chat', source: 'system',
+      changes: move ? [{ field: 'stage', scope: 'lead', old: lead.stage, new: to }] : [], data: messageId ? { message_id: messageId } : null,
+    });
+    lead = await getLead(scope, leadId, session);
+    await syncLeadPayments(session, scope, lead, { type: 'lead.updated', reason: 'Payment link sent in the chat' });
+    return true;
+  });
 }
 
 export async function syncOrderPayments(session, scope, order, event) {

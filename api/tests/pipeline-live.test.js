@@ -64,7 +64,7 @@ test('a real enquiry starts a lead with its product, and the values wait as sugg
   assert.equal(full.items.length, 1);
   assert.equal(full.fields.event_date, undefined, 'nothing is saved before a person accepts');
   const [run] = (await t.api('GET', `/leads/${lead.id}/extractions`, undefined, org.tokens.priya)).body;
-  assert.deepEqual(run.suggestions.map((s) => [s.field, s.status]), [['event_date', 'pending']]);
+  assert.deepEqual(run.suggestions.map((s) => [s.field, s.status]), [['event_date', 'pending'], ['country', 'pending'], ['lead_source', 'pending']]);
   assert.equal((await t.api('GET', `/leads/${lead.id}`, undefined, org.tokens.arjun)).status, 404, 'another brand\'s team cannot see it');
 
   // the next message fills the SAME lead instead of starting another
@@ -72,10 +72,10 @@ test('a real enquiry starts a lead with its product, and the values wait as sugg
   await post('Budget is around 2 lakh');
   assert.equal(list(await leads()).length, 1);
   const [latest] = (await t.api('GET', `/leads/${lead.id}/extractions`, undefined, org.tokens.priya)).body;
-  assert.deepEqual(latest.suggestions.map((s) => s.field), ['budget_max']);
+  assert.deepEqual(latest.suggestions.map((s) => s.field), ['budget_max', 'country', 'lead_source']);
 
   const r = (await t.api('POST', `/extractions/${latest.id}/accept`, {}, org.tokens.priya)).body;
-  assert.equal(r.applied, 1);
+  assert.equal(r.applied, 3);
   assert.equal((await t.api('GET', `/leads/${lead.id}`, undefined, org.tokens.priya)).body.fields.budget_max, 20000000);
 });
 

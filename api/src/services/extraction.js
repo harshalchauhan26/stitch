@@ -8,11 +8,12 @@ import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
 import { firstLink, pickCatalogue } from '../lib/productMatch.js';
 import { id, ids, int, localToDate, str, todayIso } from '../lib/validate.js';
-import { phoneFromLabel } from '../lib/normalise.js';
+import { parsePhone, phoneFromLabel } from '../lib/normalise.js';
 import { looksLikePhone, parseWhatsApp } from '../lib/whatsappParser.js';
 import { Brand, Client, Conversation, Extraction, Lead, Message, Product, WhatsappAccount } from '../models/index.js';
 import { clientInput } from './clients.js';
 import { getConversation, linkLead } from './conversations.js';
+import { markChatPaymentLink, PAY_LINK } from './payments.js';
 import { complete } from './llm.js';
 import { createLead, getLead, updateLead, writableDef } from './leads.js';
 import { recountLeads } from './recount.js';
@@ -711,6 +712,7 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     // validated against the lead as it is now, so a new lead's "item 1" exists
     const ctx = { rb, fill, client, lead, products, msg, texts, roles, addItems, draftName };
     const v = validateOutput(out, ctx);
+    fallbackSuggestions(v, { fill, client, lead });
     const rows = coverage(fill, { rb, client, lead, keys: v.keys, exceptions: [...extra, ...v.exceptions] });
     // fields_offered counts the same rows as found + already_filled + not_found (item fields once per product)
     const stats = {
@@ -736,8 +738,24 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     await done();
     try { await linkLead(scope, conv._id, { lead_id: String(lead._id), note: 'Read by the model' }); }
     catch (e) { if (e.status !== 409) throw e; }                                                          // already linked
+    const payLink = messages.find((m) => m.role === 'staff' && PAY_LINK.test(m.text ?? ''));
+    if (payLink && !lead.chat_payment_link_at) await markChatPaymentLink(scope, lead._id, payLink._id);
     return { ...extractionDto(ex), lead: { id: lead._id, lead_no: lead.lead_no, created }, warnings };
   }
+}
+
+// The chat said nothing: the country from the customer's phone, and "Website" as the source, offered for a person to click
+// (derived + a note: never auto-accepted). Only when the lead has no value and the model suggested none.
+export function fallbackSuggestions(v, { fill, client, lead }) {
+  const offer = (field, value, note) => {
+    const def = fill.get(field)?.def;
+    if (!def || value == null || lead.fields?.[field] || v.suggestions.some((s) => s.scope === 'lead' && s.field === field)) return;
+    v.suggestions.push({ scope: 'lead', field, label: def.label, type: def.type, item_id: null, value, previous: null, confidence: 0.5,
+      evidence: null, evidence_type: 'paraphrase', derived: true, note, source_message_id: null });
+    v.keys.add(`lead|${field}|`);
+  };
+  offer('country', client?.country || parsePhone(client?.phone_e164)?.country, "From the customer's phone number");
+  offer('lead_source', 'Website', 'The chat does not say where the customer came from: Website for now');
 }
 
 // no product from the model and none on the lead: the chat's first product link names it

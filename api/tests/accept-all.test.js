@@ -52,5 +52,5 @@ test('the timed pass keeps unsure or unquoted values for a person', async () => 
   await age(run.id);
   assert.deepEqual([(await acceptPending({ olderThanHours: 3, minConfidence: 0.8 })).applied], [1]);
   const after = ok(await t.api('GET', `/leads/${lead.id}/extractions`, undefined, o.tokens.priya))[0];
-  assert.deepEqual(after.suggestions.map((s) => [s.field, s.status]).sort(), [['city', 'accepted'], ['event_date', 'pending'], ['occasion_type', 'pending']]);
+  assert.deepEqual(after.suggestions.map((s) => [s.field, s.status]).sort(), [['city', 'accepted'], ['country', 'pending'], ['event_date', 'pending'], ['lead_source', 'pending'], ['occasion_type', 'pending']], 'country from the phone and Website are offered, never saved by the timed pass');
 });

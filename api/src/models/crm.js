@@ -42,6 +42,7 @@ const LeadSchema = new Schema({
   stage_type: { type: String, enum: STAGE_TYPES, default: 'open' },
   stage_changed_at: { type: Date, default: Date.now },
   stage_before_lost: { type: String, default: null },      // where a reopened lead goes back to
+  chat_payment_link_at: { type: Date, default: null },     // the team sent a payment link in the chat: counts as "payment link sent"
   fields: { type: Mixed, default: () => ({}) },           // lead-scope values, keys from field_defs
   items: { type: [LeadItemSchema], default: [] },
   lost_reason: { type: String, enum: [...LOST_REASONS, null], default: null },

@@ -30,6 +30,8 @@ export function status(r) {
   return null;
 }
 
+// the details GMS reads (GET /api/v1/gms/leads): shown first on a lead, as the ones to fill
+export const MAIN_FIELDS = [['lead', 'country'], ['lead', 'lead_source'], ['lead', 'next_followup_date'], ['client', 'customer_type'], ['lead', 'payment_link_sent'], ['lead', 'notes']];
 export const WHEN = ['event_date', 'delivery_deadline', 'needed_by', 'return_date'];
 // filled in by the brand, not asked of the customer: no Ask button, no quick reply
 export const BRAND_SIDE = ['lead_source', 'next_followup_date', 'whatsapp_consent', 'customer_type', 'notes', 'quote_status', 'quote_amount', 'payment_link_sent',

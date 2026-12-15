@@ -48,11 +48,12 @@ describe('start a lead from a chat', () => {
     assert.equal(run.lead.created, true);
     assert.match(seen.system, /^neckline \| item/m, 'the brand schema is in the prompt');
     assert.match(seen.user, /\[1\] CUSTOMER .*bridal lehenga/, 'the numbered chat is in the prompt');
-    assert.deepEqual(run.suggestions.map((s) => s.field).sort(), ['budget_max', 'city', 'event_date', 'occasion_type', 'waist']);
+    assert.deepEqual(run.suggestions.map((s) => s.field).sort(), ['budget_max', 'city', 'country', 'event_date', 'lead_source', 'occasion_type', 'waist']);
+    assert.deepEqual(run.suggestions.filter((s) => s.derived && s.note).map((s) => [s.field, s.value]), [['country', 'India'], ['lead_source', 'Website']], 'the chat said neither: offered from the phone, and Website');
     assert.equal(run.suggestions.find((s) => s.field === 'budget_max').value, 20000000);
     assert.equal(run.suggestions.find((s) => s.field === 'waist').value, 28);
     assert.deepEqual(run.exceptions.map((e) => [e.field, e.code]).sort(), [['advance_amount', 'computed'], ['blouse_size', 'invalid_value'], ['nekline', 'unknown_field']]);
-    assert.ok(run.stats.not_found.length > 0 && run.stats.found === 5);
+    assert.ok(run.stats.not_found.length > 0 && run.stats.found === 7);
     lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.priya));
     assert.equal(lead.items.length, 1);
     assert.equal(lead.intake_method, 'Chat export');
@@ -63,7 +64,7 @@ describe('start a lead from a chat', () => {
 
   test('accepting saves through the normal edit, with the chat as the source', async () => {
     const r = ok(await t.api('POST', `/extractions/${run.id}/accept`, {}, o.tokens.priya));
-    assert.deepEqual([r.applied, r.failed], [5, 0]);
+    assert.deepEqual([r.applied, r.failed], [7, 0]);
     lead = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
     assert.equal(lead.fields.event_date, '2026-12-14');
     assert.equal(lead.fields.budget_max, 20000000);
@@ -71,8 +72,8 @@ describe('start a lead from a chat', () => {
     assert.equal(lead.client.city, 'Pune');
     const events = ok(await t.api('GET', `/leads/${lead.id}/events`, undefined, o.tokens.priya));
     const chatEvents = events.filter((e) => e.source === 'chat');
-    assert.equal(chatEvents.length, 5);
-    assert.ok(chatEvents.every((e) => e.source_message_id), 'each change points at the message it came from');
+    assert.equal(chatEvents.length, 7);
+    assert.equal(chatEvents.filter((e) => e.source_message_id).length, 5, 'each change the chat said points at the message it came from (country and Website came from no message)');
     assert.equal((await t.api('POST', `/extractions/${run.id}/accept`, {}, o.tokens.priya)).status, 400, 'nothing left to decide');
   });
 
@@ -95,7 +96,7 @@ describe('fill an existing lead', () => {
     answer({ suggestions: [{ field: 'country', value: 'India', message: 3 }, { field: 'neckline', item: 1, value: 'V', message: 3 }], new_items: [{ product: 'Dupatta', quantity: 2, message: 3 }] });
     const run = ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
     assert.equal(run.lead.created, false);
-    assert.deepEqual(run.suggestions.map((s) => s.scope).sort(), ['item', 'lead', 'new_item']);
+    assert.deepEqual(run.suggestions.map((s) => s.scope).sort(), ['item', 'lead', 'lead', 'new_item'], 'the model\'s country, and Website as the source');
     const skip = run.suggestions.find((s) => s.field === 'country');
     const r = ok(await t.api('POST', `/extractions/${run.id}/dismiss`, { suggestion_ids: [skip.id] }, o.tokens.priya));
     assert.equal(r.suggestions.find((s) => s.id === skip.id).status, 'dismissed');
@@ -103,7 +104,7 @@ describe('fill an existing lead', () => {
     answer({ suggestions: [{ field: 'lead_source', value: 'Instagram', message: 1 }] });
     ok(await t.api('POST', `/conversations/${conv}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
     const runs = ok(await t.api('GET', `/leads/${lead.id}/extractions`, undefined, o.tokens.priya));
-    assert.equal(runs[0].suggestions.filter((s) => s.status === 'pending').length, 1);
+    assert.deepEqual(runs[0].suggestions.filter((s) => s.status === 'pending').map((s) => s.field).sort(), ['country', 'lead_source'], 'the dismissed country is offered again from the phone');
     assert.equal(runs[1].suggestions.filter((s) => s.status === 'pending').length, 0, 'the older read no longer waits');
   });
 
@@ -113,7 +114,7 @@ describe('fill an existing lead', () => {
     const now = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
     ok(await t.api('PATCH', `/leads/${lead.id}`, { version: now.version, items: [{ id: now.items[0].id, remove: true }, { product: 'Anarkali' }] }, o.tokens.priya));
     const r = ok(await t.api('POST', `/extractions/${run.id}/accept`, {}, o.tokens.priya));
-    assert.deepEqual([r.applied, r.failed], [1, 1]);
+    assert.deepEqual([r.applied, r.failed], [3, 1]);
     assert.match(r.suggestions.find((s) => s.field === 'neckline').error, /not on this lead/);
     assert.equal(ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya)).fields.notes, 'Wants a lighter dupatta');
   });
@@ -158,4 +159,25 @@ test('the New lead form reads pasted messages without saving anything, and plain
   assert.ok(seen.user.includes('wedding on 20 jan'));
   assert.equal((await t.api('POST', '/leads/read-chat', { brand_id: o.vm.id, text: 'hi' }, o.tokens.priya)).status, 404, 'another brand');
   assert.equal((await t.api('POST', '/leads/read-chat', { brand_id: o.na.id, text: ' ' }, o.tokens.priya)).status, 400);
+});
+
+test('a payment link the team sends in the chat marks "payment link sent" and moves the lead to Awaiting payment, once', async () => {
+  const lead = ok(await t.api('POST', '/leads', { brand_id: o.na.id, client: { phone: '+44 7700 900123' }, items: [{ product: 'Lehenga' }], confirm_new_purchase: true }, o.tokens.priya), 201);
+  const text = [
+    '[14/10/26, 10:01:00 AM] +44 7700 900123: I will take it',
+    '[14/10/26, 10:05:00 AM] Noor Atelier: Here is the advance link https://rzp.io/l/abc123',
+  ].join('\n');
+  const c = ok(await t.api('POST', '/conversations', { whatsapp_account_id: account.id, file_name: 'WhatsApp Chat with +44 7700 900123.txt', text }, o.tokens.priya), 201).id;
+  answer({ suggestions: [], new_items: [] });
+  const run = ok(await t.api('POST', `/conversations/${c}/extract`, { lead_id: lead.id }, o.tokens.priya), 201);
+  assert.deepEqual(run.suggestions.map((s) => [s.field, s.value]), [['country', 'United Kingdom'], ['lead_source', 'Website']]);
+  let now = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
+  assert.deepEqual([now.stage, now.fields.payment_link_sent], ['Awaiting payment', 'Yes'], 'never Won: the customer has not paid yet');
+  const events = ok(await t.api('GET', `/leads/${lead.id}/events`, undefined, o.tokens.priya));
+  assert.ok(events.some((e) => e.type === 'stage.moved' && e.reason === 'Payment link sent in the chat'));
+
+  ok(await t.api('POST', `/leads/${lead.id}/stage`, { version: now.version, to: 'New', reason: 'Customer asked to wait' }, o.tokens.priya));
+  ok(await t.api('POST', `/conversations/${c}/extract`, { lead_id: lead.id, full: true }, o.tokens.priya), 201);
+  now = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
+  assert.deepEqual([now.stage, now.fields.payment_link_sent], ['New', 'Yes'], 'a lead moved back by hand stays there');
 });

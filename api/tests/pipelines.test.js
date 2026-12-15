@@ -214,7 +214,7 @@ describe('CHAT', () => {
     setLlm(async () => MODEL);
     run = ok(await t.api('POST', `/conversations/${conv}/extract`, { create_lead: true }, o.tokens.priya), 201);
     assert.equal(run.lead.created, true);
-    assert.deepEqual(run.suggestions.map((s) => s.field).sort(), ['city', 'event_date']);
+    assert.deepEqual(run.suggestions.map((s) => s.field).sort(), ['city', 'country', 'event_date', 'lead_source']);
     lead = ok(await t.api('GET', `/leads/${run.lead.id}`, undefined, o.tokens.priya));
     assert.equal(lead.items.length, 1);
     assert.equal(lead.fields.event_date, undefined);
@@ -222,7 +222,7 @@ describe('CHAT', () => {
 
   test('[CHAT-03] accepting the proposal fills the lead from the chat', async () => {
     const r = ok(await t.api('POST', `/extractions/${run.id}/accept`, {}, o.tokens.priya));
-    assert.deepEqual([r.applied, r.failed], [2, 0]);
+    assert.deepEqual([r.applied, r.failed], [4, 0]);
     lead = ok(await t.api('GET', `/leads/${lead.id}`, undefined, o.tokens.priya));
     assert.equal(lead.fields.event_date, '2026-12-14');
     assert.equal(lead.client.city, 'Pune');

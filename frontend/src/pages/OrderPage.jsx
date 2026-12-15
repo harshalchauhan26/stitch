@@ -9,7 +9,7 @@ import { Avatar, Button, FieldRow, GlassPanel, Pill } from '../components/ui.jsx
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { inr, label as keyLabel, phone, plural, toPaise, toRupees } from '../lib/format.js';
-import { BRAND_SIDE, ask, fmt, openWhatsApp, showSugg, who } from '../lib/inbox.js';
+import { BRAND_SIDE, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
 
 // The Order page: one lead, its fields in cards by group, what is still missing, the latest chat messages and what happened.
@@ -18,7 +18,7 @@ const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No response', 'O
 const ISSUE_TYPES = ['size', 'design', 'fabric', 'colour', 'measurement', 'payment', 'delivery', 'other'];
 const PAY_STATUS = { pending: 'Pending', link_sent: 'Link sent', received: 'Received', failed: 'Failed', cancelled: 'Cancelled', refunded: 'Refunded' };
 const NOT_A_PRODUCT = /^customer sent/i;
-const GROUPS = ['Order', 'Customer', 'Measurements', 'Delivery', 'Payment'];
+const GROUPS = ['Main details', 'Order', 'Customer', 'Measurements', 'Delivery', 'Payment'];
 // lead fields outside Order; client fields are Customer, item fields Order (or Measurements when they have a unit)
 const LEAD_GROUP = {
   event_date: 'Customer', delivery_deadline: 'Customer', return_date: 'Customer', lead_source: 'Customer', store_visit: 'Customer', appointment_date: 'Customer', next_followup_date: 'Customer',
@@ -388,8 +388,11 @@ function buildView(d, run, local) {
   const groups = Object.fromEntries(GROUPS.map((g) => [g, []]));
   const gapKeys = new Set(d.gaps.map((g) => key(g.scope, g.field, g.item_id)));
 
+  const inMain = new Set();
   const put = (g, scope, field, itemId, raw, extra = {}) => {
     const def = defs.get(`${scope}:${field}`), k = key(scope, field, itemId), s = pendBy.get(k);
+    if (inMain.has(k)) return;                              // already in Main details
+    if (g === 'Main details') inMain.add(k);
     const value = local.has(k) ? local.get(k) : fmt(def?.type ?? extra.type, raw);
     if (!extra.always && value == null && !s && !(def && applies(def))) return;
     // empty, nothing waiting, not missing: an optional field, behind "More fields"
@@ -397,6 +400,7 @@ function buildView(d, run, local) {
     groups[g].push({ k, scope, field, itemId, raw, value, s, def, optional, label: def?.label ?? s?.label ?? keyLabel(field), ...extra });
   };
 
+  for (const [sc, f] of MAIN_FIELDS) put('Main details', sc, f, null, sc === 'client' ? clientValue(d.client, f) : d.fields[f], { always: true });
   const clientDefs = [...defs.values()].filter((f) => f.scope === 'client' && !HIDDEN.includes(f.key));
   for (const f of clientDefs) put('Customer', 'client', f.key, null, clientValue(d.client, f.key));
   const leadDefs = [...defs.values()].filter((f) => f.scope === 'lead' && !HIDDEN.includes(f.key));

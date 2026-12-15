@@ -40,8 +40,9 @@ export function editDistance(a, b) {
 }
 
 // Country calling codes (longest match first)
-const CC = { 1: 'United States', 7: 'Russia', 27: 'South Africa', 33: 'France', 44: 'United Kingdom', 49: 'Germany', 60: 'Malaysia', 61: 'Australia',
-  64: 'New Zealand', 65: 'Singapore', 81: 'Japan', 86: 'China', 91: 'India', 92: 'Pakistan', 94: 'Sri Lanka', 880: 'Bangladesh', 965: 'Kuwait',
+const CC = { 1: 'United States', 7: 'Russia', 27: 'South Africa', 31: 'Netherlands', 33: 'France', 34: 'Spain', 39: 'Italy', 41: 'Switzerland', 44: 'United Kingdom',
+  47: 'Norway', 49: 'Germany', 60: 'Malaysia', 61: 'Australia', 62: 'Indonesia', 64: 'New Zealand', 65: 'Singapore', 81: 'Japan', 86: 'China', 91: 'India',
+  92: 'Pakistan', 94: 'Sri Lanka', 230: 'Mauritius', 233: 'Ghana', 353: 'Ireland', 852: 'Hong Kong', 880: 'Bangladesh', 965: 'Kuwait',
   966: 'Saudi Arabia', 968: 'Oman', 971: 'United Arab Emirates', 973: 'Bahrain', 974: 'Qatar', 977: 'Nepal' };
 const CC_KEYS = Object.keys(CC).sort((a, b) => b.length - a.length);
 
