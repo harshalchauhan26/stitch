@@ -203,7 +203,7 @@ export default function OrderDrawer({ id, onClose, onChanged }) {
               <div className="fgrid" style={{ gridTemplateColumns: '190px 1fr' }}>
                 {g.fields.map((f) => (
                   <div key={f.key} style={{ display: 'contents' }}>
-                    <span style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', color: 'var(--ink2)' }}>{f.label}<LevelChip level={f.level} /></span>
+                    <span style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', color: 'var(--ink2)' }}>{f.label}{(f.value == null || f.value === '') && <LevelChip level={f.level} />}</span>
                     <FieldControl def={f} value={f.value} onSave={saveField} />
                   </div>
                 ))}

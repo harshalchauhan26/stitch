@@ -221,7 +221,7 @@ function BrandsTab() {
   if (!brands) return <div className="mut">Loading…</div>;
   const selected = brands.find((b) => b.id === sel);
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 24, alignItems: 'start' }}>
+    <div className="set-bf">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {brands.map((b) => (
           <button key={b.id} type="button" className="qa" onClick={() => { setSel(b.id); setForm(null); }} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, cursor: 'pointer', borderColor: sel === b.id ? 'var(--gold)' : undefined, font: 'inherit', textAlign: 'left' }}>
@@ -404,7 +404,7 @@ function PayperwaTab() {
         <span className="mut" style={{ fontSize: 12 }}>In PayPerWA: Settings, API, Webhook Events, Add Webhook Endpoint. Paste this URL, tick Message Received and Message Sent, create it, then add the signing secret it shows below. Which brand a message belongs to comes from each brand's WhatsApp numbers (Settings, Brands).</span>
       </section>
       <div className="tbl">
-        <div className="r h" style={{ gridTemplateColumns: '1.2fr 120px 1fr 80px 150px' }}><span>Name</span><span>Secret</span><span>Last call</span><span>Calls</span><span /></div>
+        {data.endpoints.length > 0 && <div className="r h" style={{ gridTemplateColumns: '1.2fr 120px 1fr 80px 150px' }}><span>Name</span><span>Secret</span><span>Last call</span><span>Calls</span><span /></div>}
         {data.endpoints.map((e) => (
           <div key={e.id} className="r" style={{ gridTemplateColumns: '1.2fr 120px 1fr 80px 150px' }}>
             <span><b style={{ fontWeight: 500 }}>{e.name}</b>{!e.active && <span className="chip" style={{ marginLeft: 8 }}>paused</span>}</span>
@@ -484,9 +484,9 @@ function ApiKeysTab() {
         {keys.map((k) => (
           <div key={k.id} className="r" style={{ ...cols, opacity: k.status === 'active' ? 1 : 0.6 }}>
             <span><b style={{ fontWeight: 500 }}>{k.name}</b> <span className="m mut">…{k.hint}</span>
-              {k.status !== 'active' && <span className="chip" style={{ marginLeft: 8 }}>{k.status}</span>}
+              {k.status === 'expired' && <span className="chip" style={{ marginLeft: 8 }}>expired</span>}
               {k.status === 'active' && k.expires_at && <span className="mut" style={{ display: 'block', fontSize: 12 }}>expires {when(k.expires_at)}</span>}
-              {k.status === 'revoked' && <span className="mut" style={{ display: 'block', fontSize: 12 }}>by {k.revoked_by ?? 'an admin'}, {when(k.revoked_at)}</span>}
+              {k.status === 'revoked' && <span className="mut" style={{ display: 'block', fontSize: 12 }}>Revoked by {k.revoked_by ?? 'an admin'}, {when(k.revoked_at)}</span>}
             </span>
             <span>{brandNames(k.brand_ids)}</span>
             <span className="mut" style={{ fontSize: 12 }}>{when(k.created_at)}{k.created_by ? ` by ${k.created_by}` : ''}</span>
