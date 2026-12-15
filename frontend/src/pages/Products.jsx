@@ -174,7 +174,12 @@ export default function Products() {
             <div key={r.brand} className="pr-sync">
               <b>{r.brand}</b>
               {r.error ? <span className="mut">{r.error}</span> : <span>{r.created} added · {r.updated} updated · {r.unchanged} unchanged · {r.deactivated} switched off</span>}
-              {r.exceptions?.map((e, i) => <span key={i} className="mut pr-exc">{e.title || e.shopify_id}{e.sku ? ` (${e.sku})` : ''}: {e.reason}</span>)}
+              {r.exceptions?.length > 0 && (
+                <details>
+                  <summary className="mut">{r.exceptions.length} skipped</summary>
+                  {r.exceptions.map((e, i) => <span key={i} className="mut pr-exc">{e.title || e.shopify_id}{e.sku ? ` (${e.sku})` : ''}: {e.reason}</span>)}
+                </details>
+              )}
             </div>
           ))}
         </GlassPanel>

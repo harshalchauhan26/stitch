@@ -28,15 +28,17 @@ export async function syncProducts(scope, brandId) {
   const r = { created: 0, updated: 0, unchanged: 0, deactivated: 0, exceptions: [] };
   const skip = (p, code, reason, sku = null) => r.exceptions.push({ code, shopify_id: p.id, title: p.title ?? null, sku, reason });
 
-  for (const p of fetched) {
+  // oldest first, so when two products share a SKU the original keeps it, run after run
+  for (const p of [...fetched].sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }))) {
     seen.add(String(p.id));
     const title = String(p.title ?? '').trim();
     if (!title) { skip(p, 'no_title', 'The product has no title'); continue; }
     const variants = Array.isArray(p.variants) ? p.variants : [];
-    const sku = String(variants.find((v) => String(v.sku ?? '').trim())?.sku ?? p.handle ?? '').trim().toUpperCase();
+    let sku = String(variants.find((v) => String(v.sku ?? '').trim())?.sku ?? p.handle ?? '').trim().toUpperCase();
     if (!sku) { skip(p, 'no_sku', 'No variant has a SKU and the product has no handle to use instead'); continue; }
     const prices = variants.map((v) => toPaise(v.price)).filter((x) => x !== null);
     if (!prices.length) { skip(p, 'bad_price', 'No variant has a readable price', sku); continue; }
+    if (usedSkus.has(sku) && p.handle) sku = String(p.handle).trim().toUpperCase();   // a second product with that SKU (e.g. a ready-to-ship copy): its handle is unique in the store
     if (usedSkus.has(sku)) { skip(p, 'duplicate_sku', `SKU ${sku} is already used by another Shopify product in this sync`, sku); continue; }
 
     let doc = byShopifyId.get(String(p.id)) ?? null;

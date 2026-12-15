@@ -675,3 +675,6 @@ button.q-tile:hover{transform:translateY(-2px)}
 .ib-lhead .dfilt{display:grid;grid-template-columns:1fr 1fr}
 .ib-lhead .dfilt select.inp{grid-column:1/-1}
 .ib-lhead .dfilt .inp{width:100%}
+/* a glass panel's blur makes it its own layer: lift the header and filter bars so their menus open above the cards below */
+.phd{position:relative;z-index:6}
+.lbar,.lv-bar{position:relative;z-index:5}

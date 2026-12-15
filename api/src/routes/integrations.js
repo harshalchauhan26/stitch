@@ -42,19 +42,21 @@ integrationsRouter.get('/products', async (req, res) => {
   if (req.query.active !== 'all') filter.active = true;
   const q = str(req.query.q, 'q', { max: 100 });
   if (q) { const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); filter.$or = [{ name: rx }, { sku: rx }]; }
-  const list = await Product.find(filter).sort({ name: 1 }).limit(500).lean();
-  const asked = await askedThisMonth(req.scope.tenantId, list.map((p) => String(p._id)));
-  res.json(list.map((p) => ({ ...productDto(p), asked: asked.get(String(p._id)) ?? 0 })));
+  // products customers asked about this month first (most chats first), then the rest A to Z; 500 at most
+  const asked = await askedThisMonth(req.scope.tenantId);
+  const top = asked.size ? await Product.find({ ...filter, _id: { $in: [...asked.keys()].filter((k) => /^[a-f0-9]{24}$/.test(k)) } }).lean() : [];
+  top.sort((a, b) => asked.get(String(b._id)) - asked.get(String(a._id)) || a.name.localeCompare(b.name));
+  const rest = await Product.find({ ...filter, _id: { $nin: top.map((p) => p._id) } }).sort({ name: 1 }).limit(Math.max(0, 500 - top.length)).lean();
+  res.json([...top, ...rest].map((p) => ({ ...productDto(p), asked: asked.get(String(p._id)) ?? 0 })));
 });
 
 // the chat reader's product matches (an "add this product" suggestion naming the catalogue product), counted once per chat
 const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); };
-async function askedThisMonth(tenantId, ids) {
-  if (!ids.length) return new Map();
+async function askedThisMonth(tenantId) {
   const rows = await Extraction.aggregate([
-    { $match: { tenant_id: tenantId, created_at: { $gte: monthStart() }, 'suggestions.value.product_id': { $in: ids } } },
+    { $match: { tenant_id: tenantId, created_at: { $gte: monthStart() }, 'suggestions.scope': 'new_item' } },
     { $unwind: '$suggestions' },
-    { $match: { 'suggestions.scope': 'new_item', 'suggestions.value.product_id': { $in: ids } } },
+    { $match: { 'suggestions.scope': 'new_item', 'suggestions.value.product_id': { $ne: null } } },
     { $group: { _id: '$suggestions.value.product_id', chats: { $addToSet: '$conversation_id' } } },
   ]);
   return new Map(rows.map((r) => [r._id, r.chats.length]));

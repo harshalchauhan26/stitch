@@ -30,7 +30,9 @@ test('a product counts each chat that asked about it this month once, and lists 
   const lastMonth = new Date(); lastMonth.setMonth(lastMonth.getMonth() - 1, 1);
   await read(await chat('+91 98100 20003', 'Old Ask'), p.id, 'last month', lastMonth);
 
+  const unasked = ok(await t.api('POST', '/products', { brand_id: o.na.id, sku: 'NA-SAR-1', name: 'Amber saree' }, o.admin), 201);
   const list = ok(await t.api('GET', `/products?brand=${o.na.id}`, undefined, o.tokens.priya));
+  assert.deepEqual(list.map((x) => x.id).filter((x) => [p.id, other.id, unasked.id].includes(x)), [p.id, other.id, unasked.id], 'asked about first, most chats first; then A to Z');
   assert.equal(list.find((x) => x.id === p.id).asked, 2, 'two chats this month; last month does not count');
   assert.equal(list.find((x) => x.id === other.id).asked, 1);
   const chats = ok(await t.api('GET', `/products/${p.id}/chats`, undefined, o.tokens.priya));

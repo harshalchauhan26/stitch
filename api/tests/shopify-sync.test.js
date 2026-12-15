@@ -78,11 +78,12 @@ describe('sync from Shopify', () => {
     shop = [
       product(4, { variants: [{ sku: 'DUP-1', price: '100' }] }), product(5, { variants: [{ sku: 'dup-1', price: '200' }] }),
       product(6, { variants: [{ sku: 'na-p-6', price: 'abc' }] }), product(7, { title: '  ' }), product(8, { variants: [{ sku: '', price: '10' }], handle: '' }),
-      product(9),
+      product(9), product(10, { variants: [{ sku: 'DUP-1', price: '300' }], handle: '' }),
     ];
     const r = ok(await sync());
-    assert.equal(r.created, 2, 'one of the DUP-1 pair, and product 9');
-    assert.deepEqual(r.exceptions.map((e) => [e.shopify_id.split('/').pop(), e.code]).sort(), [['5', 'duplicate_sku'], ['6', 'bad_price'], ['7', 'no_title'], ['8', 'no_sku']]);
+    assert.equal(r.created, 3, 'product 4 keeps DUP-1, product 5 (same SKU) gets its handle as SKU, and product 9');
+    assert.equal(bySku(await list(), 'PRODUCT-5').base_price, 20000);
+    assert.deepEqual(r.exceptions.map((e) => [e.shopify_id.split('/').pop(), e.code]).sort(), [['10', 'duplicate_sku'], ['6', 'bad_price'], ['7', 'no_title'], ['8', 'no_sku']]);
     assert.ok(r.exceptions.every((e) => e.reason));
     // a product with an exception that is already synced is not switched off just because this run could not use it
     shop = [product(1, { title: 'Bridal lehenga · ivory', variants: [{ sku: 'na-p-1', price: '2100' }] }), product(9, { variants: [{ sku: 'na-p-9', price: 'oops' }] })];
