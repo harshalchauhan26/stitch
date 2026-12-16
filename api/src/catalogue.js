@@ -86,7 +86,8 @@ export const FIELD_DEFS = [
   f('design_approval_status', 'Design approval status', 'item', 'select', { ...LEAD, options: ['Not sent', 'Sent', 'Changes requested', 'Approved'], done_values: ['Approved'] }),
   f('customisation_notes', 'Customisation notes', 'item', 'longtext', LEAD),
   // measurements (inches, indicative on the lead; verified on the order)
-  f('bust', 'Bust / chest', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('bust', 'full bust', 'chest') }),   // one field since 10 Dec 2026 (chest was its own)
+  f('bust', 'Bust', 'item', 'number', { ...LEAD, ...IN(20, 70), ...said('bust', 'full bust') }),
+  f('chest', 'Chest', 'item', 'number', { ...LEAD, ...IN(24, 70), ...said('chest') }),   // its own field again since 16 Dec 2026
   f('waist', 'Waist', 'item', 'number', { ...LEAD, ...IN(18, 70), ...said('waist', 'kamar') }),
   f('hip', 'Hip', 'item', 'number', { ...LEAD, ...IN(20, 80), ...said('hip', 'hips', 'seat') }),
   f('shoulder', 'Shoulder', 'item', 'number', { ...LEAD, ...IN(10, 30), ...said('shoulder', 'shoulders') }),
@@ -182,6 +183,7 @@ export const TEMPLATES = [
       ...r('Customising', 'needed', ['neckline', 'lining_colour', 'blouse_size', 'dupatta_border', 'embroidery_colour', 'surcharge', 'sleeve_style', 'sleeve_length', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['back_design', 'blouse_length', 'skirt_flare', 'add_ons', 'customisation_notes']),
       ...r('Quoted', 'needed', ['bust', 'waist', 'hip']),
+      ...r('Quoted', 'optional', ['chest']),
       ...r('Quoted', 'needed', ['shoulder', 'armhole'], when('blouse_size', 'Custom')),   // custom size -> full measurements
       ...r('Quoted', 'optional', NEW_MEASUREMENTS),
       ...orderRules,
@@ -193,7 +195,7 @@ export const TEMPLATES = [
       ...commonLeadRules,
       ...r('Customising', 'needed', ['collar_style', 'garment_size', 'closure_type', 'fit_type', 'lining_colour', 'embroidery_colour', 'surcharge', 'embroidery_type', 'design_approval_status']),
       ...r('Customising', 'optional', ['add_ons', 'customisation_notes']),
-      ...r('Quoted', 'needed', ['waist', 'bust']),
+      ...r('Quoted', 'needed', ['waist', 'chest']),
       ...r('Quoted', 'optional', ['hip', 'kurta_length', 'bottom_length', 'bottom_waist', 'arm_round', 'sleeve_opening']),
       ...r('Quoted', 'needed', ['neck', 'shoulder', 'garment_length', 'trouser_length', 'thigh'], when('garment_size', 'Custom')),
       ...orderRules,

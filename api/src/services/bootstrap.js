@@ -28,47 +28,39 @@ export async function seedCatalogue(tenantId) {
   await BrandTemplate.bulkWrite(TEMPLATES.map((t) => ({
     updateOne: { filter: { tenant_id: tenantId, key: t.key }, update: { $setOnInsert: { ...t, tenant_id: tenantId } }, upsert: true },
   })));
-  await mergeChestIntoBust(tenantId);
+  await splitChestFromBust(tenantId);
 }
 
 /**
- * Chest and bust are one measurement: bust ("Bust / chest") with chest as its word. Once per tenant (when its chest field is
- * still on): the chest field is switched off; chest rules (brands and templates) become bust rules (dropped where a brand has
- * one); a chest value on a lead product moves to bust when bust is empty (dropped when the same); a pending chest suggestion
- * becomes a bust one. Two different values: bust is kept and the chest value waits in the lead's queue as a conflict (never
- * overwritten). Orders are left alone (their measurements are versioned records). -> { moved, conflicts }
+ * Bust and chest are two measurements again (16 Dec 2026; they were one, "Bust / chest", from 10 Dec). Once per tenant, while
+ * bust still has chest as a word: bust loses the word and the "/ chest" label, the chest field is on again. Menswear brands
+ * ask for chest at the level they asked for bust, and keep bust as optional so values already saved there stay in view (they
+ * are never moved: a person moves them). Other brands keep bust and are offered chest, optional, at the same stage. The
+ * menswear template asks for chest instead of bust. Pending bust suggestions on menswear leads become chest ones. -> true when it ran
+ * ponytail: an admin who adds "chest" back to bust by hand triggers it again; add a one-time marker if that ever happens.
  */
-export async function mergeChestIntoBust(tenantId) {
-  if (!(await FieldDef.updateMany({ tenant_id: tenantId, key: 'chest', active: true }, { $set: { active: false } })).modifiedCount) return { moved: 0, conflicts: 0 };
-  await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null }, { $addToSet: { aliases: 'chest' } });
-  await FieldDef.updateOne({ tenant_id: tenantId, key: 'bust', brand_id: null, label: 'Bust' }, { $set: { label: 'Bust / chest' } });
-  await BrandTemplate.updateMany({ tenant_id: tenantId, 'rules.field': 'chest' }, { $set: { 'rules.$[r].field': 'bust' } }, { arrayFilters: [{ 'r.field': 'chest' }] });
-  for (const r of await RequiredRule.find({ tenant_id: tenantId, field: 'chest' }).lean()) {
-    const bust = await RequiredRule.exists({ tenant_id: tenantId, brand_id: r.brand_id, record_type: r.record_type, field: 'bust' });
-    await (bust ? RequiredRule.deleteOne({ _id: r._id }) : RequiredRule.updateOne({ _id: r._id }, { $set: { field: 'bust' } }));
+export async function splitChestFromBust(tenantId) {
+  if (!(await FieldDef.updateMany({ tenant_id: tenantId, key: 'bust', aliases: 'chest' }, { $pull: { aliases: 'chest' } })).modifiedCount) return false;
+  await FieldDef.updateMany({ tenant_id: tenantId, key: 'bust', label: 'Bust / chest' }, { $set: { label: 'Bust' } });
+  await FieldDef.updateMany({ tenant_id: tenantId, key: 'chest' }, { $set: { active: true }, $addToSet: { aliases: 'chest' } });
+  for (const t of await BrandTemplate.find({ tenant_id: tenantId, 'rules.field': 'bust' }).lean()) {
+    const rules = t.category === 'menswear' ? t.rules.map((r) => (r.field === 'bust' ? { ...r, field: 'chest' } : r))
+      : t.rules.some((r) => r.field === 'chest') ? t.rules
+        : [...t.rules, ...t.rules.filter((r) => r.field === 'bust').map(({ _id, ...r }) => ({ ...r, field: 'chest', level: 'optional', applies_when: null }))];
+    await BrandTemplate.updateOne({ _id: t._id }, { $set: { rules, field_keys: [...new Set(rules.map((r) => r.field))] } });
   }
-  let moved = 0, conflicts = 0, kept = 0;
-  const empty = (v) => v == null || String(v).trim() === '';
-  for (const lead of await Lead.find({ tenant_id: tenantId, 'items.fields.chest': { $exists: true } }).select('items').lean()) {
-    const run = await Extraction.findOne({ tenant_id: tenantId, lead_id: lead._id }).sort({ created_at: -1 }).select('_id').lean();   // the lead's queue lives on its reads
-    const queue = [];
-    for (const it of lead.items) {
-      const f = it.fields ?? {};
-      if (!('chest' in f)) continue;
-      if (!empty(f.bust) && !empty(f.chest) && Number(f.bust) !== Number(f.chest)) {
-        if (!run) { kept++; continue; }                                    // never read: no queue to put it in, both stay
-        queue.push({ code: 'conflict', scope: 'item', field: 'bust', label: 'Bust / chest', type: 'number', item_id: it._id, value: f.chest, status: 'open',
-          reason: `Chest and bust were two fields; this product had chest ${f.chest} and bust ${f.bust}. Bust is kept: apply ${f.chest} if that is right` });
-        conflicts++;
-      } else if (empty(f.bust) && !empty(f.chest)) { f.bust = f.chest; moved++; }
-      delete f.chest;
-    }
-    if (queue.length) await Extraction.updateOne({ _id: run._id }, { $push: { exceptions: { $each: queue } } });
-    await Lead.updateOne({ _id: lead._id }, { $set: { items: lead.items }, $inc: { version: 1 } });
+  const men = (await Brand.find({ tenant_id: tenantId, category: 'menswear' }).select('_id').lean()).map((b) => String(b._id));
+  for (const { _id, created_at, updated_at, ...r } of await RequiredRule.find({ tenant_id: tenantId, field: 'bust' }).lean()) {
+    if (await RequiredRule.exists({ tenant_id: tenantId, brand_id: r.brand_id, record_type: r.record_type, field: 'chest' })) continue;
+    const isMen = men.includes(String(r.brand_id));
+    await RequiredRule.create({ ...r, field: 'chest', level: isMen ? r.level : 'optional', applies_when: isMen ? r.applies_when : null });
+    if (isMen) await RequiredRule.updateOne({ _id }, { $set: { level: 'optional', applies_when: null } });
   }
-  await Extraction.updateMany({ tenant_id: tenantId, 'suggestions.field': 'chest' }, { $set: { 'suggestions.$[s].field': 'bust', 'suggestions.$[s].label': 'Bust / chest' } }, { arrayFilters: [{ 's.field': 'chest', 's.status': 'pending' }] });
-  console.log(`chest -> bust: ${moved} values moved, ${conflicts} different values queued on their leads, ${kept} kept (lead never read)`);
-  return { moved, conflicts };
+  const menLeads = await Lead.find({ tenant_id: tenantId, brand_id: { $in: men } }).distinct('_id');
+  await Extraction.updateMany({ tenant_id: tenantId, lead_id: { $in: menLeads }, 'suggestions.field': 'bust' },
+    { $set: { 'suggestions.$[s].field': 'chest', 'suggestions.$[s].label': 'Chest' } }, { arrayFilters: [{ 's.field': 'bust', 's.status': 'pending' }] });
+  console.log('bust and chest are two fields again');
+  return true;
 }
 
 /**

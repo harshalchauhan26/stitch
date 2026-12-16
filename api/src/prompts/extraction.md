@@ -78,7 +78,7 @@ value before it is saved, so be thorough, but never invent anything.
 - **Garment sizes** (S, M, L, 38) are not measurements: use the size fields, never bust or waist.
 - **Which field**: the field list gives the words customers use for a field (`said as`). Put each value in the field
   whose words match the words the customer wrote next to it. Never put it in a nearby field just to fill one: a tummy is
-  not a waist, "around arm" is not the armhole, a kurta length is not a blouse length, "upper bust" is not the bust. If no
+  not a waist, "around arm" is not the armhole, a kurta length is not a blouse length, "upper bust" is not the bust, a chest is not the bust (two fields). If no
   field fits, put it in `unmapped` with the customer's words. Never put a measurement in `customisation_notes`.
   - Measurements written in one line ("Bust 38 Waist 32.5 Hip 40") are still one field each.
   - "sleeve length", including "10 elbow / 16 3/4 / 22 full": the length of the sleeve style chosen.
