@@ -6,7 +6,7 @@ import { nameFromHandle } from '../lib/productMatch.js';
 import { AuditLog, Brand, Lead, Product, User } from '../models/index.js';
 import { alertAdmins, resolveAlerts } from './alerts.js';
 import { actorFor, loadScope, requireBrand } from './scope.js';
-import { listActiveProducts, loopBrand } from './shopify.js';
+import { codeOf, listActiveProducts, loopBrand } from './shopify.js';
 
 // "1800.00" -> 180000 paise; anything else -> null
 const toPaise = (v) => {
@@ -102,7 +102,7 @@ const everyMs = () => (Number(process.env.SHOPIFY_SYNC_EVERY_HOURS) || 24) * 3_6
 export async function syncAllBrands() {
   const out = { brands: 0, created: 0, updated: 0, failed: 0 };
   for (const brand of await Brand.find({ status: 'active' }).select('_id code name tenant_id loop_brand').lean()) {
-    const code = String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    const code = codeOf(brand);
     if ((!process.env[`SHOPIFY_${code}_DOMAIN`] || !process.env[`SHOPIFY_${code}_TOKEN`]) && !loopBrand(brand)) continue;
     if (await AuditLog.exists({ action: 'products.synced', target_id: brand._id, at: { $gte: new Date(Date.now() - everyMs()) } })) continue;
     try {

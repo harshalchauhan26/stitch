@@ -5,9 +5,9 @@ import { Tenant } from '../models/index.js';
 import { llmReady, modelDefaults, modelKeys, setModels } from './llm.js';
 import { requireRole } from './scope.js';
 
-export const WAIT_HOURS = [1, 3, 6, 24];
+const WAIT_HOURS = [1, 3, 6, 24];
 
-export const PROVIDERS = ['openai', 'gemini', 'groq'];
+const PROVIDERS = ['openai', 'gemini', 'groq'];
 const MODEL = /^[\w.:/-]{1,80}$/;
 
 /** { auto_read, read_unlinked, auto_accept, accept_after_hours, models }, with the defaults for a tenant that never saved them */
@@ -20,7 +20,7 @@ export async function chatSettings(tenantId) {
   };
 }
 
-/** What the Settings page shows: the four settings, and whether the server has reading or auto-adding off for everyone */
+/** What the Settings page shows: the settings, and whether the server has reading or auto-adding off for everyone */
 export async function chatSettingsView(tenantId) {
   return { ...(await chatSettings(tenantId)), model_defaults: modelDefaults(), model_keys: modelKeys(), server_off: { read: process.env.AUTO_READ === 'off' || !llmReady(), accept: process.env.AUTO_ACCEPT === 'off' } };
 }

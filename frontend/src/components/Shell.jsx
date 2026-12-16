@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar.jsx';
-import { BrandSwitch, SearchBox } from './PageHeader.jsx';
 import { useApp } from '../context/AppContext.jsx';
 
 // Keyboard shortcuts: "/" search, "N" add lead, "G" then a letter to jump to a page.
@@ -25,19 +24,13 @@ function useShortcuts() {
   }, [nav]);
 }
 
-// ponytail: pages moved onto <PageHeader> carry brand + search themselves; the rest get them in a row on top
-// until their own redesign. Delete this list and the row once every page uses PageHeader.
-const HAS_HEADER = (p) => p === '/' || p === '/leads' || p.startsWith('/leads/') || p.startsWith('/chats') || p.startsWith('/settings') || p === '/quality' || p.startsWith('/orders') || p === '/dispatches' || p === '/products' || p === '/gaps' || p === '/live' || p === '/mail';
-
 export default function Shell({ children }) {
   const { dark } = useApp();
-  const { pathname } = useLocation();
   useShortcuts();
   return (
     <div className={`app st${dark ? ' dark' : ''}`}>
       <Sidebar />
       <div className="main">
-        {!HAS_HEADER(pathname) && <div className="phd-tools solo"><BrandSwitch /><SearchBox /></div>}
         {children}
       </div>
     </div>

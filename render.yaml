@@ -29,9 +29,11 @@ services:
         sync: false
       - key: WA_VERIFY_TOKEN        # only when Meta calls us directly
         sync: false
-      - key: PAYPERWA_WEBHOOK_SECRET  # PayPerWA endpoint's whsec_... secret (more can be added in Settings → PayPerWA)
+      - key: PAYPERWA_WEBHOOK_SECRET  # PayPerWA endpoint's whsec_... secret (more can be added in Settings → Brands & numbers)
         sync: false
       - key: OPENAI_API_KEY         # AI that reads chats: OpenAI first, then GEMINI_API_KEY, then GROQ_API_KEY as backups
+        sync: false
+      - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
         sync: false

@@ -2,7 +2,7 @@
 //   lead:  advance_amount, payment_link_sent, payment_mode, transaction_id, payment_received_date, link_expiry
 //   order: amounts.paid, amounts.balance_due, fields.balance_payment
 import { withTransaction } from '../db.js';
-import { PAYMENT_KINDS, PAYMENT_MODES, PAYMENT_STATUSES } from '../lib/constants.js';
+import { CURRENCIES, PAYMENT_KINDS, PAYMENT_MODES, PAYMENT_STATUSES } from '../lib/constants.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { bool, id, int, oneOf, str, todayIso } from '../lib/validate.js';
 import { Client, Lead, Order, Payment } from '../models/index.js';
@@ -25,7 +25,7 @@ const ymd = (d) => (d ? todayIso(new Date(d)) : null);   // the calendar day in 
 export const PAY_LINK = /(rzp\.io\/|razorpay\.(com|me)\/|payit\.cc\/|paypal\.(com|me)\/|(buy|checkout)\.stripe\.com\/|cashfree\.com\/|payu\.in\/|instamojo\.com\/|upi:\/\/pay|\/invoices\/|\/checkouts\/)/i;
 
 /** Lead fields derived from the lead's advance payments (and a payment link the team sent in the chat) */
-export function leadPaymentFields(payments, lead = null) {
+function leadPaymentFields(payments, lead = null) {
   const adv = payments.filter((p) => p.kind === 'advance');
   const live = adv.filter((p) => LIVE.includes(p.status));
   const received = adv.filter((p) => p.status === 'received').sort((a, b) => new Date(b.received_at) - new Date(a.received_at))[0];
@@ -50,7 +50,7 @@ export function orderMoney(total, payments) {
 }
 
 /** Recalculates the lead's payment fields inside the transaction and records why. */
-export async function syncLeadPayments(session, scope, lead, event) {
+async function syncLeadPayments(session, scope, lead, event) {
   if (lead.stage_type !== 'open') return lead.version;
   const payments = await Payment.find({ lead_id: lead._id, tenant_id: lead.tenant_id }).session(session).lean();
   const computed = leadPaymentFields(payments, lead);
@@ -88,7 +88,7 @@ export async function markChatPaymentLink(scope, leadId, messageId = null) {
   });
 }
 
-export async function syncOrderPayments(session, scope, order, event) {
+async function syncOrderPayments(session, scope, order, event) {
   const payments = await Payment.find({ order_id: order._id, tenant_id: order.tenant_id }).session(session).lean();
   const m = orderMoney(order.amounts.total, payments);
   const changes = [];
@@ -108,7 +108,7 @@ function paymentInput(body, { kinds }) {
   const p = {
     kind: oneOf(body.kind, 'kind', kinds, { required: true }),
     amount: int(body.amount, 'Amount (smallest unit, e.g. paise)', { required: true, min: 1 }),
-    currency: oneOf(body.currency, 'currency', ['INR', 'USD', 'GBP', 'AED', 'EUR']) ?? 'INR',
+    currency: oneOf(body.currency, 'currency', CURRENCIES) ?? 'INR',
     status,
     mode: oneOf(body.mode, 'mode', PAYMENT_MODES),
     transaction_ref: str(body.transaction_ref, 'Transaction ref', { max: 120 }),
@@ -118,7 +118,6 @@ function paymentInput(body, { kinds }) {
     received_at: dateOrNull(body.received_at, 'received_at'),
   };
   if (status === 'link_sent' || bool(body.link_sent, 'link_sent')) p.link.sent_at = dateOrNull(body.link_sent_at, 'link_sent_at') ?? new Date();
-  if (p.status === 'link_sent' && !p.link.sent_at) p.link.sent_at = new Date();
   if (p.status === 'received' && !p.received_at) p.received_at = new Date();
   return p;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
 import { Button, GlassPanel, Switch } from './ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { phone, plural } from '../lib/format.js';
 
@@ -81,7 +81,6 @@ const ROWS = [
   ['auto_accept', 'Add details without asking me', 'Only details the customer wrote word for word. Never prices, payments or anything from the team\'s own messages.'],
 ];
 
-/** The reading switches (admins change them), and for admins: read every unread chat now, add every waiting detail now. */
 // The AI models that read chats, tried in this order. Keys stay on the server; only the model names are set here.
 const PROVIDERS = [['openai', 'OpenAI'], ['gemini', 'Gemini'], ['groq', 'Groq (backup)']];
 function AiModels({ s, admin, onSaved }) {
@@ -124,6 +123,7 @@ function AiModels({ s, admin, onSaved }) {
   );
 }
 
+/** The reading switches (admins change them), and for admins: read every unread chat now, add every waiting detail now. */
 export function ReadingChats({ admin }) {
   const { say } = useApp();
   const [s, setS] = useState(null);

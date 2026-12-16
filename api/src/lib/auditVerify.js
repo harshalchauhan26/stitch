@@ -1,4 +1,4 @@
-// Checks used by scripts/audit-ai.js: is an AI suggestion backed by the chat? Pure, so it has its own test.
+// Checks used by auto-accept (services/whatsappInbound.js) and scripts/audit-ai.js: is an AI suggestion backed by the chat? Pure, so it has its own test.
 export const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 // numbers in a quote, with lakh / k / crore understood: "Rs 85,000", "2.5 lakh", "70k"
 export const amounts = (t) => [...String(t ?? '').toLowerCase().matchAll(/(\d[\d,]*\.?\d*)\s*(lakh|lac|crore|cr|k)?/g)].map((m) => Number(m[1].replace(/,/g, '')) * ({ lakh: 1e5, lac: 1e5, crore: 1e7, cr: 1e7, k: 1e3 }[m[2]] ?? 1));

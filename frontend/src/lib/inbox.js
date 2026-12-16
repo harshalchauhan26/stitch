@@ -32,11 +32,11 @@ export function status(r) {
 
 // the details GMS reads (GET /api/v1/gms/leads): shown first on a lead, as the ones to fill
 export const MAIN_FIELDS = [['lead', 'country'], ['lead', 'lead_source'], ['lead', 'next_followup_date'], ['client', 'customer_type'], ['lead', 'payment_link_sent'], ['lead', 'notes']];
-export const WHEN = ['event_date', 'delivery_deadline', 'needed_by', 'return_date'];
+const WHEN = ['event_date', 'delivery_deadline', 'needed_by', 'return_date'];
 // filled in by the brand, not asked of the customer: no Ask button, no quick reply
 export const BRAND_SIDE = ['lead_source', 'next_followup_date', 'whatsapp_consent', 'customer_type', 'notes', 'quote_status', 'quote_amount', 'payment_link_sent',
   'fabric_swatches_sent', 'promised_ship_date', 'payment_mode', 'transaction_id', 'payment_received_date', 'design_approval_status', 'alterations_included', 'advance_amount',
-  'priority', 'tags', 'karigar_slot_until', 'order_number', 'link_expiry', 'quote_validity', 'shipping_cost', 'duty_estimate', 'surcharge', 'payment_link_sent', 'customisation_notes'];
+  'priority', 'tags', 'karigar_slot_until', 'order_number', 'link_expiry', 'quote_validity', 'shipping_cost', 'duty_estimate', 'surcharge', 'customisation_notes'];
 
 /** What to ask for one missing field: the chip text and the message it puts in the reply box. */
 export function ask(gap, def, measures) {
@@ -51,13 +51,15 @@ export function ask(gap, def, measures) {
   return { key: `${gap.field}:${gap.item_id ?? ''}`, chip: `Ask for ${l}`, text: gap.scope === 'item' ? `Could you tell us the ${l} you'd like?` : `Could you tell us the ${l}?` };
 }
 
+/** Why a lead was marked lost: the Mark lost menu on the Inbox panel and the Order page. */
+export const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No response', 'Other'];
 /** Stitch cannot send WhatsApp messages itself: this opens WhatsApp with the message written, on this device's account. */
 export const openWhatsApp = (to, text) => window.open(`https://wa.me/${(to ?? '').replace(/\D/g, '')}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 
 /** A field value as text; null when empty. */
 export const fmt = (type, v) => (v == null || v === '' ? null : type === 'currency' ? inr(v) : type === 'date' ? fullDate(v)
   : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : typeof v === 'object' ? JSON.stringify(v) : String(v));
-const ITEM_TYPE = { unit_price: 'currency', quantity: 'number' };
+export const ITEM_TYPE = { unit_price: 'currency', quantity: 'number' };
 /** A chat suggestion's value as text; a new product shows its price, quantity and details. */
 export const showSugg = (s) => (s.scope === 'new_item'
   ? [s.value.unit_price != null && inr(s.value.unit_price), (s.value.quantity ?? 1) > 1 && `× ${s.value.quantity}`, ...Object.entries(s.value.fields ?? {}).map(([k, v]) => `${keyLabel(k).toLowerCase()} ${v}`)].filter(Boolean).join(' · ') || `× ${s.value.quantity ?? 1}`

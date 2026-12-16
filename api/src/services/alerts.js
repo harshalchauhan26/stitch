@@ -1,10 +1,10 @@
 // Alerts admins (in-app notification + e-mail) when something automatic breaks. The same alert again within 24 hours is
 // not sent again: the e-mail already sent counts it (ref.count) and keeps the latest reason, so a Groq outage during a
 // sweep is one e-mail "× 50", not fifty. When the thing works again, resolveAlerts() notes when (ref.resolved_at).
+import { esc } from '../lib/normalise.js';
 import { MailOutbox, Notification, User } from '../models/index.js';
 
-export const GROUP_MS = 24 * 3_600_000;
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const GROUP_MS = 24 * 3_600_000;
 
 /** kind: 'payperwa' | 'ai' | 'shopify'. tenantId null = every company's admins (a failed webhook call has no company yet). Never throws. */
 export async function alertAdmins({ kind, tenantId = null, title, detail = '', link = '/live' }) {

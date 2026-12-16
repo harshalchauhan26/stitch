@@ -1,7 +1,7 @@
 // Reads money and body measurements the way people write them in chats ("2.5 lakh", "70k", "5'4").
 // A wrong number is worse than a refused one, so clear cases are read exactly and anything ambiguous returns null.
 
-export const CM_PER_IN = 2.54;
+const CM_PER_IN = 2.54;
 const quarter = (n) => Math.round(n * 4) / 4;      // tailors work in quarter inches
 
 // Indian and international ways to say a multiple. "m" alone is left out on purpose: it could mean metres or minutes.

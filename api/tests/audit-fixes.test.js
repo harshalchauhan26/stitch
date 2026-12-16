@@ -330,6 +330,21 @@ test('a long chat is read whole, in overlapping parts; answers merge, the latest
   } finally { if (before === undefined) delete process.env.EXTRACT_MAX_CHARS; else process.env.EXTRACT_MAX_CHARS = before; }
 });
 
+test('EXTRACT_MAX_PARTS=1 reads the first part once, not the whole chat', async () => {
+  const before = [process.env.EXTRACT_MAX_CHARS, process.env.EXTRACT_MAX_PARTS];
+  Object.assign(process.env, { EXTRACT_MAX_CHARS: '1500', EXTRACT_MAX_PARTS: '1' });
+  try {
+    const text = Array.from({ length: 24 }, (_, i) => `[04/12/26, 10:${String(i).padStart(2, '0')}:00 AM] +91 98111 30013: message ${i} and some more chat about the outfit, colours, delivery, fabrics and the wedding plans`).join('\n');
+    const calls = [];
+    setLlm(async ({ user }) => { calls.push(user); return JSON.stringify({ suggestions: [], new_items: [] }); });
+    ok(await t.api('POST', '/leads/read-chat', { brand_id: o.na.id, text }, o.tokens.priya));
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('[0] CUSTOMER') && !calls[0].includes('[23] CUSTOMER'));
+  } finally {
+    for (const [k, v] of [['EXTRACT_MAX_CHARS', before[0]], ['EXTRACT_MAX_PARTS', before[1]]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});
+
 test('the API audit script runs against the app and its pass criteria hold for what the fixes control', async () => {
   const r = await audit(async (path) => ok(await t.api('GET', path, undefined, o.admin)));
   assert.ok(r.chats >= 3);

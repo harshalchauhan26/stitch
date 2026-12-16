@@ -3,9 +3,10 @@
 // review list's buttons a person clicks, and values the automatic pass saved on the wrong field (moved to the named field).
 import { CLIENT_PATHS } from '../catalogue.js';
 import { badRequest, conflict } from '../lib/errors.js';
+import { esc } from '../lib/normalise.js';
 import { Brand, Client, Conversation, Extraction, FieldDef, Lead, Message, QaRun, Tenant, User } from '../models/index.js';
 import { ATTENTION, openEntries } from './attention.js';
-import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, decide, editFor, fieldKey, isVisit, measuresOf, namedField, trustOf } from './extraction.js';
+import { CUSTOMER_ONLY as CUSTOMER_FIELDS, REFERENCE_WORDS, decide, editFor, fieldKey, isVisit, measuresOf, namedField, quoteNorm as norm, trustOf } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 import { id } from '../lib/validate.js';
@@ -18,8 +19,6 @@ const DEADLINES = ['event_date', 'delivery_deadline'];
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
 const DATE = new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?\\b)`, 'i');
 const NEED = /\b(need|needed|by|before|wedding|shaadi|function|event|ceremony|reception|sangeet|mehendi|haldi|engagement|deliver|delivery|reach|latest|required)\b/i;
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const norm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
 const blank = (v) => v == null || String(v).trim() === '';
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
@@ -117,7 +116,7 @@ const labelOf = (text) => norm(text).replace(/\b\d+\w*\b/g, ' ').split(/\s+/).fi
 const wordBefore = (text) => { const m = String(text ?? '').toLowerCase().match(/([a-z][a-z ]{1,40}?)\s*[:=-]?\s*\d/); return m ? m[1].trim().split(/\s+/).slice(-3).join(' ') : null; };
 
 /** The audit of one tenant. -> { totals, by_brand, by_model, pass, review, unmapped_top, learned_words } */
-export async function auditTenant(tenantId, { now = Date.now() } = {}) {
+async function auditTenant(tenantId, { now = Date.now() } = {}) {
   const min = acceptThresholds();
   const totals = zero(), brands = new Map(), models = new Map(), review = [], rules = new Map(), unmapped = new Map(), learned = new Map();
   const brandNames = new Map((await Brand.find({ tenant_id: tenantId }).select('name').lean()).map((b) => [String(b._id), b.name]));
@@ -285,7 +284,7 @@ export async function auditAndStore(tenantId, { now = Date.now() } = {}) {
 }
 
 /** Audits every tenant and stores one QaRun each. */
-export async function runAudit({ now = Date.now() } = {}) {
+async function runAudit({ now = Date.now() } = {}) {
   const out = [];
   for (const tenant of await Tenant.find().select('_id').lean()) {
     const r = await auditAndStore(tenant._id, { now });

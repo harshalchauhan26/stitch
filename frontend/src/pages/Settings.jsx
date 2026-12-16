@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, useNavigate, useParams, useSearchParams } from
 import Icon from '../lib/Icon.jsx';
 import { ReadingChats, Upload } from '../components/ChatTools.jsx';
 import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { phone, plural, ROLE_LABEL } from '../lib/format.js';
 
@@ -280,7 +280,7 @@ function WhatsappNumbers({ brand, onSaved }) {
   const [names, setNames] = useState({});
   const load = useCallback(() => api.whatsappAccounts(brand.id).then(setList).catch((e) => say(e.message)), [brand.id, say]);
   useEffect(() => { load(); }, [load]);
-  const run = async (fn, msg) => { try { await fn(); await load(); onSaved?.(); say(msg); } catch (e) { say(e.message); } };
+  const run = async (fn, msg) => { try { await fn(); await load(); onSaved?.(); say(msg); return true; } catch (e) { say(e.message); return false; } };
   if (!list) return null;
   return (
     <section className="tbl" style={{ ...box, marginBottom: 16 }}>
@@ -302,7 +302,7 @@ function WhatsappNumbers({ brand, onSaved }) {
       <div style={{ display: 'flex', gap: 8 }}>
         <input className="inp" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="+91 98111 00004" aria-label="New WhatsApp number" />
         <input className="inp" value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="Name (optional), e.g. Delivery updates" aria-label="Name of the new number" style={{ width: 240 }} />
-        <button type="button" className="btn" disabled={!add.trim()} onClick={() => run(() => api.addWhatsappAccount(brand.id, add.trim(), addName.trim()), 'Number added').then(() => { setAdd(''); setAddName(''); })}>Add number</button>
+        <button type="button" className="btn" disabled={!add.trim()} onClick={() => run(() => api.addWhatsappAccount(brand.id, add.trim(), addName.trim()), 'Number added').then((ok) => { if (ok) { setAdd(''); setAddName(''); } })}>Add number</button>
       </div>
     </section>
   );
@@ -317,7 +317,7 @@ function TeamsTab() {
   const [name, setName] = useState('');
   const load = useCallback(() => Promise.all([api.teams().then(setTeams), api.brands().then(setBrands), api.users().then(setUsers)]).catch((e) => say(e.message)), [say]);
   useEffect(() => { load(); }, [load]);
-  const run = async (fn, msg) => { try { await fn(); await load(); await reloadMe(); say(msg); } catch (e) { say(e.message); } };
+  const run = async (fn, msg) => { try { await fn(); await load(); await reloadMe(); say(msg); return true; } catch (e) { say(e.message); return false; } };
   if (!teams) return <div className="mut">Loading…</div>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 900 }}>
@@ -341,7 +341,7 @@ function TeamsTab() {
           </div>
         </section>
       ))}
-      <div style={{ display: 'flex', gap: 8 }}><input className="inp" placeholder="New team name" value={name} onChange={(e) => setName(e.target.value)} /><button type="button" className="btn pri" disabled={!name.trim()} onClick={() => run(() => api.createTeam({ name }), `${name} created`).then(() => setName(''))}>Add team</button></div>
+      <div style={{ display: 'flex', gap: 8 }}><input className="inp" placeholder="New team name" value={name} onChange={(e) => setName(e.target.value)} /><button type="button" className="btn pri" disabled={!name.trim()} onClick={() => run(() => api.createTeam({ name }), `${name} created`).then((ok) => ok && setName(''))}>Add team</button></div>
     </div>
   );
 }

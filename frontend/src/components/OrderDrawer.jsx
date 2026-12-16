@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import FieldControl, { fromInput, LevelChip } from './FieldControl.jsx';
 import History from './History.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { who } from '../lib/inbox.js';
 import { dayLabel, fullDate, inr, label as human, phone, toPaise, todayIso } from '../lib/format.js';

@@ -2,7 +2,7 @@
 // Needs the local replica set (npm run mongo:dev), like the other API tests.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { ApiKey, Conversation, Lead, LeadEvent, Message } from '../src/models/index.js';
+import { ApiKey, Conversation, Lead, LeadEvent, Message, Tenant } from '../src/models/index.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, KEY;
@@ -70,6 +70,7 @@ test('the GMS feed: key, brands, dates, pages, and no customer contact details',
   const own = ok(await feed('', vmOnly), 200);
   assert.deepEqual([own.brands, own.total], [['VM'], 1]);
   assert.equal((await feed('?brand=NA', vmOnly)).status, 400, 'another brand is refused');
+  assert.equal((await feed('?from=2026-02-31', vmOnly)).status, 400, 'a date that does not exist');
 
   // revoked and expired keys stop working; every use is counted
   const list = ok(await t.api('GET', '/api-keys', undefined, o.admin), 200);
@@ -80,7 +81,14 @@ test('the GMS feed: key, brands, dates, pages, and no customer contact details',
   assert.equal((await feed()).status, 401, 'a revoked key is refused');
   assert.equal((await t.api('POST', `/api-keys/${made.id}/revoke`, {}, o.admin)).status, 404, 'already revoked');
   assert.equal((await t.api('POST', '/api-keys', { name: 'Old', expires_on: '2020-01-01' }, o.admin)).status, 400, 'an expiry in the past');
+  assert.equal((await t.api('POST', '/api-keys', { name: 'Bad', expires_on: '2099-02-31' }, o.admin)).status, 400, 'an expiry that does not exist');
   const soon = ok(await t.api('POST', '/api-keys', { name: 'Soon', expires_on: '2099-01-01' }, o.admin));
   await ApiKey.updateOne({ _id: soon.id }, { $set: { expires_at: new Date(Date.now() - 1000) } });
   assert.equal((await feed('', soon.key)).status, 401, 'an expired key is refused');
+
+  const live = ok(await t.api('POST', '/api-keys', { name: 'Live' }, o.admin));
+  assert.equal((await feed('', live.key)).status, 200);
+  await Tenant.updateMany({}, { $set: { active: false } });
+  try { assert.equal((await feed('', live.key)).status, 401, "a closed company's key is refused"); }
+  finally { await Tenant.updateMany({}, { $set: { active: true } }); }
 });

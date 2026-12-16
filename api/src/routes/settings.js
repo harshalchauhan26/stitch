@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { CORE_FIELDS, GATE_FIELDS } from '../catalogue.js';
 import { LEVELS } from '../lib/constants.js';
-import { badRequest, forbidden } from '../lib/errors.js';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { id, oneOf } from '../lib/validate.js';
 import { AuditLog, Brand, BrandTemplate, FieldDef, RequiredRule } from '../models/index.js';
 import { brandFields, createCustomField, CUSTOM_LEVELS, stagesFor, updateBrandField, updatePipeline } from '../services/brandConfig.js';
@@ -55,6 +55,7 @@ settingsRouter.put('/brands/:id/rules', async (req, res) => {
   const list = req.body?.rules;
   if (!Array.isArray(list) || !list.length) throw badRequest('rules must be a non-empty list');
   const brand = await Brand.findOne({ _id: brandId, tenant_id: req.scope.tenantId }).lean();
+  if (!brand) throw notFound('Brand');
   const defs = new Map((await FieldDef.find({ tenant_id: req.scope.tenantId, brand_id: { $in: [null, brandId] } }).lean()).map((d) => [d.key, d]));
   const actor = actorFor(req.scope, brandId);
   const results = [];

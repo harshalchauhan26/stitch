@@ -3,14 +3,14 @@
 // No SMTP_HOST = dry run (printed to the console). SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM = real send via nodemailer.
 import { MailOutbox, Notification, User } from '../models/index.js';
 
-export const RETRY_MINUTES = [1, 5, 30, 120];              // waits after failed attempts 1..4
+const RETRY_MINUTES = [1, 5, 30, 120];              // waits after failed attempts 1..4
 export const MAX_ATTEMPTS = RETRY_MINUTES.length + 1;      // the 5th failure marks the mail failed
 const LOCK_MS = 2 * 60_000;
 
 let override = null;
 /** Tests: fn({ to, subject, text }, row) is called instead of a real send. Pass null to go back to normal. */
 export const setMailTransport = (fn) => { override = fn; };
-export const mailMode = () => (override ? 'test' : process.env.SMTP_HOST ? 'smtp' : 'dry-run');
+const mailMode = () => (override ? 'test' : process.env.SMTP_HOST ? 'smtp' : 'dry-run');
 
 let smtp = null;
 async function smtpTransport() {

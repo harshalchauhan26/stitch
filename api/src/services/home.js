@@ -1,11 +1,12 @@
 // The Inbox list and the Home page summary. Read only: built from conversations, leads, orders, payments and dispatches.
+import { ORDER_STAGES } from '../lib/constants.js';
+import { byId } from '../lib/fields.js';
 import { id, int, todayIso } from '../lib/validate.js';
 import { Brand, Client, Conversation, Dispatch, Extraction, Lead, Message, Order, Payment } from '../models/index.js';
 import { conversationDto } from './conversations.js';
 import { computeGaps } from './gaps.js';
 import { rulesCache } from './rules.js';
 
-const byId = (xs) => new Map(xs.map((x) => [String(x._id), x]));
 const clientOut = (c) => (c ? { id: c._id, name: c.name, phone: c.phone_e164, city: c.city, country: c.country } : null);
 // a ?brand= the caller cannot see answers nothing, like the other lists
 function brandFilter(scope, brand) {
@@ -62,8 +63,7 @@ export async function listInbox(scope, { brand, limit, skip } = {}) {
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const daysTo = (iso) => Math.round((Date.parse(iso) - Date.parse(todayIso())) / 86400000);
 const inWindow = (iso, from, to) => !!iso && iso >= from && iso <= to;
-const ORDER_FLOW = ['Created', 'Spec locked', 'Measurements', 'Production', 'QC approval', 'Ready to ship', 'Dispatched', 'Delivered'];
-const before = (stage, mark) => ORDER_FLOW.indexOf(stage) < ORDER_FLOW.indexOf(mark);
+const before = (stage, mark) => ORDER_STAGES.indexOf(stage) < ORDER_STAGES.indexOf(mark);
 // the brand's "payment asked" stage (Awaiting payment / Advance pending); a lead before it, 2 days from its date, is at risk
 const paymentStageIdx = (pipeline) => {
   const i = pipeline.findIndex((s) => /awaiting payment|advance pending|payment/i.test(s.name));

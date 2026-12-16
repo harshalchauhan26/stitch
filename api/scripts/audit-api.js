@@ -7,11 +7,10 @@
 // Pass: stale = 0, no accepted or 0.8+ derived money, bad_item = 0, invalid_value = 0, evidence mismatch under 5 %,
 // evidence_type filled on every suggestion.
 import { writeFileSync } from 'node:fs';
-import { numbersIn } from '../src/services/extraction.js';
+import { numbersIn, quoteNorm as norm } from '../src/services/extraction.js';
 import { acceptThresholds, autoAcceptable } from '../src/services/whatsappInbound.js';
 
 const STALE_MS = 4.25 * 3_600_000;
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
 
 /** get(path) -> parsed JSON. Returns the report for the chats linked to a lead (the latest read of each). */
 export async function audit(get, { now = Date.now() } = {}) {
@@ -65,7 +64,7 @@ export async function audit(get, { now = Date.now() } = {}) {
 }
 
 /** Reads again the stale chats and the chats with bad_item exceptions, on the customer's open lead (closed leads are skipped). */
-export async function rerun(get, post, report) {
+async function rerun(get, post, report) {
   const out = { read: 0, skipped: [], failed: [] };
   for (const id of [...new Set([...report.stale.map((s) => s.id), ...report.badItemChats])]) {
     const open = (await get(`/conversations/${id}/suggestions`).catch(() => []))[0];             // the customer's open leads on this brand

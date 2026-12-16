@@ -19,7 +19,7 @@ export function pickCatalogue(products, texts, limit = 30) {
   const said = new Set(words(texts.join(' ')));
   const linked = products.filter((p) => p.handle && handles.has(String(p.handle).toLowerCase()));
   const rest = products.filter((p) => !linked.includes(p))
-    .map((p) => ({ p, score: new Set(words(p.name)).size ? [...new Set(words(p.name))].filter((w) => said.has(w)).length : 0 }))
+    .map((p) => ({ p, score: [...new Set(words(p.name))].filter((w) => said.has(w)).length }))
     .sort((a, b) => b.score - a.score);
   return { shown: [...linked, ...rest.map((r) => r.p)].slice(0, limit), linked };
 }

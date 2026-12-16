@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { withTransaction } from '../db.js';
 import { conflict, notFound } from '../lib/errors.js';
-import { requirePhone } from '../lib/normalise.js';
+import { esc, requirePhone } from '../lib/normalise.js';
 import { id, int, str } from '../lib/validate.js';
 import { AuditLog, Brand, Client, Conversation, Lead } from '../models/index.js';
 import { clientDto, clientInput, findOrCreateClient, visibleClientIds } from '../services/clients.js';
@@ -25,7 +25,7 @@ clientsRouter.get('/clients', async (req, res) => {
   const q = str(req.query.q, 'q', { max: 100 });
   if (q) {
     const digits = q.replace(/\D/g, '');
-    const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rx = new RegExp(esc(q), 'i');
     filter.$or = [{ name: rx }, { email: rx }, ...(digits.length >= 4 ? [{ phone_e164: new RegExp(digits) }] : [])];
   }
   const limit = int(req.query.limit, 'limit', { min: 1, max: 200 }) ?? 50;

@@ -3,6 +3,8 @@ import { Router } from 'express';
 import { ORDER_PATHS } from '../catalogue.js';
 import { ORDER_STAGES, PAYMENT_STATUSES } from '../lib/constants.js';
 import { badRequest } from '../lib/errors.js';
+import { getPath } from '../lib/fields.js';
+import { esc } from '../lib/normalise.js';
 import { id, int, isoDate, localToDate, oneOf, str } from '../lib/validate.js';
 import { Brand, Client, Customisation, Order, OrderEvent, Payment, User } from '../models/index.js';
 import { clientDto } from '../services/clients.js';
@@ -10,12 +12,11 @@ import { eventDto, writeEvent } from '../services/events.js';
 import { getLead } from '../services/leads.js';
 import { getOrder, moveOrderStage, orderGaps, updateOrder } from '../services/orders.js';
 import { blockersForMove } from '../services/gaps.js';
+import { byId } from '../lib/fields.js';
 import { addLeadPayment, addOrderPayment, paymentDto, updatePayment } from '../services/payments.js';
 import { loadBrandRules } from '../services/rules.js';
 
 export const ordersRouter = Router();
-const byId = (list) => new Map(list.map((x) => [String(x._id), x]));
-const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 async function orderView(scope, order) {
   const [client, brand, owner, payments, custom, rb] = await Promise.all([
@@ -58,7 +59,7 @@ ordersRouter.get('/orders', async (req, res) => {
   if (q.owner) filter.owner_id = q.owner === 'me' ? req.scope.user._id : id(q.owner, 'owner');
   if (q.from || q.to) filter.order_date = { ...(q.from ? { $gte: isoDate(q.from, 'from') } : {}), ...(q.to ? { $lte: isoDate(q.to, 'to') } : {}) };
   const search = str(q.q, 'q', { max: 60 });
-  if (search) filter.order_no = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  if (search) filter.order_no = new RegExp(esc(search), 'i');
   const limit = int(q.limit, 'limit', { min: 1, max: 200 }) ?? 50, skip = int(q.skip, 'skip', { min: 0 }) ?? 0;
   const [total, orders] = await Promise.all([Order.countDocuments(filter), Order.find(filter).sort({ order_date: -1, _id: -1 }).skip(skip).limit(limit).lean()]);
   const [clients, brands] = await Promise.all([

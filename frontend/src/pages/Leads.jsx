@@ -3,15 +3,14 @@ import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import { Avatar, Button, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
-import { dayLabel, fromLink, inr, phone, productName } from '../lib/format.js';
+import { dayLabel, daysTo, fromLink, inr, phone, productName } from '../lib/format.js';
 import { openWhatsApp, who } from '../lib/inbox.js';
 import { loadPages } from '../lib/pages.js';
 
 const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost']];
 const STEP = { reply: ['reply', 'Reply'], details: ['details', 'Add details'], ask: ['missing', 'Ask for info'], quote: ['quote', 'Send quote'], payment: ['ok', 'Confirm payment'] };
-const daysTo = (iso) => Math.round((new Date(`${iso.slice(0, 10)}T00:00:00`) - new Date(new Date().toDateString())) / 864e5);
 
 /** Leads: a table of who needs you, every open lead, a board per stage, or the closed ones. A row opens the lead's own page. */
 export default function Leads() {

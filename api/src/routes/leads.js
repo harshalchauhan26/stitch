@@ -1,11 +1,13 @@
 // Leads, gaps (the to-do list) and the audit trail
 import { Router } from 'express';
 import { badRequest } from '../lib/errors.js';
+import { esc } from '../lib/normalise.js';
 import { id, int, oneOf, str, todayIso } from '../lib/validate.js';
 import { Brand, Client, Lead, LeadEvent, Product, User } from '../models/index.js';
 import { clientDto } from '../services/clients.js';
 import { eventDto } from '../services/events.js';
 import { computeGaps } from '../services/gaps.js';
+import { byId } from '../lib/fields.js';
 import { leadValue, lookingFor, neededBy, nextSteps } from '../services/home.js';
 import { createLead, getLead, markLost, moveStage, reopenLead, undoEvent, updateLead } from '../services/leads.js';
 import { recountLeads } from '../services/recount.js';
@@ -15,7 +17,6 @@ import { kickWebhooks } from '../services/webhooks.js';
 export const leadsRouter = Router();
 
 const daysTo = (iso) => (iso ? Math.round((Date.parse(iso) - Date.parse(todayIso())) / 86400000) : null);
-const byId = (list) => new Map(list.map((x) => [String(x._id), x]));
 const itemDto = (i, catalogue = new Map()) => ({ id: i._id, product: i.product, product_id: i.product_id, quantity: i.quantity, unit_price: i.unit_price, wearer: i.wearer, fields: i.fields, image: catalogue.get(String(i.product_id))?.images?.[0] ?? null, url: catalogue.get(String(i.product_id))?.url ?? null });
 
 /** Which fields this brand asks for at each stage, for the lead form (first stage that asks wins) */
@@ -68,7 +69,7 @@ leadsRouter.get('/leads', async (req, res) => {
   const search = str(q.q, 'q', { max: 100 });
   if (search) {
     const digits = search.replace(/\D/g, '');
-    const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rx = new RegExp(esc(search), 'i');
     const clients = await Client.find({ tenant_id: tenantId, $or: [{ name: rx }, ...(digits.length >= 4 ? [{ phone_e164: new RegExp(digits) }] : [])] }).select('_id').limit(200).lean();
     filter.$or = [{ lead_no: rx }, { client_id: { $in: clients.map((c) => c._id) } }];
   }
@@ -150,7 +151,7 @@ leadsRouter.get('/gaps', async (req, res) => {
   for (const lead of leads) {
     const client = clients.get(String(lead.client_id));
     const rb = await rules(lead.brand_id);
-    const neededBy = lead.fields.event_date ?? lead.fields.delivery_deadline ?? null;
+    const needed = neededBy(lead);
     for (const g of computeGaps({ recordType: 'lead', stage: lead.stage, lead, client }, rb)) {
       if (level && g.level !== level) continue;
       out.push({ ...g, record_type: 'lead', record_id: lead._id, record_no: lead.lead_no, record_stage: lead.stage, version: lead.version,
@@ -158,7 +159,7 @@ leadsRouter.get('/gaps', async (req, res) => {
         event_date: lead.fields.event_date ?? null, days_to_event: daysTo(lead.fields.event_date),
         // Follow-ups: who to write to, the date the lead is needed by, which stage a blocking gap holds back, and measurements (asked together)
         client: { name: client?.name ?? null, phone: client?.phone_e164 ?? null, city: client?.city ?? null }, brand_name: brands.get(String(lead.brand_id))?.name,
-        needed_by: neededBy, days_to_needed: daysTo(neededBy), measure: !!rb.defs.get(g.field)?.unit,
+        needed_by: needed, days_to_needed: daysTo(needed), measure: !!rb.defs.get(g.field)?.unit,
         blocks: g.level === 'blocking' ? (rb.defs.get(g.field)?.blocks_move_to ?? rb.stages.lead[rb.stages.lead.indexOf(g.stage) + 1] ?? null) : null });
     }
   }

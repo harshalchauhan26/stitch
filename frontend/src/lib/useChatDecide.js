@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { plural } from './format.js';
 import { showSugg } from './inbox.js';

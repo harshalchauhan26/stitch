@@ -2,11 +2,9 @@ import mongoose from 'mongoose';
 
 export async function connect(uri) {
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });   // indexes come from ensureSchema()
+  await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });   // indexes come from ensureIndexes() (models/index.js)
   return mongoose.connection;
 }
-
-export const disconnect = () => mongoose.disconnect();
 
 // Runs fn(session) in one transaction. The driver may re-run fn on a transient error, so fn must only write through the session.
 export async function withTransaction(fn) {

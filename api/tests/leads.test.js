@@ -207,6 +207,7 @@ describe('the to-do list and the rules editor', () => {
     assert.equal((await t.api('PUT', `/brands/${o.na.id}/rules`, lower, o.admin)).status, 200);
     const back = { rules: [{ record_type: 'lead', stage: 'Awaiting payment', field: 'advance_amount', level: 'blocking' }] };
     assert.equal((await t.api('PUT', `/brands/${o.na.id}/rules`, back, o.tokens.meera)).status, 200);
+    assert.equal((await t.api('PUT', '/brands/0123456789abcdef01234567/rules', back, o.admin)).status, 404, 'no rules for a brand that does not exist');
   });
 
   test('hiding a field for a brand stops it being set', async () => {

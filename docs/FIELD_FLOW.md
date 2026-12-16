@@ -1,3 +1,7 @@
+> **Historical note:** this is the original pre-build design spec. The built app differs: it uses MongoDB (not Postgres),
+> has no job queue or object storage, and runs real brands instead of the demo brands named here. The "long version" mentioned below was never added to this repo. For how the app
+> works today see [DEPLOY.md](DEPLOY.md) and [EXTRACTION_FLOW.md](EXTRACTION_FLOW.md).
+
 # **Stitch: Field & Flow Document** 
 
 Condensed 10-page edition · Oct 13, 2026. The full field-by-field master table stays in the long version of this document. 
@@ -241,8 +245,6 @@ Stitch · Field & Flow · page 6 of 10
 
 
 
-<!-- Start of picture text -->
-Four stage moves are locked behind six blocking fields<br>Key fields captured at each stage.<br>A * marksa Blocking field. Event date is carried through every stage.<br>New Customer name - Phone/WhatsApp- Brand Event date<br>Lead stage Country Product: Intake method<br>QualifyingLead stage DeliveryFabric preferencedeadline -- CustomerColour preferencetype -Size category<br>Customising "Neckline Lining colour -Blouse size Surcharge<br>Lead stage Dupatta border Embroidery colour - Design approval status<br>Quoted Waist Hip: Delivery address - Promised ship date<br>Lead stage Quote amount «Currency -Quote validity -Quote status<br>‘AwaitingLead stagepayment Advance amount*Payment mode - TransactionPayment IDlink-Payment sent™  received date<br>Blocks Won: Advance amount®, Payment link sent®<br>Won Lead locks and an Order is created<br>Lead exit Copied: customer, brand, value, Event date, spec, measurements, address<br>Order created, Lead fields copied across<br>CreatedOrder stage (OrderPushedID to Shopify,Linked LeadOutof-syne ID -Shopityflag starts off order ID<br>Spec locked Embroidery colour Final spec sheet/version<br>Order stage Locked by/date-Change-requestlog<br>MeasurementsOrder stage CustomerMeasurementsign off*source:FullSign-off datemeasurement- Revisionset count<br>Blocks Production: Customer sign off*<br>Production Karigar/workshop-Start date-ETA<br>Order stage ‘Completiondate Delay reason: Progress photos<br>QC approval Customer approval*- Balance payment*<br>Order stage QCrresult-QC photos Balance due - Payment reference<br>Blocks Ready to ship: Customer approval*<br>Ready to ship ‘Address confirmed* Verified shipping address<br>Order stage Courier Pickup date - Invoice number - Customs docs<br>J Blocks Dispatched: Address confirmed*, Balance payment*<br>Dispatched ‘racking shared - AWB -Tracking tink<br>Order stage Courier Dispatch date Arrival date - Delivery status<br>Delivered Delivered date/proot<br>Order stage Feedback/rating: Alteration request -Returnjexchange request,<br>— Gated move: refused unti the Blocking fields filed<br>— Conversion: the Lead becomes an Order at Won<br><!-- End of picture text -->
 
 _Field flow, Lead to Delivered · 14 stages, 4 gated moves_ 
 
@@ -254,8 +256,6 @@ Stitch · Field & Flow · page 7 of 10
 
 
 
-<!-- Start of picture text -->
-Every card and gap row opens the same two drawers<br>‘Screen navigation. Arrows show howa person gets from one screen to the next.<br>Global: brand switcher search (leads, orders, phone, AWB) saved views : dark theme- notifications<br>Home<br>KPIs Close these first: pipeline strips<br>Quick ade Pipeline strips, KPI, risk list<br>Create Boards and lists Settings<br>Review Screenshot saves Leads Kanban OrdersKanban | ules | SetRequired<br>Decides which<br>‘Add Lead Orders List recairtead<br>Click any card,rowor gap<br>Records<br>all LeadLead fields Drawer and gaps tee allOrderOrder fieldsDrawer and gaps feed raisedEscalation from an form Order<br><!-- End of picture text -->
 
 _Screen navigation · 4 zones, 2 drawers, 1 settings screen_ 
 
@@ -282,8 +282,6 @@ Stitch · Field & Flow · page 8 of 10
 
 
 
-<!-- Start of picture text -->
-r Stitch: Quick add to filled lead }<br>' i<br>H i<br>H Upload chat export '<br>i \ i<br>i \\ |i<br>f Paste chat text oe Read chat or image i<br>i7<br>f/ '<br>1 Upload screenshot Extract key fields i<br>p<br>f'<br>O H ' LLM<br>t<br>' Review and fix form \<--- Score confidence 1 service<br>' 1<br>Sales \ \ '<br>associate \ | --->C Create gaps for blanks) f|<br>I 1<br>"i<br>H\ Close gaps inline _)<----CSuggest value from reply )—;<br>1 \ i<br>i \ '<br>\ ;<br>H<br>H'<br>1 Ask on WhatsApp —f<br>' | Customer<br>' Set required fields H<br>;i<br>q}<br>| oS<br>Admin<br>or pod lead<br>© Person D Stitch rule Ousm ----> include / extend<br><!-- End of picture text -->
 
 _Use cases, WhatsApp chat to filled lead · 1 LLM service, 4 LLM steps_ 
 
@@ -295,8 +293,6 @@ Stitch · Field & Flow · page 9 of 10
 
 
 
-<!-- Start of picture text -->
-1 Ingestion<br>Quick add UI API+ auth Job queue |<br>upload or paste tenant scoped ‘one job per chat<br>J Objectraw chats, storageimages<br>2 Analytic extraction<br>Parse or OCR L| Clean, filter Regex hints ¥<br>who, when, what drop system msgs phone, date, %<br>3 LLM filter and extract<br>‘i : LLM provider<br>Pick relevant _.| Extract fields Score fields | |) vrappable art<br>buying intent JSON + evidence confidence 0-1<br>4 Validate and store<br>Validate L5| Reconcile Save draft >|<br>schema, formats LLM vs regex draft lead rows<br>J tenantPostgresscoped<br>5 Review and confirm<br>Review screen _./ Confirm Gap engine kK—<br>check low first creates the lead flags blanks<br>O Apporut © Code, no LLM Oum © Store or provider<br><!-- End of picture text -->
 
 _System design, chat ingestion · 5 stages, code first, LLM second_ 
 

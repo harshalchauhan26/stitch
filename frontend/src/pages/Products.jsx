@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
-import { Button, GlassPanel, SOFT } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import { Button, GlassPanel, tint } from '../components/ui.jsx';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
-import { ago, inr, label, toPaise, toRupees } from '../lib/format.js';
+import { ago, inr, label, plural, toPaise, toRupees } from '../lib/format.js';
 import { who } from '../lib/inbox.js';
 
-// a soft photo placeholder, the same tint for the same product
-const tint = (name = '') => SOFT[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % SOFT.length];
-const asked = (n) => (n ? `Asked about in ${n} chat${n === 1 ? '' : 's'} this month` : 'Not asked about this month');
+const asked = (n) => (n ? `Asked about in ${plural(n, 'chat')} this month` : 'Not asked about this month');
 
 function Photo({ p, className = '' }) {
   const [bg, fg] = tint(p.name);

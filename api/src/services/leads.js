@@ -213,7 +213,7 @@ export async function updateLead(scope, leadId, body = {}) {
     if (changes.some((c) => c.scope === 'client')) await client.save({ session });
     const next = { ...lead, fields, items };
     Object.assign(set, { fields, items }, gapCounts(gapsFor(next, client, rb)));
-    if (changes.every((c) => c.scope === 'item') && changes.length) type = changes.some((c) => c.field === 'item' && c.old === null) ? 'item.added' : changes.some((c) => c.field === 'item' && c.new === null) ? 'item.removed' : 'item.updated';
+    if (changes.every((c) => c.scope === 'item')) type = changes.some((c) => c.field === 'item' && c.old === null) ? 'item.added' : changes.some((c) => c.field === 'item' && c.new === null) ? 'item.removed' : 'item.updated';
     await commitWrite(session, scope, 'lead', lead, { $set: set }, {
       type, changes,
       source: oneOf(body.source, 'source', ['manual', 'chat', 'import', 'api']) ?? 'manual',

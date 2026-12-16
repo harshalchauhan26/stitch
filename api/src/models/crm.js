@@ -212,7 +212,7 @@ const ExtractionSchema = new Schema({
   raw_output: { type: String, default: null },            // the model's answer, kept only when a long chat gave nothing
 }, baseOptions('extractions'));
 ExtractionSchema.index({ tenant_id: 1, lead_id: 1, created_at: -1 });          // the lead drawer: runs for this lead
-ExtractionSchema.index({ tenant_id: 1, conversation_id: 1, created_at: -1 });  // the Chats page: runs on this chat
+ExtractionSchema.index({ tenant_id: 1, conversation_id: 1, created_at: -1 });  // the Inbox: runs on this chat
 
 export const Extraction = mongoose.model('Extraction', ExtractionSchema);
 

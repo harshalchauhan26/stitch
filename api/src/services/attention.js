@@ -4,7 +4,7 @@
 // same entry from several runs is shown once, and deciding it decides every copy.
 import { badRequest, notFound } from '../lib/errors.js';
 import { Client, Conversation, Extraction, Lead, Message } from '../models/index.js';
-import { editFor, holdsValue, readContext, validateOutput } from './extraction.js';
+import { editFor, fieldKey, holdsValue, readContext, validateOutput } from './extraction.js';
 import { getLead, updateLead } from './leads.js';
 import { loadBrandRules } from './rules.js';
 
@@ -99,8 +99,8 @@ export async function reprocessExceptions() {
       new_items: [],
       suggestions: todo.map((e) => ({ field: e.field, item: e.item, value: e.value, message: idxOf.get(String(e.message_id)), confidence: 0.6, evidence: e.evidence })),
     }, { ...ctx, client, lead, addItems: [] });
-    const pending = new Set(latest.suggestions.filter((s) => s.status === 'pending').map((s) => `${s.scope}|${s.field}|${s.item_id ?? ''}`));
-    const add = v.suggestions.filter((s) => !pending.has(`${s.scope}|${s.field}|${s.item_id ?? ''}`));
+    const pending = new Set(latest.suggestions.filter((s) => s.status === 'pending').map((s) => fieldKey(s.scope, s.field, s.item_id)));
+    const add = v.suggestions.filter((s) => !pending.has(fieldKey(s.scope, s.field, s.item_id)));
     latest.suggestions.push(...add);
     latest.exceptions.push(...v.exceptions.map((x) => ({ ...x, reprocessed: true })));
     latest.markModified('exceptions');

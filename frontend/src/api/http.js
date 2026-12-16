@@ -1,7 +1,7 @@
 // API client. In development Vite proxies /api to :4000.
 const KEY = 'stitch.token';
 export const getToken = () => localStorage.getItem(KEY);
-export const setToken = (t) => (t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY));
+const setToken = (t) => (t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY));
 
 const BASE = import.meta.env.VITE_API_URL || '/api';
 

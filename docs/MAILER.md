@@ -50,7 +50,7 @@ Until then everything works in dry run.
 
 ## For admins: the E-mails screen
 
-**E-mails** in the sidebar (admins only) lists the last 100 mails: when, to whom, the subject, which order or lead it is
+**E-mails** (admins only, opened from Settings → Notifications → **Open the e-mail log**) lists the last 100 mails: when, to whom, the subject, which order or lead it is
 about, and whether it is waiting, sent or failed.
 
 - Filter by status (All, Failed, Waiting, Sent) and by kind of mail. The filters are in the address, e.g. `/mail?status=failed`.
@@ -61,7 +61,7 @@ about, and whether it is waiting, sent or failed.
   failed mails.
 
 **Who can see it.** Only admins: the list shows every team member's address and the text of every order mail across all
-brands. The sidebar link is not drawn for anyone else, opening `/mail` by hand sends them back to Home, and the API
+brands. The button is not drawn for anyone else, opening `/mail` by hand sends them back to Home, and the API
 answers 403.
 
 The screen uses two endpoints, which can also be called directly:

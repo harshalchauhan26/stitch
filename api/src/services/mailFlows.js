@@ -9,12 +9,12 @@ const s = (session) => session ?? null;
 const who = (client) => client?.name || client?.phone_e164 || 'the customer';
 const show = (v) => (v === null || v === undefined || v === '' ? '(empty)' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 /** Amounts are stored in the smallest unit (paise for INR) */
-export function money(minor, currency = 'INR') {
+function money(minor, currency = 'INR') {
   try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format((minor ?? 0) / 100); }
   catch { return `${currency} ${(minor ?? 0) / 100}`; }
 }
 
-export async function teamRecipients(session, tenantId, brandId) {
+async function teamRecipients(session, tenantId, brandId) {
   const teams = await Team.find({ tenant_id: tenantId, brand_ids: brandId, active: true }).select('_id').session(s(session)).lean();
   let users = teams.length
     ? await User.find({ tenant_id: tenantId, active: true, 'memberships.team_id': { $in: teams.map((t) => t._id) } }).select('name email').session(s(session)).lean()
@@ -27,7 +27,7 @@ export async function teamRecipients(session, tenantId, brandId) {
  * Queues one mail per recipient; lines with null / false are dropped. A mail bug must never undo the change it announces,
  * so non-database errors are logged and skipped; database errors are rethrown for the transaction's retry logic.
  */
-export async function notifyTeam(session, { tenantId, brandId, brand, type, subject, lines, ref = {}, path = null }) {
+async function notifyTeam(session, { tenantId, brandId, brand, type, subject, lines, ref = {}, path = null }) {
   try {
     const to = await teamRecipients(session, tenantId, brandId);
     if (!to.length) return 0;

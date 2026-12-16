@@ -4,9 +4,8 @@
 // VERIFIED = the quote is in the chat and, for an amount, a number in it matches; anything else is SUSPECT.
 import { writeFileSync } from 'node:fs';
 import mongoose from 'mongoose';
-import { verify } from '../src/lib/auditVerify.js';
+import { norm, verify } from '../src/lib/auditVerify.js';
 import { firstLink } from '../src/lib/productMatch.js';
-import { norm } from '../src/lib/auditVerify.js';
 import { Brand, Conversation, Extraction, Lead, Message, Product, Client } from '../src/models/index.js';
 import { buildPrompt, fillable, liftProducts, parseJson, readNewItems, validateOutput } from '../src/services/extraction.js';
 import { complete } from '../src/services/llm.js';
@@ -48,7 +47,7 @@ for (const brand of brands) {
         const prompt = buildPrompt({ rb, fill, client, lead: empty, products: products.slice(0, 30), messages: msgs, today: new Date().toISOString().slice(0, 10) });
         const out = liftProducts(parseJson((await complete(prompt)).text));
         const ni = readNewItems(out, { products: new Map(products.map((p) => [p.sku, p])), msg: new Map(msgs.map((m) => [m.idx, m._id])) });
-        const virtual = { items: ni.items.map((i, n) => ({ _id: new mongoose.Types.ObjectId(), product: i.product, quantity: i.quantity, fields: {} })), fields: {}, stage: rb.pipeline.open[0] };
+        const virtual = { items: ni.items.map((i) => ({ _id: new mongoose.Types.ObjectId(), product: i.product, quantity: i.quantity, fields: {} })), fields: {}, stage: rb.pipeline.open[0] };
         const v = validateOutput(out, { rb, fill, client, lead: virtual, products: new Map(), msg: new Map(msgs.map((m) => [m.idx, m._id])), addItems: null });
         row.fresh = { products: ni.items.map((i) => i.product), kept: v.suggestions.length, refused: v.exceptions.map((e) => `${e.field}: ${e.code}`), checks: v.suggestions.map((s) => ({ field: s.field, confidence: s.confidence, ...verify(s, msgs) })) };
         for (const c of row.fresh.checks) { b.checked++; if (c.ok) b.verified++; if (c.confidence != null) { b.confSum += c.confidence; b.confN++; } }

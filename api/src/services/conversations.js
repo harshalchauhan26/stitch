@@ -24,12 +24,6 @@ export async function getConversation(scope, conversationId, session) {
 }
 
 /**
- * body: { whatsapp_account_id?, file_name, text, client_phone?, client_name? }
- * The brand comes from the WhatsApp account (found from the file when not given, see findAccount); the client from the number
- * in the file name, the sender label, or client_phone.
- * Uploading a longer export of the same chat appends only the new messages.
- */
-/**
  * Which of the brand numbers this user can see a chat export was on, from the file: a sender (or the file name) that is one
  * of the numbers, or a brand's name / a number's display name ("Noor Atelier: ..." in an export from the customer's phone);
  * with only one number, that one. Otherwise asks, listing the numbers ({ code: 'account_needed', accounts }).
@@ -49,6 +43,12 @@ async function findAccount(scope, text, fileName) {
   });
 }
 
+/**
+ * body: { whatsapp_account_id?, file_name, text, client_phone?, client_name? }
+ * The brand comes from the WhatsApp account (found from the file when not given, see findAccount); the client from the number
+ * in the file name, the sender label, or client_phone.
+ * Uploading a longer export of the same chat appends only the new messages.
+ */
 export async function uploadConversation(scope, body = {}) {
   const fileName = str(body.file_name, 'file_name', { max: 255 }) ?? 'chat.txt';
   const text = typeof body.text === 'string' ? body.text : '';
@@ -92,19 +92,21 @@ export async function uploadConversation(scope, body = {}) {
       fresh.push({ tenant_id: scope.tenantId, conversation_id: conv._id, idx: last + 1 + fresh.length, ts: localToDate(m.ts), sender: m.sender, role: m.role, text: m.text, media: m.media, msg_hash: h });
     }
     if (fresh.length) await Message.insertMany(fresh, { session });
-    const all = await Message.aggregate([
-      { $match: { conversation_id: conv._id } },
-      { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
-    ]).session(session);
-    const m = await Message.findOne({ conversation_id: conv._id }).sort({ idx: -1 }).select('text media role').session(session).lean();
-    await Conversation.updateOne({ _id: conv._id }, { $set: {
-      last_message: m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null,
-      message_count: all[0]?.n ?? 0, customer_message_count: all[0]?.c ?? 0, first_msg_at: all[0]?.first ?? null, last_msg_at: all[0]?.last ?? null, last_customer_msg_at: all[0]?.lastC ?? null,
-      ...(existing ? { file_name: fileName, content_hash: hash } : {}),
-    } }, { session });
+    await refreshCounts(conv._id, session, existing ? { file_name: fileName, content_hash: hash } : {});
     const openLeads = await Lead.find({ tenant_id: scope.tenantId, client_id: client._id, brand_id: account.brand_id, stage_type: 'open' }).select('lead_no stage').session(session).lean();
     return { id: conv._id, created: !existing, appended: existing ? fresh.length : 0, messages: fresh.length, warnings, suggested_leads: openLeads.map((l) => ({ id: l._id, lead_no: l.lead_no, stage: l.stage })) };
   });
+}
+
+/** The chat's message counts, first / last times and last message, from its messages (plus any extra fields to set) */
+export async function refreshCounts(conversationId, session = null, extra = {}) {
+  const [a] = await Message.aggregate([
+    { $match: { conversation_id: conversationId } },
+    { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
+  ]).session(session);
+  const m = await Message.findOne({ conversation_id: conversationId }).sort({ idx: -1 }).select('text media role').session(session).lean();
+  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null, last_customer_msg_at: a?.lastC ?? null,
+    last_message: m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null, ...extra } }, { session });
 }
 
 /** A person decides which lead(s) a chat is about; the system never guesses */

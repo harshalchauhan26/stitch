@@ -22,12 +22,14 @@ export function Pill({ tone, icon, children }) {
 }
 
 // soft background + dark text of the same hue, picked from the name so a person keeps their colour
-export const SOFT = [['#FBE3D6', '#8A3A17'], ['#E4ECF8', '#264B7A'], ['#DFF0E6', '#1F6B45'], ['#F7EBCB', '#6E4F0A'], ['#EEE4F6', '#5B3A7A'], ['#DDF1F0', '#1E5F5C']];
+const SOFT = [['#FBE3D6', '#8A3A17'], ['#E4ECF8', '#264B7A'], ['#DFF0E6', '#1F6B45'], ['#F7EBCB', '#6E4F0A'], ['#EEE4F6', '#5B3A7A'], ['#DDF1F0', '#1E5F5C']];
+/** [background, text] colours from a name: the same name always gets the same pair (avatars, product photo placeholders). */
+export const tint = (name = '') => SOFT[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % SOFT.length];
 /** Two letters from a name; never digits (a customer with no name shows a country code or a person icon instead). */
-export const initials = (s = '') => s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+const initials = (s = '') => s.split(/\s+/).filter((w) => /[a-z]/i.test(w)).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 /** label overrides the initials, e.g. a country code for a customer with no name; "Customer" alone gets a person icon. */
 export function Avatar({ name = '', label, size = 36 }) {
-  const [bg, fg] = SOFT[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % SOFT.length];
+  const [bg, fg] = tint(name);
   return <span className="avt" style={{ width: size, height: size, fontSize: Math.round(size * 0.36), background: bg, color: fg }} aria-hidden="true">{label || (/^Customer( ·|$)/.test(name) ? <Icon name="person" /> : initials(name)) || <Icon name="person" />}</span>;
 }
 

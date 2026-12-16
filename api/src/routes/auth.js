@@ -11,7 +11,7 @@ export async function requireAuth(req, _res, next) {
   const claims = verifyToken(token);
   if (!claims) throw new HttpError(401, 'Please sign in');
   const user = await User.findOne({ _id: claims.sub, active: true });
-  if (!user) throw new HttpError(401, 'Please sign in');
+  if (!user || !(await Tenant.exists({ _id: user.tenant_id, active: true }))) throw new HttpError(401, 'Please sign in');   // like login: a closed company's tokens stop working
   req.scope = await loadScope(user);
   next();
 }

@@ -3,10 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import { Button, FieldRow, GlassPanel } from '../components/ui.jsx';
 import { readExport } from '../components/ChatTools.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { showSugg } from '../lib/inbox.js';
-import { phone } from '../lib/format.js';
+import { phone, plural } from '../lib/format.js';
 
 // Suggestions that fill an input on the form; the rest are kept in the "From the chat" list and saved with the lead
 const CLIENT_KEY = { client_name: 'name', email: 'email', city: 'city', customer_type: 'customer_type' };
@@ -53,7 +53,7 @@ export default function AddLead() {
       const r = await api.readChat({ brand_id: brandId, text });
       setRead(r); setDecided({});
       setClient((c) => ({ ...c, phone: c.phone || phone(r.customer.phone ?? '') || '', name: c.name || r.customer.name || '' }));
-      say(r.suggestions.length ? `Stitch found ${r.suggestions.length} detail${r.suggestions.length === 1 ? '' : 's'}: check them on the right` : 'Nothing to fill in from this chat');
+      say(r.suggestions.length ? `Stitch found ${plural(r.suggestions.length, 'detail')}: check them on the right` : 'Nothing to fill in from this chat');
     } catch (e) { setError(e.message); } finally { setReading(false); }
   };
   const upload = async (f) => {

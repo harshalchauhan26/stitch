@@ -6,6 +6,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/err
 import { parseFieldValue } from '../lib/fields.js';
 import { id, ids, int, isoDate, isoWeek, localToDate, oneOf, str } from '../lib/validate.js';
 import { Brand, Client, Customisation, Dispatch, Order, User } from '../models/index.js';
+import { writeEvent } from './events.js';
 import { blockersForMove } from './gaps.js';
 import { mailCustomisation, mailDispatch, mailOrderClosed } from './mailFlows.js';
 import { getOrder, syncOrder } from './orders.js';
@@ -73,7 +74,6 @@ export async function createVersion(scope, orderId, itemId, body = {}) {
     }], { session });
     if (needsApproval && !approver) {
       // waits for a pod lead; the current version stays in force
-      const { writeEvent } = await import('./events.js');
       await writeEvent(session, scope, 'order', order, { type: 'customisation.proposed', item_id: item._id, changes: changed, reason, data: { customisation_id: doc._id, kind, version: doc.version } });
       await mailCustomisation(session, { order, item, doc, what: 'proposed', changes: changed, reason, by: scope.user });
       return { customisation: doc, pending_approval: true };
@@ -209,8 +209,12 @@ export async function updateDispatch(scope, dispatchId, body = {}) {
     }
     if (body.status !== undefined) {
       const status = oneOf(body.status, 'status', DISPATCH_STATUSES, { required: true });
-      if (status !== d.status) { changes.push({ field: 'dispatch.status', scope: 'dispatch', old: d.status, new: status }); d.status = status; }
-      if (status === 'delivered' && !d.delivered_at) d.delivered_at = body.delivered_at ? new Date(isoDate(body.delivered_at, 'delivered_at')) : new Date();
+      const was = d.status;
+      if (status !== was) { changes.push({ field: 'dispatch.status', scope: 'dispatch', old: was, new: status }); d.status = status; }
+      if (status === 'delivered' && !d.delivered_at) {
+        d.delivered_at = body.delivered_at ? new Date(isoDate(body.delivered_at, 'delivered_at')) : new Date();
+        if (was === 'delivered') changes.push({ field: 'dispatch.delivered_at', scope: 'dispatch', old: null, new: d.delivered_at });   // the date alone is the change, so it is saved
+      }
     }
     if (body.delivery_proof_url !== undefined) d.delivery_proof_url = str(body.delivery_proof_url, 'delivery_proof_url', { max: 1000 });
     if (body.tracking_shared === true && !d.tracking_shared_at) { d.tracking_shared_at = new Date(); changes.push({ field: 'dispatch.tracking_shared', scope: 'dispatch', old: null, new: 'Yes' }); }

@@ -16,7 +16,7 @@ const { ObjectId } = mongoose.Types;
 // copied into dedicated places on the order rather than order.fields
 const MOVED = ['event_date', 'promised_ship_date', 'delivery_deadline', 'delivery_address', 'quote_amount', 'discount', 'shipping_cost', 'duty_estimate'];
 
-export function orderCreatedPayload({ order, brand, client, owner, team, leadNo }) {
+function orderCreatedPayload({ order, brand, client, owner, team, leadNo }) {
   return {
     event: 'order.created',
     occurred_at: new Date().toISOString(),

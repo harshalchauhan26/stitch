@@ -10,6 +10,7 @@ import { loadBrandRules } from './rules.js';
 import { verify } from '../lib/auditVerify.js';
 import { alertAdmins, resolveAlerts } from './alerts.js';
 import { chatSettings } from './chatSettings.js';
+import { refreshCounts } from './conversations.js';
 import { loadScope } from './scope.js';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -19,7 +20,7 @@ const e164 = (v) => (digits(v) ? `+${digits(v)}` : null);
 // ---------------------------------------------------------------- reading one WhatsApp message
 
 // A WhatsApp message -> { text, media }, or null for reactions, system notices and unsupported types. Media is not downloaded.
-export function readContent(m) {
+function readContent(m) {
   switch (m?.type) {
     case 'text': return { text: m.text?.body ?? '', media: null };
     case 'image': case 'video': case 'document': case 'sticker':
@@ -205,20 +206,10 @@ async function renumber(conversationId) {
   await Message.bulkWrite(moves.map((m) => ({ updateOne: { filter: { _id: m._id }, update: { $set: { idx: m.to } } } })));
 }
 
-async function refreshCounts(conversationId) {
-  const [a] = await Message.aggregate([
-    { $match: { conversation_id: conversationId } },
-    { $group: { _id: null, n: { $sum: 1 }, c: { $sum: { $cond: [{ $eq: ['$role', 'customer'] }, 1, 0] } }, first: { $min: '$ts' }, last: { $max: '$ts' }, lastC: { $max: { $cond: [{ $eq: ['$role', 'customer'] }, '$ts', null] } } } },
-  ]);
-  const m = await Message.findOne({ conversation_id: conversationId }).sort({ idx: -1 }).select('text media role').lean();
-  await Conversation.updateOne({ _id: conversationId }, { $set: { message_count: a?.n ?? 0, customer_message_count: a?.c ?? 0, first_msg_at: a?.first ?? null, last_msg_at: a?.last ?? null, last_customer_msg_at: a?.lastC ?? null,
-    last_message: m ? { text: m.text ?? null, media: m.media ?? null, role: m.role } : null } });
-}
-
 const pushConv = (summary, conv) => { const id = String(conv._id); if (!summary.conversations.includes(id)) summary.conversations.push(id); };
 
 /** One stored webhook call -> messages. Returns { status, tenant_id, summary } for its wa_inbound row. */
-export async function processPayload(payload, placeOn = null) {
+async function processPayload(payload, placeOn = null) {
   const { messages, ignored } = typeof payload?.event === 'string' ? flattenPayPerWA(payload) : flatten(payload);   // PayPerWA's calls have an event name, Meta's do not
   const summary = { stored: 0, repeats: 0, ignored, unmatched_numbers: [], unmatched_channels: [], conversations: [] };
   if (!messages.length) return { status: 'processed', tenant_id: null, summary };
@@ -411,7 +402,6 @@ export async function fillCustomerTimes() {
   return times.length;
 }
 
-const ROUND = readRound;
 // open entries today's code reads differently (unmapped words now go to their field; "I am in Delhi today" is not a city)
 const REREAD_CODES = ['unmapped', 'visit_location'];
 const RANK = ['unmeasured', 'stale', 'truncated', 'review', 'exceptions', 'old_model'];   // the order backfillReason checks in
@@ -422,7 +412,7 @@ export const backfillProgress = { round: null, phase: 'waiting', sweep: false, r
  * on the AI quality review list or with open entries today's code reads differently (both only while the latest read was not
  * of the whole chat: one that was already used today's code), or another model than today's. A re-read never overwrites: a
  * changed value waits for a person as "was X". review: Set(conversation id); open: the chat's open entries (all its reads) */
-export function backfillReason(conv, ex, { review = new Set(), open = [], model = primaryModel() } = {}) {
+function backfillReason(conv, ex, { review = new Set(), open = [], model = primaryModel() } = {}) {
   if (!ex) return null;                                                            // never read: the sweep reads it
   if (ex.stats?.dropped == null) return 'unmeasured';
   if (conv.last_customer_msg_at && conv.last_customer_msg_at > ex.created_at && !(conv.ai_read_at > conv.last_customer_msg_at)) return 'stale';
@@ -440,7 +430,7 @@ export function backfillReason(conv, ex, { review = new Set(), open = [], model 
  * carry backfill_round). Progress in backfillProgress, and logged every 10 chats. READ_BACKFILL=off turns it off.
  */
 export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_MS ?? 5_000), tenantId = null } = {}) {
-  const fresh = { round: ROUND(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
+  const fresh = { round: readRound(), candidates: 0, read: 0, skipped: 0, failed: 0, stopped: null, reasons: {} };
   if (process.env.READ_BACKFILL === 'off' || process.env.AUTO_READ === 'off' || !llmReady()) {
     return Object.assign(backfillProgress, fresh, { phase: 'off', stopped: !llmReady() ? 'no AI key' : 'READ_BACKFILL or AUTO_READ is off', finished_at: new Date() });
   }
@@ -455,11 +445,11 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
       for (const r of q?.review ?? []) review.add(String(r.conversation_id));
     }
     const todo = [];
-    for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: ROUND() } }).lean()) {
+    for await (const conv of Conversation.find({ ...(tenantId ? { tenant_id: tenantId } : {}), status: { $ne: 'archived' }, customer_message_count: { $gt: 0 }, backfill_round: { $ne: readRound() } }).lean()) {
       out.checked++;
       const runs = await Extraction.find({ tenant_id: conv.tenant_id, conversation_id: conv._id }).sort({ created_at: -1 }).select('created_at stats exceptions model').lean();
       const why = backfillReason(conv, runs[0], { review, open: openEntries(runs) });
-      if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
+      if (why) todo.push({ conv, why }); else await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: readRound() } });
     }
     todo.sort((a, b) => RANK.indexOf(a.why) - RANK.indexOf(b.why));
     Object.assign(out, { candidates: todo.length, phase: 'reading' });
@@ -471,10 +461,10 @@ export async function backfillReads({ gapMs = Number(process.env.AUTO_READ_GAP_M
       const linked = (conv.lead_links ?? []).map((l) => l.lead_id);
       const open = await Lead.findOne({ tenant_id: conv.tenant_id, brand_id: conv.brand_id, stage_type: 'open', $or: [{ _id: { $in: linked } }, { client_id: conv.client_id }] }).sort({ updated_at: -1 }).select('_id').lean();
       const admin = await User.findOne({ tenant_id: conv.tenant_id, role: 'admin', active: true }).sort({ created_at: 1 });
-      if (!open || !admin) { out.skipped++; await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } }); continue; }
+      if (!open || !admin) { out.skipped++; await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: readRound() } }); continue; }
       try {
         await extractFromChat(await loadScope(admin), conv._id, { lead_id: String(open._id) }, { full: true });
-        await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: ROUND() } });
+        await Conversation.updateOne({ _id: conv._id }, { $set: { backfill_round: readRound() } });
         out.read++; out.reasons[why] = (out.reasons[why] ?? 0) + 1;
       } catch (e) {
         out.failed++; console.error('read backfill:', String(conv._id), e?.message ?? e);
@@ -522,8 +512,7 @@ export function checkCaller({ rawBody, signature, key }, env = process.env) {
   const secret = env.WA_APP_SECRET, urlKey = env.WA_WEBHOOK_KEY;
   if (!secret && !urlKey) return 'not_configured';
   if (secret && signature) {
-    const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody ?? Buffer.alloc(0)).digest('hex')}`;
-    if (safeEqual(signature, expected)) return null;
+    if (signatureOk(rawBody, signature, secret)) return null;
   }
   if (urlKey && key && safeEqual(key, urlKey)) return null;
   return 'bad_signature';

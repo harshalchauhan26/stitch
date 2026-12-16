@@ -166,6 +166,18 @@ describe('Loop product feed', () => {
         'the key goes only to Loop');
     } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; delete process.env.LOOP_NA; setShopify(async () => shop); }
   });
+
+  test('without the store address from Loop, a product keeps its handle but gets no made-up link', async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '',
+      json: async () => ({ shop: null, currency: null, hasMore: false, products: [{ productId: '21', title: 'Rose Kurta', handle: 'rose-kurta', variants: [] }] }) });
+    setShopify(null);
+    process.env.LOOP_API_KEY = 'test-key'; process.env.LOOP_NA = 'rohit-bal';
+    try {
+      const [a] = await listActiveProducts({ code: 'NA', name: 'Noor Atelier' });
+      assert.deepEqual([a.handle, a.url], ['rose-kurta', null]);
+    } finally { globalThis.fetch = real; delete process.env.LOOP_API_KEY; delete process.env.LOOP_NA; setShopify(async () => shop); }
+  });
 });
 
 describe('picking a brand\'s Loop brand in the app', () => {

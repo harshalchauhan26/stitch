@@ -28,7 +28,7 @@ async function loop(path) {
   return res.json();
 }
 
-const codeOf = (brand) => String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+export const codeOf = (brand) => String(brand.code).toUpperCase().replace(/[^A-Z0-9]/g, '_');
 /** brand -> its Loop brandId, or null when this brand does not use Loop */
 export const loopBrand = (brand) => (process.env.LOOP_API_KEY?.trim() && (brand.loop_brand || process.env[`LOOP_${codeOf(brand)}`]?.trim())) || null;
 /** Loop's brands, for the picker: [{ id, name }]; null without LOOP_API_KEY */
@@ -68,7 +68,7 @@ async function fromLoop(loopId) {
   const handles = out.some((p) => !p.handle) ? await publicHandles(shop) : new Map();
   for (const p of out) {
     p.handle ??= handles.get(p.id.split('/').pop()) ?? null;
-    if (p.handle && !p.url) p.url = `https://${shop}/products/${p.handle}`;          // Shopify sends it on to the store's own address
+    if (p.handle && !p.url && shop) p.url = `https://${shop}/products/${p.handle}`;          // Shopify sends it on to the store's own address
   }
   return out;
 }

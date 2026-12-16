@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { Notification, Outbox, User, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 
-export const RETRY_MINUTES = [1, 5, 30, 120, 360];          // waits after failed attempts 1..5
+const RETRY_MINUTES = [1, 5, 30, 120, 360];          // waits after failed attempts 1..5
 export const MAX_ATTEMPTS = RETRY_MINUTES.length + 1;      // the 6th failure marks the event failed
 const TIMEOUT_MS = 10_000;
 const LOCK_MS = 2 * 60_000;
@@ -11,7 +11,7 @@ const LOCK_MS = 2 * 60_000;
 export const sign = (secret, timestamp, body) => `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
 
 /** Client phone, email and addresses go out only if the endpoint has include_pii */
-export function forEndpoint(payload, endpoint) {
+function forEndpoint(payload, endpoint) {
   if (endpoint.include_pii || !payload.client) return payload;
   const { phone, email, delivery_address, ...client } = payload.client;
   return { ...payload, client };

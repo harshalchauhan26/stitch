@@ -1,6 +1,9 @@
 // Normalised keys for duplicate checks and phone numbers in E.164.
 import { badRequest } from './errors.js';
 
+/** Text to match literally inside a RegExp: "a.b (c)" -> "a\.b \(c\)" */
+export const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** "The Noor Atelier Pvt. Ltd." -> "noor atelier" */
 export function brandNameKey(name) {
   return String(name || '').toLowerCase()

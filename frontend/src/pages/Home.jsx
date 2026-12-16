@@ -2,14 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader.jsx';
 import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
-import { greeting, inr, phone, plural, productName, readable } from '../lib/format.js';
+import { MON, greeting, inr, parseDay, phone, plural, productName, readable } from '../lib/format.js';
 import { ask, openWhatsApp, who } from '../lib/inbox.js';
 
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const day = (iso) => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
 
 const TILES = [
   ['reply', 'Waiting for a reply', 'Open inbox', '/chats?show=reply'],
@@ -91,7 +89,7 @@ export default function Home() {
           <div className="ph-h"><h2>Due this week</h2></div>
           <div className="home-list">
           {d.due.map((x, i) => {
-            const dt = day(x.date); const [tone, text] = STATE[x.state];
+            const dt = parseDay(x.date); const [tone, text] = STATE[x.state];
             return (
               <Link key={i} className="due" to={x.link}>
                 <span className="due-d"><small>{MON[dt.getMonth()].toUpperCase()}</small><b>{dt.getDate()}</b></span>

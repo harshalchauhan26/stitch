@@ -3,9 +3,6 @@ dist/
 .env
 *.env
 !.env.example
-*.db
-*.db-wal
-*.db-shm
 *.log
 # local MongoDB for the api (npm run mongo:dev)
 api/.mongo-data/

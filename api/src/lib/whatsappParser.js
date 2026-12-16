@@ -23,7 +23,7 @@ export const looksLikePhone = (label) => PHONE_LABEL.test(String(label || '').tr
 
 export function parseWhatsApp(rawText, { staffNames = [], defaultDateOrder = 'DMY' } = {}) {
   const lines = clean(String(rawText || '')).split(/\r?\n/);
-  const entries = []; // { m (regex match groups), rest, cont[] }
+  const entries = []; // { g (regex match groups), rest, cont[] }
   let current = null;
   for (const line of lines) {
     const m = line.match(IOS) || line.match(AND);

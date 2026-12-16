@@ -3,14 +3,15 @@ import { CORE_FIELDS, GATE_FIELDS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { ORDER_STAGES } from '../lib/constants.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
+import { esc } from '../lib/normalise.js';
 import { bool, int, oneOf, str } from '../lib/validate.js';
 import { AuditLog, Brand, FieldDef, Lead, RequiredRule } from '../models/index.js';
 import { commitWrite } from './events.js';
 import { pipelineOf, validatePipeline } from './pipeline.js';
 import { actorFor } from './scope.js';
 
-const LEVEL_RANK = { optional: 0, needed: 1, blocking: 2 };
-export const CUSTOM_TYPES = ['text', 'longtext', 'number', 'currency', 'date', 'select', 'bool', 'url'];
+export const LEVEL_RANK = { optional: 0, needed: 1, blocking: 2 };
+const CUSTOM_TYPES = ['text', 'longtext', 'number', 'currency', 'date', 'select', 'bool', 'url'];
 export const CUSTOM_LEVELS = ['optional', 'needed'];        // custom fields never block a stage
 
 async function brandOr404(scope, brandId, session) {
@@ -163,7 +164,7 @@ export async function createCustomField(scope, brandId, body = {}) {
     const brand = await brandOr404(scope, brandId, session);
     const p = pipelineOf(brand);
     const stage = body.stage ? oneOf(body.stage, 'Stage', p.open, { required: true }) : p.open[0];
-    if (await FieldDef.exists({ tenant_id: scope.tenantId, brand_id: brand._id, label: new RegExp(`^${shape.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).session(session)) {
+    if (await FieldDef.exists({ tenant_id: scope.tenantId, brand_id: brand._id, label: new RegExp(`^${esc(shape.label)}$`, 'i') }).session(session)) {
       throw conflict(`${brand.name} already has a field called "${shape.label}"`, { code: 'duplicate_field' });
     }
     let key = slug(shape.label);

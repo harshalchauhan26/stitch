@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { todayIso } from '../src/lib/validate.js';
+import { Dispatch } from '../src/models/index.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o, order;
@@ -107,6 +108,10 @@ describe('dispatches and the weekly view', () => {
     ok(await t.api('PATCH', `/dispatches/${dispatch.id}`, { status: 'delivered' }, o.tokens.priya));
     await reload();
     assert.equal(order.stage, 'Delivered');
+    // a shipment marked delivered without a date (older data) gets one, and it is saved
+    await Dispatch.updateOne({ _id: dispatch.id }, { $set: { delivered_at: null } });
+    ok(await t.api('PATCH', `/dispatches/${dispatch.id}`, { status: 'delivered', delivered_at: '2026-12-10' }, o.tokens.priya));
+    assert.equal((await Dispatch.findById(dispatch.id).lean()).delivered_at?.toISOString(), '2026-12-10T00:00:00.000Z');
   });
 
   test('the weekly view counts shipments per brand and lists late ones and every correction', async () => {

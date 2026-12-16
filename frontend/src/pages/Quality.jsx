@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { GlassPanel } from '../components/ui.jsx';
 import { useApp } from '../context/AppContext.jsx';
-import { ago, fullDate } from '../lib/format.js';
+import { ago, fullDate, inr } from '../lib/format.js';
 import Icon from '../lib/Icon.jsx';
 
 // the audit's pass flags, in plain words
@@ -39,8 +39,8 @@ const COLS = [
 const KINDS = { wrong_field: 'Wrong field', derived: 'Worked out', staff_text: 'Staff text', ai_summary: 'AI summary', other_line: 'Another line', reference_number: 'Tracking number', visit_location: 'Visit city' };
 // what the newest read of the chat says about the accepted value
 const NOW = { confirmed: ['grn', 'Same value'], changed: ['amb', 'New value'], flagged: ['red', 'Flagged'], not_found: ['red', 'Not in the chat'], not_reread: ['', 'Not re-read yet'] };
-const valueOf = (r) => (r.type === 'currency' ? `₹${(Number(r.value) / 100).toLocaleString('en-IN')}` : typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value));
-const shown = (v) => (v === null || v === undefined ? '—' : v);
+const valueOf = (r) => (r.type === 'currency' ? inr(r.value) : typeof r.value === 'object' ? JSON.stringify(r.value) : String(r.value));
+const shown = (v) => v ?? '—';
 
 function Table({ rows, name }) {
   const grid = `1.2fr repeat(${COLS.length}, minmax(70px, 1fr))`;

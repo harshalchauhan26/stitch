@@ -21,6 +21,7 @@ export const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No respon
 export const ISSUE_TYPES = ['size', 'design', 'fabric', 'colour', 'measurement', 'payment', 'delivery', 'other'];
 export const EVENT_SOURCES = ['manual', 'chat', 'system', 'import', 'api'];
 
+export const CURRENCIES = ['INR', 'USD', 'GBP', 'AED', 'EUR'];
 export const PAYMENT_KINDS = ['advance', 'balance', 'extra', 'refund'];
 export const PAYMENT_STATUSES = ['pending', 'link_sent', 'received', 'failed', 'cancelled', 'refunded'];
 export const PAYMENT_MODES = ['UPI', 'Card', 'Bank transfer', 'Shopify checkout', 'Cash'];

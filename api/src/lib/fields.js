@@ -65,7 +65,8 @@ export function parseFieldValue(def, input) {
   }
 }
 
-const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+export const byId = (xs) => new Map(xs.map((x) => [String(x._id), x]));
+export const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 /** Reads a field's value from the record it lives on. ctx: { client, lead, item, order } */
 export function valueOf(def, ctx) {

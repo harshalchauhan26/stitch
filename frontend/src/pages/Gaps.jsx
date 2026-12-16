@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import { BrandSwitch } from '../components/PageHeader.jsx';
 import { Avatar, GlassPanel } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { dueText, phone } from '../lib/format.js';
 import { BRAND_SIDE, openWhatsApp, who } from '../lib/inbox.js';

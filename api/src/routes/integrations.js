@@ -2,11 +2,13 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
-import { bool, id, int, str } from '../lib/validate.js';
+import { esc } from '../lib/normalise.js';
+import { bool, id, int, isoDate, localToDate, str } from '../lib/validate.js';
 import { ApiKey, Brand, Client, Conversation, Extraction, FieldDef, MailOutbox, Notification, Outbox, Product, User, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { syncProducts } from '../services/productSync.js';
 import { loopBrands } from '../services/shopify.js';
-import { pingEndpoint } from '../services/webhooks.js';
+import { kickMail } from '../services/mail.js';
+import { kickWebhooks, pingEndpoint } from '../services/webhooks.js';
 import { requireBrand, requireRole } from '../services/scope.js';
 import { hashKey } from './gms.js';
 
@@ -30,9 +32,8 @@ integrationsRouter.post('/api-keys', async (req, res) => {
   const name = str(req.body?.name, 'Name', { required: true, max: 80 });
   const brandIds = [...new Set((Array.isArray(req.body?.brand_ids) ? req.body.brand_ids : []).map((b) => String(id(b, 'brand'))))];
   if (brandIds.length && (await Brand.countDocuments({ _id: { $in: brandIds }, tenant_id: req.scope.tenantId })) !== brandIds.length) throw badRequest('One of the brands is not yours');
-  const on = str(req.body?.expires_on, 'Expiry date', { max: 10 });
-  if (on && !/^\d{4}-\d{2}-\d{2}$/.test(on)) throw badRequest('Expiry date must look like 2027-06-30');
-  const expires = on ? new Date(`${on}T23:59:59+05:30`) : null;               // the end of that day, India time
+  const on = isoDate(req.body?.expires_on, 'Expiry date');
+  const expires = on ? localToDate(`${on}T23:59:59`) : null;               // the end of that day, business time
   if (expires && expires <= new Date()) throw badRequest('The expiry date has already passed');
   const key = `stk_${crypto.randomBytes(24).toString('base64url')}`;
   const k = await ApiKey.create({ tenant_id: req.scope.tenantId, name, hash: hashKey(key), hint: key.slice(-4), brand_ids: brandIds, expires_at: expires, created_by: req.scope.user._id });
@@ -75,7 +76,7 @@ integrationsRouter.get('/products', async (req, res) => {
   if (req.query.brand) { const b = id(req.query.brand, 'brand'); requireBrand(req.scope, b); filter.brand_id = b; }
   if (req.query.active !== 'all') filter.active = true;
   const q = str(req.query.q, 'q', { max: 100 });
-  if (q) { const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); filter.$or = [{ name: rx }, { sku: rx }]; }
+  if (q) { const rx = new RegExp(esc(q), 'i'); filter.$or = [{ name: rx }, { sku: rx }]; }
   // products customers asked about this month first (most chats first), then the rest A to Z; 500 at most
   const asked = await askedThisMonth(req.scope.tenantId);
   const top = asked.size ? await Product.find({ ...filter, _id: { $in: [...asked.keys()].filter((k) => /^[a-f0-9]{24}$/.test(k)) } }).lean() : [];
@@ -144,14 +145,14 @@ integrationsRouter.patch('/products/:id', async (req, res) => {
   res.json(productDto(p));
 });
 
-// Pull the brand's Shopify products into the catalogue. 503 shopify_not_connected until
-// SHOPIFY_<CODE>_DOMAIN and SHOPIFY_<CODE>_TOKEN are set.
 // Loop's brand list for the Products page picker; brands: null when LOOP_API_KEY is not set
 integrationsRouter.get('/loop/brands', async (req, res) => {
   requireRole(req.scope, 'admin');
   res.json({ brands: await loopBrands() });
 });
 
+// Pull the brand's Shopify products into the catalogue. 503 shopify_not_connected until
+// SHOPIFY_<CODE>_DOMAIN and SHOPIFY_<CODE>_TOKEN are set (or a Loop brand is picked).
 integrationsRouter.post('/brands/:id/products/sync', async (req, res) => {
   requireRole(req.scope, 'admin', 'pod_lead');
   res.json(await syncProducts(req.scope, id(req.params.id)));
@@ -226,7 +227,6 @@ integrationsRouter.post('/outbox/:id/redeliver', async (req, res) => {
   const o = await Outbox.findOneAndUpdate({ _id: id(req.params.id), tenant_id: req.scope.tenantId, status: { $in: ['failed', 'done'] } },
     { $set: { status: 'pending', attempts: 0, next_attempt_at: new Date(), last_error: null, redeliver_from: new Date() } }, { returnDocument: 'after' }).lean();
   if (!o) throw notFound('Failed or delivered event');
-  const { kickWebhooks } = await import('../services/webhooks.js');
   kickWebhooks();
   res.json({ id: o._id, status: o.status });
 });
@@ -248,7 +248,6 @@ integrationsRouter.post('/mail/:id/retry', async (req, res) => {
   const m = await MailOutbox.findOneAndUpdate({ _id: id(req.params.id), tenant_id: req.scope.tenantId, status: 'failed' },
     { $set: { status: 'pending', attempts: 0, next_attempt_at: new Date(), last_error: null } }, { returnDocument: 'after' }).lean();
   if (!m) throw notFound('Failed e-mail');
-  const { kickMail } = await import('../services/mail.js');
   kickMail();
   res.json({ id: m._id, status: m.status });
 });

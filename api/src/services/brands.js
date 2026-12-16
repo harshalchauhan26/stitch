@@ -1,10 +1,12 @@
 // Brand onboarding with duplicate checks
 import { GATE_FIELDS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
+import { CURRENCIES } from '../lib/constants.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { brandNameKey, editDistance, instagramKey, requirePhone, websiteKey } from '../lib/normalise.js';
 import { str, oneOf, ids, bool, int } from '../lib/validate.js';
 import { Brand, BrandTemplate, RequiredRule, Team, User, WhatsappAccount } from '../models/index.js';
+import { LEVEL_RANK } from './brandConfig.js';
 import { mapByPosition, pipelineOf, validatePipeline } from './pipeline.js';
 
 const SIMILAR_DISTANCE = 2;
@@ -68,8 +70,6 @@ export async function checkBrand(tenantId, input, excludeId = null) {
   return { conflicts, similar };
 }
 
-const LEVEL_RANK = { optional: 0, needed: 1, blocking: 2 };
-
 /**
  * Copies the template's rules onto the brand. The six gate fields are locked (spec §5.5).
  * With a custom pipeline, each lead rule lands on the stage at the same relative position (the payment gate stays on the
@@ -124,7 +124,7 @@ export async function createBrand(scope, body) {
       template_key: template.key, category: template.category, lead_pipeline: pipeline.stages,
       contact: { email: str(body.contact?.email, 'Contact email', { max: 200 }), phone: str(body.contact?.phone, 'Contact phone', { max: 40 }) },
       defaults: {
-        currency: oneOf(body.defaults?.currency, 'Currency', ['INR', 'USD', 'GBP', 'AED', 'EUR']) ?? 'INR',
+        currency: oneOf(body.defaults?.currency, 'Currency', CURRENCIES) ?? 'INR',
         production_days: int(body.defaults?.production_days, 'Production days', { min: 0, max: 365 }),
         transit_days: int(body.defaults?.transit_days, 'Transit days', { min: 0, max: 120 }),
         won_requires_payment_received: bool(body.defaults?.won_requires_payment_received, 'won_requires_payment_received') ?? false,
@@ -164,7 +164,7 @@ export async function updateBrand(scope, brandId, body) {
   }
   if (body.defaults) {
     const d = body.defaults;
-    if (d.currency !== undefined) brand.defaults.currency = oneOf(d.currency, 'Currency', ['INR', 'USD', 'GBP', 'AED', 'EUR'], { required: true });
+    if (d.currency !== undefined) brand.defaults.currency = oneOf(d.currency, 'Currency', CURRENCIES, { required: true });
     if (d.production_days !== undefined) brand.defaults.production_days = int(d.production_days, 'Production days', { min: 0, max: 365 });
     if (d.transit_days !== undefined) brand.defaults.transit_days = int(d.transit_days, 'Transit days', { min: 0, max: 120 });
     if (d.won_requires_payment_received !== undefined) brand.defaults.won_requires_payment_received = bool(d.won_requires_payment_received, 'won_requires_payment_received');

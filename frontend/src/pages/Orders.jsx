@@ -5,7 +5,7 @@ import Icon from '../lib/Icon.jsx';
 import OrderDrawer, { ORDER_STAGES } from '../components/OrderDrawer.jsx';
 import { BrandSwitch } from '../components/PageHeader.jsx';
 import { Button, GlassPanel, Pill } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { daysTo, dueText, orderNo as num, productName } from '../lib/format.js';
 import { who } from '../lib/inbox.js';
@@ -133,7 +133,7 @@ export default function Orders() {
       )}
       {tab === 'list' && rows?.length > 0 && table(visible, 'No orders here.')}
       {tab === 'week' && rows?.length > 0 && table(week, 'Nothing is due in the next 7 days.')}
-      {id && <OrderDrawer id={id} onClose={() => nav('/orders')} onChanged={() => { load(); }} />}
+      {id && <OrderDrawer id={id} onClose={() => nav('/orders')} onChanged={load} />}
     </div>
   );
 }

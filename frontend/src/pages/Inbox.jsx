@@ -7,17 +7,16 @@ import { BrandSwitch } from '../components/PageHeader.jsx';
 import DateFilter, { NO_DATES, inRange } from '../components/DateFilter.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill, Skeleton } from '../components/ui.jsx';
 import { loadPages } from '../lib/pages.js';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, fullDate, label as keyLabel, phone, plural, productName, readable } from '../lib/format.js';
-import { BRAND_SIDE, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
+import { BRAND_SIDE, ITEM_TYPE, LOST_REASONS, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
 
 // Inbox: chat list | conversation | the lead's order panel. Chat details Stitch picked up wait in the panel until someone
 // adds or skips them; every add or skip can be undone for 5 seconds.
 
-// ---------------------------------------------------------------- values and "Ask" templates
-const ITEM_TYPE = { unit_price: 'currency', quantity: 'number' };
+// ---------------------------------------------------------------- values
 const CUSTOMER_LEAD = ['country', 'event_date', 'delivery_deadline', 'delivery_address'];
 const HIDDEN = ['currency'];
 // ---------------------------------------------------------------- the order panel's rows
@@ -156,7 +155,6 @@ function ReadChat({ convId, client, onRead, again, leadId }) {
 }
 
 // ---------------------------------------------------------------- order panel
-const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No response', 'Other'];
 
 function OrderPanel({ conv, client, lead, run, setRun, reloadLead, onRead, onChanged, onAsk }) {
   const { say } = useApp();
@@ -432,7 +430,7 @@ export default function Inbox() {
         {show && <div style={{ padding: '0 16px 6px' }}><button type="button" className="chip blu" onClick={() => setParams({})} aria-label={`Stop showing only: ${SHOW[show].label}`}>{SHOW[show].label}<Icon name="x" small /></button></div>}
         <div className="ib-rows">
           {!rows && <Skeleton rows={8} avatar />}
-          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term || dates.range || brand !== 'ALL' ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Chats.'}</span>}
+          {rows && list.length === 0 && <span className="mut" style={{ padding: 12 }}>{term || dates.range || brand !== 'ALL' ? 'No chat matches.' : tab === 'needs' ? 'Nothing needs you right now.' : 'No chats yet. Upload one from Settings → Upload chats.'}</span>}
           {list.map((r) => {
             const w = who(r.client), st = status(r), b = brandById(r.brand_id);
             return (

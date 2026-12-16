@@ -8,7 +8,7 @@ import { detectCurrency, toMinorUnits } from '../lib/amounts.js';
 import { conditionHolds, isFilled, parseFieldValue, valueOf } from '../lib/fields.js';
 import { firstLink, pickCatalogue } from '../lib/productMatch.js';
 import { id, ids, int, localToDate, str, todayIso } from '../lib/validate.js';
-import { parsePhone, phoneFromLabel } from '../lib/normalise.js';
+import { esc, parsePhone, phoneFromLabel } from '../lib/normalise.js';
 import { looksLikePhone, parseWhatsApp } from '../lib/whatsappParser.js';
 import { Brand, Client, Conversation, Extraction, Lead, Message, Product, WhatsappAccount } from '../models/index.js';
 import { clientInput } from './clients.js';
@@ -153,7 +153,7 @@ const MULT = { lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1
 export const numbersIn = (t) => [...fractions(t).toLowerCase().matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr|k)?\b/g)]
   .flatMap((m) => { const n = Number(m[1].replace(/,/g, '')); return [m[2] ? n * MULT[m[2]] : n]; }).filter(Number.isFinite);
 const near = (a, b) => Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.001);
-const quoteNorm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
+export const quoteNorm = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
 const RELATIVE_DAY = /\b(today|tonight|tomorrow|tmrw|tmr|kal|parso|day after|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(next|this|coming)\s+(week|month)\b|\bin\s+(a|\d+)\s+(days?|weeks?|months?)\b/i;
 
 /**
@@ -175,7 +175,6 @@ export function trustOf(def, value, evidence, source, raw = null) {
   return { evidence_type, derived };
 }
 
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * The field a quote names right before the number: "Tummy at fullest – 36" -> tummy, "Skirt waist 32.5" -> bottom_waist.
  * Looks only at the words between the previous number and this one; the longest alias wins. Every place the number appears
@@ -271,7 +270,7 @@ export function schemaFor(fill) {
  * e.g. `blouse_size | item | select | one of: XS / S / M / L / XL / XXL / Custom (small = S, ...)`,
  * `arm_round | item | number in in 6-25 | said as: around arm / bicep`
  */
-export function schemaText(fill) {
+function schemaText(fill) {
   const line = (f) => [
     f.key, f.scope, f.unit ? `${f.type} in ${f.unit}${f.min != null ? ` ${f.min}-${f.max}` : ''}` : f.type,
     f.options && `one of: ${f.options.join(' / ')}${f.words ? ` (${Object.entries(f.words).map(([w, o]) => `${w} = ${o}`).join(', ')})` : ''}`,
@@ -291,7 +290,7 @@ const lineOf = (m, readUpTo) => `${readUpTo != null && m.idx > readUpTo ? 'NEW '
  * ones said is in "Already known". More than maxParts() parts: the first and the newest are read and the gap is counted.
  * -> { parts, skipped } (skipped = messages in no part)
  */
-export function chatParts(messages, readUpTo = null) {
+function chatParts(messages, readUpTo = null) {
   const budget = maxChars();
   const parts = [];
   for (let start = 0; start < messages.length;) {
@@ -303,7 +302,7 @@ export function chatParts(messages, readUpTo = null) {
   }
   let read = readUpTo == null ? parts : parts.filter((p) => p.some((m) => m.idx > readUpTo));
   if (!read.length) read = parts.slice(-1);
-  if (read.length > maxParts()) read = [read[0], ...read.slice(-(maxParts() - 1))];
+  if (read.length > maxParts()) read = [read[0], ...read.slice(read.length - maxParts() + 1)];   // not slice(-0): a cap of 1 is the first part alone
   const seen = new Set(read.flat().map((m) => m.idx));
   const skipped = readUpTo == null ? messages.filter((m) => !seen.has(m.idx)).length : 0;
   return { parts: read.length ? read : [[]], skipped };
@@ -313,7 +312,7 @@ export function chatParts(messages, readUpTo = null) {
  * The answers of a chat read in parts, as one answer. Each part numbers the products it adds after the lead's own
  * (existing) items; those numbers are moved to the product's place in the merged list. Products and unmapped words once.
  */
-export function mergeAnswers(outs, existing = 0) {
+function mergeAnswers(outs, existing = 0) {
   if (outs.length === 1) return outs[0];
   const key = (n) => String(n?.product ?? n?.sku ?? '').trim().toLowerCase();
   const items = [], suggestions = [], seen = new Set();
@@ -567,7 +566,7 @@ export function validateOutput(out, ctx) {
       continue;
     }
     // one suggestion per field (per item): the more confident one wins; a different value that loses is kept as a conflict
-    const k = `${scope}|${key}|${item?._id ?? ''}`;
+    const k = fieldKey(scope, key, item?._id);
     const entry = {
       scope, field: key, label: def.label, type: def.type, item_id: item?._id ?? null, value, previous: current ?? null,
       confidence: conf, evidence, evidence_type, derived, note, source_message_id: msg.get(Number(s.message)) ?? null,
@@ -615,7 +614,7 @@ export function coverage(fill, { rb, client, lead, keys, exceptions = [] }) {
     const ctx = { client, lead, item };
     if (!conditionHolds(def.applies_when, rb.defs, ctx)) return;
     const raised = exceptions.some((e) => e.field === def.key && (def.scope !== 'item' || !e.item_id || String(e.item_id) === String(item?._id)));
-    const state = keys.has(`${def.scope}|${def.key}|${item?._id ?? ''}`) ? 'suggested' : isFilled(def, valueOf(def, ctx), level) ? 'filled' : raised ? 'exception' : 'not_found';
+    const state = keys.has(fieldKey(def.scope, def.key, item?._id)) ? 'suggested' : isFilled(def, valueOf(def, ctx), level) ? 'filled' : raised ? 'exception' : 'not_found';
     rows.push({ field: def.key, label: def.label, item_id: item?._id ?? null, state });
   };
   for (const { def, level } of fill.values()) {
@@ -713,9 +712,9 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
     // an automatic read only starts a lead when the chat gave something ("hi" does not)
     if (createNew && onlyIfFound && !out.new_items?.length && !out.suggestions?.length) { await done(); return null; }
     let addItems = null, warnings = [], created = false;
+    const ni = readNewItems(out, { products, msg, linked });
+    extra.push(...ni.exceptions);
     if (createNew) {
-      const ni = readNewItems(out, { products, msg, linked });
-      extra.push(...ni.exceptions);
       const r = await createLead(scope, {
         brand_id: String(conv.brand_id), owner_id: body.owner_id, intake_method: 'Chat export', confirm_new_purchase: body.confirm_new_purchase,
         client: { phone: client.phone_e164, ...(client.name ? { name: client.name } : {}) },
@@ -724,8 +723,6 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
       lead = await getLead(scope, r.id);
       warnings = r.warnings; created = true;
     } else {
-      const ni = readNewItems(out, { products, msg, linked });
-      extra.push(...ni.exceptions);
       addItems = ni.items;
     }
 
@@ -766,13 +763,13 @@ export async function extractFromChat(scope, conversationId, body = {}, { onlyIf
 
 // The chat said nothing: the country from the customer's phone, and "Website" as the source, offered for a person to click
 // (derived + a note: never auto-accepted). Only when the lead has no value and the model suggested none.
-export function fallbackSuggestions(v, { fill, client, lead }) {
+function fallbackSuggestions(v, { fill, client, lead }) {
   const offer = (field, value, note) => {
     const def = fill.get(field)?.def;
     if (!def || value == null || lead.fields?.[field] || v.suggestions.some((s) => s.scope === 'lead' && s.field === field)) return;
     v.suggestions.push({ scope: 'lead', field, label: def.label, type: def.type, item_id: null, value, previous: null, confidence: 0.5,
       evidence: null, evidence_type: 'paraphrase', derived: true, note, source_message_id: null });
-    v.keys.add(`lead|${field}|`);
+    v.keys.add(fieldKey('lead', field));
   };
   offer('country', client?.country || parsePhone(client?.phone_e164)?.country, "From the customer's phone number");
   offer('lead_source', 'Website', 'The chat does not say where the customer came from: Website for now');

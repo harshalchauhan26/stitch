@@ -18,8 +18,8 @@ import { useApp } from './context/AppContext.jsx';
 
 
 export default function App() {
-  const { auth } = useApp();
-  if (auth === 'checking') return null;
+  const { auth, dark } = useApp();
+  if (auth === 'checking') return <div className={`app st${dark ? ' dark' : ''}`} style={{ alignItems: 'center', justifyContent: 'center' }}><span className="mut">Connecting to Stitch…</span></div>;
   if (auth === 'out') return <Login />;
   return (
     <Shell>

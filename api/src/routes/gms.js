@@ -6,8 +6,9 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { HttpError, badRequest } from '../lib/errors.js';
 import { parsePhone } from '../lib/normalise.js';
-import { int, localToDate, todayIso } from '../lib/validate.js';
-import { ApiKey, Brand, Client, Conversation, Lead, LeadEvent, Message, User } from '../models/index.js';
+import { int, isoDate, localToDate, todayIso } from '../lib/validate.js';
+import { byId } from '../lib/fields.js';
+import { ApiKey, Brand, Client, Conversation, Lead, LeadEvent, Message, Tenant, User } from '../models/index.js';
 import { PAY_LINK } from '../services/payments.js';
 
 export const gmsRouter = Router();
@@ -18,23 +19,18 @@ async function checkKey(req) {
   const given = String(req.get('x-api-key') ?? '').trim();
   const key = given && await ApiKey.findOneAndUpdate({ hash: hashKey(given), revoked_at: null, $or: [{ expires_at: null }, { expires_at: { $gt: new Date() } }] },
     { $set: { last_used_at: new Date() }, $inc: { uses: 1 } }, { new: true }).lean();
-  if (!key) throw new HttpError(401, 'Wrong, revoked, expired or missing x-api-key', { code: 'bad_key' });
+  // like user tokens: a closed company's keys stop working
+  if (!key || !(await Tenant.exists({ _id: key.tenant_id, active: true }))) throw new HttpError(401, 'Wrong, revoked, expired or missing x-api-key', { code: 'bad_key' });
   return key;
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const day = (v, label) => {
-  if (v == null || v === '') return null;
-  if (!DAY.test(String(v)) || Number.isNaN(localToDate(`${v}T00:00:00`).getTime())) throw badRequest(`${label} must be a date like 2026-12-01`);
-  return String(v);
-};
 // a phone number or email typed into the notes is not sent
 const scrub = (s) => (s == null ? null : String(s).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[hidden]').replace(/\+?\d[\d\s().-]{7,}\d/g, '[hidden]'));
 
 gmsRouter.get('/v1/gms/leads', async (req, res) => { res.json(await gmsFeed(await checkKey(req), req.query)); });
 
 /** One page of the feed for a key ({ tenant_id, brand_ids }) and a query ({ brand, from, to, page, limit }) */
-export async function gmsFeed(key, query = {}) {
+async function gmsFeed(key, query = {}) {
   const tenant = { _id: key.tenant_id };
   const allowed = (key.brand_ids ?? []).map(String);
   const allBrands = (await Brand.find({ tenant_id: tenant._id }).sort({ code: 1 }).select('code name').lean()).filter((b) => !allowed.length || allowed.includes(String(b._id)));
@@ -43,7 +39,7 @@ export async function gmsFeed(key, query = {}) {
   if (unknown.length) throw badRequest(`Unknown brand code ${unknown.join(', ')}. This key can read: ${allBrands.map((b) => b.code).join(', ')}`);
   const brands = codes.length ? allBrands.filter((b) => codes.includes(b.code)) : allBrands;
 
-  const from = day(query.from, 'from'), to = day(query.to, 'to');
+  const from = isoDate(query.from, 'from'), to = isoDate(query.to, 'to');
   if (from && to && from > to) throw badRequest('from must be on or before to');
   const page = int(query.page, 'page', { min: 1, max: 100_000 }) ?? 1;
   const limit = int(query.limit, 'limit', { min: 1, max: 500 }) ?? 200;
@@ -66,8 +62,7 @@ export async function gmsFeed(key, query = {}) {
   const convs = await Conversation.find({ tenant_id: tenant._id, 'lead_links.lead_id': { $in: leads.map((l) => l._id) } }).select('lead_links').lean();
   const paidConvs = convs.length ? new Set((await Message.find({ conversation_id: { $in: convs.map((c) => c._id) }, role: 'staff', text: PAY_LINK }).select('conversation_id').lean()).map((m) => String(m.conversation_id))) : new Set();
   const linkSent = new Set(convs.filter((c) => paidConvs.has(String(c._id))).flatMap((c) => c.lead_links.map((x) => String(x.lead_id))));
-  const map = (xs) => new Map(xs.map((x) => [String(x._id), x]));
-  const clientBy = map(clients), ownerBy = map(owners), brandBy = map(allBrands);
+  const clientBy = byId(clients), ownerBy = byId(owners), brandBy = byId(allBrands);
   const wonBy = new Map(wins.map((e) => [String(e.lead_id), e.actor?.name ?? null]));          // the latest win, for a lead won twice
 
   return {

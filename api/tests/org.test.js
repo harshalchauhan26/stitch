@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
+import { Tenant } from '../src/models/index.js';
 import { seedOrg, startApp } from './helpers.js';
 
 let t, o;
@@ -10,6 +11,11 @@ describe('auth', () => {
   test('wrong password is rejected, no token without login', async () => {
     assert.equal((await t.api('POST', '/auth/login', { email: 'admin@stitch.test', password: 'nope' })).status, 401);
     assert.equal((await t.api('GET', '/me')).status, 401);
+  });
+  test('a token stops working when its company is turned off', async () => {
+    await Tenant.updateMany({}, { $set: { active: false } });
+    try { assert.equal((await t.api('GET', '/me', undefined, o.admin)).status, 401); } finally { await Tenant.updateMany({}, { $set: { active: true } }); }
+    assert.equal((await t.api('GET', '/me', undefined, o.admin)).status, 200);
   });
   test('/me shows the brands of every team the user is in', async () => {
     const me = await t.api('GET', '/me', undefined, o.tokens.meera);

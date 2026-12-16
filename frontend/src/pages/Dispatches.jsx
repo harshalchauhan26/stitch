@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import OrderDrawer from '../components/OrderDrawer.jsx';
 import { BrandSwitch } from '../components/PageHeader.jsx';
 import { Button, GlassPanel, Pill } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { ago, dayLabel, daysTo, dueText, fullDate, inr, label as human, orderNo, plural, todayIso } from '../lib/format.js';
 import { openWhatsApp, who } from '../lib/inbox.js';
@@ -155,7 +155,6 @@ export default function Dispatches() {
   };
   const labels = rows.filter((r) => r.kind === 'pack' || r.kind === 'due');
   const newShipment = () => (cur?.o && ['Ready to ship', 'Dispatched'].includes(cur.o.stage) ? openOrder(cur.o.id) : say('Select an order that is Ready to ship'));
-  const changed = () => load();
 
   return (
     <div className="leads dsp">
@@ -201,7 +200,7 @@ export default function Dispatches() {
           </table>
         </GlassPanel>
         {cur && (cur.s ? <ShipmentPanel s={cur.s} o={cur.o} openOrder={() => openOrder(String(cur.s.order_id))} />
-          : <ReadyPanel o={cur.o} onChanged={changed} openOrder={() => openOrder(cur.o.id)} />)}
+          : <ReadyPanel o={cur.o} onChanged={load} openOrder={() => openOrder(cur.o.id)} />)}
       </div>
       )}
 
@@ -212,12 +211,12 @@ export default function Dispatches() {
         {labels.map(({ o }) => (
           <div key={o.id} className="label">
             <b>{who(o.client).name}</b><span>{o.client.phone}</span>
-            <span>{o.ship_to ?? place(o)}</span><span>{place(o)}</span>
+            {o.ship_to && <span>{o.ship_to}</span>}<span>{place(o)}</span>
             <small>{o.order_no} · {o.brand_name} · {o.products.join(' + ')}</small>
           </div>
         ))}
       </div>
-      {drawer && <OrderDrawer id={drawer} onClose={() => setDrawer(null)} onChanged={changed} />}
+      {drawer && <OrderDrawer id={drawer} onClose={() => setDrawer(null)} onChanged={load} />}
     </div>
   );
 }

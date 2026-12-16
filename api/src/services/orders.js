@@ -3,13 +3,14 @@ import { ORDER_PATHS } from '../catalogue.js';
 import { withTransaction } from '../db.js';
 import { ORDER_STAGES } from '../lib/constants.js';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/errors.js';
-import { parseFieldValue } from '../lib/fields.js';
+import { getPath, parseFieldValue } from '../lib/fields.js';
 import { id, int, oneOf, str } from '../lib/validate.js';
-import { Client, Order, Payment } from '../models/index.js';
+import { Client, Customisation, Dispatch, Order, Payment } from '../models/index.js';
 import { commitWrite, writeEvent } from './events.js';
 import { blockersForMove, computeGaps, gapCounts } from './gaps.js';
 import { orderMoney } from './payments.js';
 import { loadBrandRules } from './rules.js';
+import { canOwnBrand } from './scope.js';
 
 export async function getOrder(scope, orderId, session) {
   const order = await Order.findOne({ _id: id(orderId, 'order id'), tenant_id: scope.tenantId }).session(session ?? null).lean();
@@ -23,7 +24,6 @@ export async function orderGaps(order, session, rb) {
   return computeGaps({ recordType: 'order', stage: order.stage, order, client }, rules);
 }
 
-const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 /**
  * body: { version, fields?: { final_spec_sheet, karigar, qc_result, customer_approval, verified_shipping_address, address_confirmed, ... },
@@ -72,7 +72,6 @@ export async function updateOrder(scope, orderId, body = {}) {
       next.fields.balance_payment = m.balance_payment;
     }
     if (body.owner_id !== undefined) {
-      const { canOwnBrand } = await import('./scope.js');
       const ownerId = id(body.owner_id, 'owner_id');
       if (String(ownerId) !== String(order.owner_id)) {
         if (!await canOwnBrand(scope.tenantId, ownerId, order.brand_id)) throw badRequest('The owner must be in a team that handles this brand');
@@ -135,7 +134,6 @@ export async function moveOrderStage(scope, orderId, body = {}) {
  * dispatches), applies `set`, and writes one event. Server-side writes use the order's current version.
  */
 export async function syncOrder(session, scope, orderId, { set = {}, event }) {
-  const { Customisation, Dispatch } = await import('../models/index.js');
   const order = await Order.findById(orderId).session(session).lean();
   const measIds = order.items.map((i) => i.current_measurements_id).filter(Boolean);
   const signed = await Customisation.countDocuments({ _id: { $in: measIds }, status: 'signed_off' }).session(session);

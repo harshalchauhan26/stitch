@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from './Menu.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { phone } from '../lib/format.js';
 import { who } from '../lib/inbox.js';
@@ -15,7 +15,7 @@ export function BrandSwitch() {
 }
 
 /** Lead search. "/" anywhere focuses it (see Shell). */
-export function SearchBox() {
+function SearchBox() {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const nav = useNavigate();

@@ -1,21 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import Icon from '../lib/Icon.jsx';
 import Menu from '../components/Menu.jsx';
 import Attention from '../components/Attention.jsx';
 import { InlineEdit } from '../components/FieldControl.jsx';
 import { TEXT as EVENT_TEXT } from '../components/History.jsx';
 import { Avatar, Button, FieldRow, GlassPanel, Pill } from '../components/ui.jsx';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import ProductPicker from '../components/ProductPicker.jsx';
 import { inr, label as keyLabel, phone, plural, toPaise, toRupees } from '../lib/format.js';
-import { BRAND_SIDE, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, who } from '../lib/inbox.js';
+import { BRAND_SIDE, LOST_REASONS, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
 
 // The Order page: one lead, its fields in cards by group, what is still missing, the latest chat messages and what happened.
 
-const LOST_REASONS = ['Price', 'Timeline', 'Chose competitor', 'No response', 'Other'];
 const ISSUE_TYPES = ['size', 'design', 'fabric', 'colour', 'measurement', 'payment', 'delivery', 'other'];
 const PAY_STATUS = { pending: 'Pending', link_sent: 'Link sent', received: 'Received', failed: 'Failed', cancelled: 'Cancelled', refunded: 'Refunded' };
 const NOT_A_PRODUCT = /^customer sent/i;
@@ -60,7 +59,6 @@ function activity(e, labels, types) {
 
 export default function OrderPage() {
   const { id } = useParams();
-  const nav = useNavigate();
   const { say, user } = useApp();
   const canOverride = ['admin', 'pod_lead'].includes(user?.role);
   const [d, setD] = useState(null);
@@ -432,7 +430,7 @@ function buildView(d, run, local) {
   });
   for (const s of pend) if (s.scope === 'new_item') groups.Order.push({ k: `new:${s.id}`, s, label: `Add ${s.value.product.toLowerCase()}`, value: null });
   // chat details for a field this brand does not list at all
-  for (const s of pendBy.values()) if (![...Object.values(groups)].flat().some((r) => r.k === key(s.scope, s.field, s.item_id))) groups.Order.push({ k: key(s.scope, s.field, s.item_id), s, label: s.label ?? keyLabel(s.field), value: null });
+  for (const s of pendBy.values()) if (!Object.values(groups).flat().some((r) => r.k === key(s.scope, s.field, s.item_id))) groups.Order.push({ k: key(s.scope, s.field, s.item_id), s, label: s.label ?? keyLabel(s.field), value: null });
   if (groups.Measurements.length && !d.items.length) groups.Measurements = [];
 
   const missing = d.gaps.map((g) => ({ ...g, def: defs.get(`${g.scope}:${g.field}`) })).sort((a, b) => (a.level === 'blocking' ? -1 : 0) - (b.level === 'blocking' ? -1 : 0));

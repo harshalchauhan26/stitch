@@ -7,7 +7,7 @@ and the team takes each lead from enquiry to order and dispatch.
 |---|---|
 | `api/` | Express + MongoDB API (`/api`), also serves the built app in production |
 | `frontend/` | React app (Vite) and the public landing page |
-| `docs/` | Deploy, chat-to-lead flow, mailer, landing page, field spec |
+| `docs/` | Deploy, chat-to-lead flow, mailer, landing page, GMS lead feed, original design spec (historical) |
 
 ## Run locally
 

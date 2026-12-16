@@ -1,5 +1,6 @@
 // Seed data: every field and the two brand templates. Copied into each tenant's field_defs / brand_templates
 // on first run; after that the database is the source of truth.
+import { CURRENCIES, PAYMENT_MODES } from './lib/constants.js';
 
 const f = (key, label, scope, type, extra = {}) => ({ key, label, scope, type, ...extra });
 const LEAD = { record_types: ['lead'] };
@@ -7,7 +8,7 @@ const ORDER = { record_types: ['order'] };
 const IN = (min, max) => ({ unit: 'in', min, max });
 // the words customers use for a field: the AI is told them and the server re-routes a value whose quote names another field
 const said = (...aliases) => ({ aliases });
-export const OCCASIONS = ['Wedding', 'Engagement', 'Sangeet', 'Mehendi', 'Haldi', 'Reception', 'Festive', 'Other'];
+const OCCASIONS = ['Wedding', 'Engagement', 'Sangeet', 'Mehendi', 'Haldi', 'Reception', 'Festive', 'Other'];
 const SIZE_WORDS = { value_aliases: { 'extra small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', xlarge: 'XL', '2xl': 'XXL', 'xx large': 'XXL', 'double xl': 'XXL', 'free size': 'Custom', 'custom size': 'Custom', 'made to measure': 'Custom' } };
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Custom'];
 const linkSent = { field: 'payment_link_sent', scope: 'lead', op: 'eq', value: 'Yes' };
@@ -43,7 +44,7 @@ export const FIELD_DEFS = [
   f('delivery_address', 'Delivery address', 'lead', 'longtext', LEAD),
   f('promised_ship_date', 'Promised ship date', 'lead', 'date', LEAD),
   f('quote_amount', 'Quote amount', 'lead', 'currency', { ...LEAD, ...said('price', 'quoted') }),
-  f('currency', 'Currency', 'lead', 'select', { ...LEAD, options: ['INR', 'USD', 'GBP', 'AED', 'EUR'] }),
+  f('currency', 'Currency', 'lead', 'select', { ...LEAD, options: CURRENCIES }),
   f('quote_validity', 'Quote validity', 'lead', 'date', LEAD),
   f('quote_status', 'Quote status', 'lead', 'select', { ...LEAD, options: ['Draft', 'Sent', 'Accepted', 'Expired', 'Rejected'], done_values: ['Accepted'] }),
   f('shipping_cost', 'Shipping cost', 'lead', 'currency', LEAD),
@@ -52,7 +53,7 @@ export const FIELD_DEFS = [
   // ---- lead: Awaiting payment (computed from the payments ledger) ----
   f('advance_amount', 'Advance amount', 'lead', 'currency', { ...LEAD, computed: true, hint: 'Record the advance in Payments' }),
   f('payment_link_sent', 'Payment link sent', 'lead', 'bool', { ...LEAD, computed: true, hint: 'Set when the advance payment link is sent' }),
-  f('payment_mode', 'Payment mode', 'lead', 'select', { ...LEAD, computed: true, options: ['UPI', 'Card', 'Bank transfer', 'Shopify checkout', 'Cash'], applies_when: linkSent }),
+  f('payment_mode', 'Payment mode', 'lead', 'select', { ...LEAD, computed: true, options: PAYMENT_MODES, applies_when: linkSent }),
   f('transaction_id', 'Transaction ID', 'lead', 'text', { ...LEAD, computed: true, applies_when: linkSent }),
   f('payment_received_date', 'Payment received date', 'lead', 'date', { ...LEAD, computed: true, applies_when: linkSent }),
   f('link_expiry', 'Link expiry', 'lead', 'date', { ...LEAD, computed: true }),

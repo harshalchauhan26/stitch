@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { api } from '../api/index.js';
+import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { Button, GlassPanel, Pill } from '../components/ui.jsx';
 import Menu from '../components/Menu.jsx';
@@ -18,7 +18,7 @@ function describe(row) {
   const p = row.payload ?? {}, d = p.data ?? {};
   if (typeof p.event === 'string') {
     const received = p.event === 'message.received', sent = p.event === 'message.sent';
-    const text = received ? String(d.content?.text ?? (typeof d.content === 'string' ? d.content : '') ?? '') : sent ? String(d.text ?? d.caption ?? '') : p.event.replace('message.', '');
+    const text = received ? String(d.content?.text ?? (typeof d.content === 'string' ? d.content : '')) : sent ? String(d.text ?? d.caption ?? '') : p.event.replace('message.', '');
     return { kind: received ? 'in' : sent ? 'out' : 'other', customer: received ? d.from : d.contactPhone ?? d.from ?? null, name: received ? d.contactName ?? null : null, text: readable(text, d.type), channel: d.channelId ?? null, at: p.timestamp ?? row.created_at };
   }
   return { kind: 'other', customer: null, name: null, text: 'WhatsApp call', channel: null, at: row.created_at };
@@ -123,7 +123,7 @@ export default function Live() {
           <Tile title="Received" value={s.total.toLocaleString('en-IN')} note="from PayPerWA" />
           <Tile title="Checked" value={s.total.toLocaleString('en-IN')} note="all genuine" tone="good" />
           <Tile title="Matched to a brand" value={matched.toLocaleString('en-IN')} note={s.unmatched ? `${s.unmatched.toLocaleString('en-IN')} with no brand yet` : 'all matched'} tone={s.unmatched ? 'stuck' : 'good'} />
-          <Tile title="Saved to a chat" value={s.processed.toLocaleString('en-IN')} note={s.failed ? `${plural(s.failed, 'failed message')}` : s.pending ? `${s.pending} waiting` : 'all saved'} tone={s.failed ? 'stuck' : s.pending ? '' : 'good'} />
+          <Tile title="Saved to a chat" value={s.processed.toLocaleString('en-IN')} note={s.failed ? plural(s.failed, 'failed message') : s.pending ? `${s.pending} waiting` : 'all saved'} tone={s.failed ? 'stuck' : s.pending ? '' : 'good'} />
           <Tile title="Read by Stitch" value={plural(s.read_chats ?? 0, 'chat')} note={s.last_read_at ? `latest ${ago(s.last_read_at)}` : 'none yet'} />
         </div>
       )}
@@ -154,7 +154,7 @@ export default function Live() {
                     const main = chat ? <Link className="row-link" to={`/chats/${chat}`}>{w.name}</Link> : <b style={{ fontWeight: 500 }}>{w.name}</b>;
                     return <span className="lv-who">{main}<span className="lv-num mut">{phone(e.x.customer)}</span></span>;
                   })() : '—'}</td>
-                  <td>{e.r.brand_id ? brandById(e.r.brand_id)?.name ?? '—' : '—'}</td>
+                  <td>{brandById(e.r.brand_id)?.name ?? '—'}</td>
                   <td className="lv-msg"><span className="lv-dir" aria-label={e.x.kind === 'in' ? 'received' : 'sent'}>{e.x.kind === 'in' ? '↓' : '↑'}</span>{e.x.text}</td>
                   <td className="mut">{ago(e.x.at)}</td>
                   <td>

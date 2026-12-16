@@ -1,4 +1,5 @@
 // Reading chats into leads (docs/EXTRACTION_FLOW.md). Thin: the rules live in services/extraction.js.
+//   GET  /unread-chats                    admin: how many chats read-unread would read
 //   POST /conversations/read-unread       admin: read every unread chat now
 //   POST /leads/read-chat                 body: { brand_id, text }  pasted messages -> suggestions for the New lead form (nothing saved)
 //   POST /conversations/:id/extract       body: { lead_id } | { create_lead: true, owner_id?, confirm_new_purchase? }, full?: true = the whole chat, not only new lines
@@ -33,8 +34,8 @@ extractionRouter.post('/conversations/read-unread', async (req, res) => {
   res.status(202).json(await readUnreadNow(req.scope.tenantId));
 });
 
-// 201: a run is a new record, even when it only fills an existing lead
 extractionRouter.post('/leads/read-chat', async (req, res) => res.json(await readDraft(req.scope, req.body)));
+// 201: a run is a new record, even when it only fills an existing lead
 extractionRouter.post('/conversations/:id/extract', async (req, res) => res.status(201).json(await extractFromChat(req.scope, req.params.id, req.body, { full: req.body?.full === true })));
 
 extractionRouter.get('/conversations/:id/extractions', async (req, res) => {
