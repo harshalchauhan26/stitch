@@ -272,8 +272,8 @@ export function drainInbound() {
         const r = await processPayload(row.payload, row.place_account_id ? await WhatsappAccount.findById(row.place_account_id).lean() : null);
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: r.status, tenant_id: r.tenant_id, summary: r.summary, error: null }, $inc: { attempts: 1 } });
         await resolveAlerts('payperwa');
-        // a customer message may have created the chat that waiting phone replies need: retry them now
-        if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent' }, { $set: { status: 'pending', attempts: 0, error: null } });
+        // a customer message may have created the chat that phone replies to this customer wait for: retry those now (retrying all of them held up the queue)
+        if (row.payload?.event === 'message.received' && r.summary.stored > 0) await WaInbound.updateMany({ status: 'unmatched', 'payload.event': 'message.sent', 'summary.unmatched_numbers': e164(row.payload.data?.from) }, { $set: { status: 'pending', attempts: 0, error: null } });
       } catch (e) {
         const attempts = row.attempts + 1;
         await WaInbound.updateOne({ _id: row._id }, { $set: { status: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', error: String(e?.message ?? e).slice(0, 500) }, $inc: { attempts: 1 } });

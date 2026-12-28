@@ -76,3 +76,23 @@ test('an admin can place a waiting reply on a brand number by hand, or remove it
   assert.equal(await WaInbound.countDocuments({ status: 'unmatched' }), 0);
   assert.equal((await t.api('DELETE', `/whatsapp/inbound/${waiting[0]._id}`, undefined, org.admin)).status, 404, 'a placed (processed) call cannot be removed');
 });
+
+test('a customer message retries only the replies sent to that customer, not every waiting reply', async () => {
+  const E = '+919876500111', F = '+919876500222';
+  const post = async (event, data) => {
+    const when = new Date().toISOString();
+    const raw = JSON.stringify({ event, timestamp: when, data: { type: 'text', wamid: `wr${++n}`, ...data } });
+    const res = await fetch(`${t.url}/whatsapp/payperwa`, { method: 'POST', body: raw, headers: { 'content-type': 'application/json', 'x-payperwa-signature': `sha256=${crypto.createHmac('sha256', SECRET).update(raw).digest('hex')}` } });
+    assert.equal(res.status, 200);
+    await drainInbound();
+  };
+  await post('message.sent', { contactPhone: E, text: 'Hello E', sentFrom: 'whatsapp_app' });
+  await post('message.sent', { contactPhone: F, text: 'Hello F', sentFrom: 'whatsapp_app' });
+  const before = await WaInbound.findOne({ 'payload.data.contactPhone': F }).lean();
+
+  await post('message.received', { from: E.slice(1), text: 'Hi', content: 'Hi', channelId: 'ch_wr_vm' });   // no "+": numbers are compared normalised
+  assert.equal((await WaInbound.findOne({ 'payload.data.contactPhone': E }).lean()).status, 'processed', "E's reply is placed");
+  const after = await WaInbound.findOne({ 'payload.data.contactPhone': F }).lean();
+  assert.equal(after.status, 'unmatched');
+  assert.equal(after.updated_at.getTime(), before.updated_at.getTime(), "F's reply was not touched");
+});
