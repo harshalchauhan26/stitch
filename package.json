@@ -1,0 +1,10 @@
+{
+  "name": "stitch",
+  "private": true,
+  "description": "Build and start for hosts that look for a package.json at the top (DigitalOcean App Platform). Same steps as render.yaml.",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "build": "npm --prefix frontend ci --include=dev && npm --prefix frontend run build && npm --prefix api ci",
+    "start": "npm --prefix api start"
+  }
+}
