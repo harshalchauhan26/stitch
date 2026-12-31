@@ -61,6 +61,8 @@ export default {
 
   // leads
   leads: (q) => req('GET', `/leads${qs(q)}`),
+  leadGroups: (q) => req('GET', `/leads/groups${qs(q)}`),
+  setLeadGroup: (id, group) => req('POST', `/leads/${id}/group`, { group }),
   lead: (id) => req('GET', `/leads/${id}`),
   createLead: (body) => req('POST', '/leads', body),
   readChat: (body) => req('POST', '/leads/read-chat', body),

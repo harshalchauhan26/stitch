@@ -8,11 +8,14 @@ import { useApp } from '../context/AppContext.jsx';
 import { dayLabel, daysTo, fromLink, inr, phone, productName } from '../lib/format.js';
 import { openWhatsApp, who } from '../lib/inbox.js';
 import { loadPages } from '../lib/pages.js';
+import { downloadCsv } from '../lib/csv.js';
 
-const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost']];
+const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost'],
+  ['qualified', 'Qualified'], ['hot', 'Hot'], ['warm', 'Warm'], ['cold', 'Cold']];
+const GROUPS = { qualified: 'Qualified', hot: 'Hot', warm: 'Warm', cold: 'Cold', other: 'Refund / other' };
 const STEP = { reply: ['reply', 'Reply'], details: ['details', 'Add details'], ask: ['missing', 'Ask for info'], quote: ['quote', 'Send quote'], payment: ['ok', 'Confirm payment'] };
 
-/** Leads: a table of who needs you, every open lead, a board per stage, or the closed ones. A row opens the lead's own page. */
+/** Leads: a table of who needs you, every open lead, a board per stage, the closed ones, or one group (qualified, hot, warm, cold). A row opens the lead's own page. */
 export default function Leads() {
   const { user } = useApp();
   return user ? <LeadsList key={user.id} /> : null;           // the saved tab and brand are per user: wait for the user
@@ -26,6 +29,8 @@ function LeadsList() {
   const [tab, setTab] = useState(init.tab ?? 'needs');
   const [rows, setRows] = useState(null);
   const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState({});                              // leads per group, on the tabs
+  const [more, setMore] = useState(false);                               // the rest of the list is still loading
   const [q, setQ] = useState('');
   const [dates, setDates] = useState(NO_DATES);
   const [over, setOver] = useState(null);
@@ -39,13 +44,17 @@ function LeadsList() {
   useEffect(() => { localStorage.setItem(saved, JSON.stringify({ tab, brand })); }, [saved, tab, brand]);
 
   const closed = tab === 'closed';
+  const group = GROUPS[tab] ? tab : null;
   // the first 50 at once, the rest in the background; a refresh keeps the list on screen until the new one is complete
   const cancel = useRef(null), has = useRef(false);
   const load = useCallback(() => {
     cancel.current?.();
-    cancel.current = loadPages(({ skip, limit }) => api.leads({ brand: brand === 'ALL' ? undefined : brand, stage_type: closed ? 'closed' : 'open', skip, limit })
-      .then((r) => { setTotal(r.total); return r.leads; }), (r) => { setRows(r); has.current = true; }, { keep: has.current, onError: (e) => say(e.message) });
-  }, [brand, closed, say]);
+    const b = brand === 'ALL' ? undefined : brand;
+    api.leadGroups({ brand: b }).then(setCounts).catch(() => {});        // the tabs work without the numbers
+    setMore(true);
+    cancel.current = loadPages(({ skip, limit }) => api.leads({ brand: b, ...(group ? { group } : { stage_type: closed ? 'closed' : 'open' }), skip, limit })
+      .then((r) => { setTotal(r.total); return r.leads; }), (r, rest) => { setRows(r); setMore(rest); has.current = true; }, { keep: has.current, onError: (e) => say(e.message) });
+  }, [brand, closed, group, say]);
   useEffect(() => { has.current = false; setRows(null); load(); return () => cancel.current?.(); }, [load]);
 
   const needCount = (rows ?? []).filter((l) => l.next_step).length;
@@ -80,11 +89,19 @@ function LeadsList() {
     }
   };
 
+  const pickGroup = async (l, value) => {
+    try { await api.setLeadGroup(l.id, value || null); say(value ? `${who(l.client).name} is now ${GROUPS[value]}` : `Stitch will sort ${who(l.client).name} again in a few minutes`); load(); } catch (e) { say(e.message); }
+  };
+  const saveCsv = () => downloadCsv(`stitch-${tab}-leads-${new Date().toLocaleDateString('en-CA')}.csv`, [
+    ['Lead', 'Name', 'Phone', 'Brand', 'Group', 'Why', 'Stage', 'Looking for', 'Needed by', 'Value (INR)', 'Added'],
+    ...visible.map((l) => [l.lead_no, l.client.name, l.client.phone, l.brand.name, GROUPS[l.group?.name], l.group?.reason, l.stage, l.looking_for.map(productName).join('; '), l.needed_by, l.value == null ? '' : l.value / 100, l.created_at?.slice(0, 10)]),
+  ]);
+
   const open = (l) => nav(`/leads/${l.id}`);
   // a row is a link: the name is a real <a> (Tab, Enter, middle-click, open in a new tab); a click anywhere else opens it too
   const newTab = (l) => window.open(`/leads/${l.id}`, '_blank', 'noopener');
-  const rowClick = (l) => (e) => { if (e.target.closest('a, button')) return; if (e.ctrlKey || e.metaKey) newTab(l); else open(l); };
-  const rowAux = (l) => (e) => { if (e.button === 1 && !e.target.closest('a, button')) newTab(l); };
+  const rowClick = (l) => (e) => { if (e.target.closest('a, button, select')) return; if (e.ctrlKey || e.metaKey) newTab(l); else open(l); };
+  const rowAux = (l) => (e) => { if (e.button === 1 && !e.target.closest('a, button, select')) newTab(l); };
   const askWhen = (l) => (e) => {
     e.stopPropagation();
     const c = who(l.client);
@@ -109,7 +126,7 @@ function LeadsList() {
       <header className="phd gp phd-panel">
         <div className="phd-t">
           <h1 className="ttl">Leads</h1>
-          <p className="mut">{!rows ? '\u00a0' : closed ? `${total} won and lost` : `${total} open · ${needCount} need you`}</p>
+          <p className="mut">{!rows ? '\u00a0' : group ? `${total} ${GROUPS[group].toLowerCase()}` : closed ? `${total} won and lost` : `${total} open · ${needCount} need you`}</p>
         </div>
         <div className="phd-tools">
           <div className="srch">
@@ -117,6 +134,7 @@ function LeadsList() {
             <input data-search className="inp" aria-label="Search leads" placeholder="Name, phone, LD-number or product" value={q}
               onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), e.target.blur())} />
           </div>
+          {group && <Button onClick={saveCsv} disabled={!rows || more || !visible.length}>Download CSV</Button>}
           <Button to="/gaps">Follow-ups</Button>
           <Button variant="primary" icon="plus" to="/leads/new">New lead</Button>
         </div>
@@ -124,7 +142,7 @@ function LeadsList() {
 
       <div className="lbar">
         <div className="seg gp" role="tablist" aria-label="Show">
-          {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
+          {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}{counts[k] != null && <span className="mut">{counts[k]}</span>}</button>)}
         </div>
         {dueWeek && <button type="button" className="chip blu" onClick={() => setParams({})} aria-label="Show all leads">Needed in the next 7 days<Icon name="x" small /></button>}
         <DateFilter label="Added" value={dates} onChange={setDates} />
@@ -160,20 +178,26 @@ function LeadsList() {
       ) : (
         <GlassPanel className="ltbl">
           <table>
-            <thead><tr><th>Customer</th><th>Looking for</th><th>Stage</th><th>Needed by</th>{showValue && <th className="num">Value</th>}<th>Next step</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Looking for</th><th>Stage</th><th>Group</th><th>Needed by</th>{showValue && <th className="num">Value</th>}<th>Next step</th></tr></thead>
             <tbody>
               {visible.map((l) => (
                 <tr key={l.id} onClick={rowClick(l)} onAuxClick={rowAux(l)}>
                   <td>{customer(l, true)}</td>
                   <td className="lf">{products(l)}</td>
                   <td><Pill tone={l.stage_type === 'won' ? 'ok' : undefined}>{l.stage}</Pill></td>
+                  <td title={[l.group?.reason, l.group?.note].filter(Boolean).join('. ') || undefined}>
+                    <select className="grp" aria-label={`Group of ${who(l.client).name}`} value={l.group?.name ?? ''} onClick={(e) => e.stopPropagation()} onChange={(e) => pickGroup(l, e.target.value)}>
+                      <option value="">{l.group ? 'Let Stitch decide' : 'Not sorted yet'}</option>
+                      {Object.entries(GROUPS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                    </select>
+                  </td>
                   <td>{needed(l)}</td>
                   {showValue && <td className="num">{l.value == null ? '—' : inr(l.value)}</td>}
                   <td>{l.next_step && <Pill tone={STEP[l.next_step][0]}>{STEP[l.next_step][1]}</Pill>}</td>
                 </tr>
               ))}
-              {!rows && <tr><td colSpan={6}><Skeleton rows={8} /></td></tr>}
-              {rows && visible.length === 0 && <tr><td colSpan={6} className="mut">{tab === 'needs' ? 'Nothing needs you right now.' : 'No leads here.'}</td></tr>}
+              {!rows && <tr><td colSpan={7}><Skeleton rows={8} /></td></tr>}
+              {rows && visible.length === 0 && <tr><td colSpan={7} className="mut">{tab === 'needs' ? 'Nothing needs you right now.' : 'No leads here.'}</td></tr>}
             </tbody>
           </table>
         </GlassPanel>

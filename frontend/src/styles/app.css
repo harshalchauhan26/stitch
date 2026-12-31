@@ -172,6 +172,7 @@ a{color:var(--goldT)}a:hover{color:var(--gold)}
 .ltbl tbody tr:hover,.ltbl tbody tr:focus-visible{background:var(--glassIn);outline:0}
 .ltbl .num{text-align:right;font-variant-numeric:tabular-nums}
 .ltbl .lf{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ltbl .grp{height:32px;padding:0 8px;border:1px solid var(--ln);border-radius:10px;background:var(--btn);color:var(--ink);font:500 13px/1 Inter,system-ui,sans-serif;cursor:pointer}
 .lc{display:flex;align-items:center;gap:12px;min-width:0}
 .leads .board{padding:0 0 8px;min-height:420px}
 .leads .card .lc{gap:10px}

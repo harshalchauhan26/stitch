@@ -1,6 +1,6 @@
 // Clients, leads (with items), the audit trail, issues, conversations and messages
 import mongoose from 'mongoose';
-import { EVENT_SOURCES, INTAKE_METHODS, ISSUE_TYPES, LOST_REASONS, STAGE_TYPES } from '../lib/constants.js';
+import { EVENT_SOURCES, INTAKE_METHODS, ISSUE_TYPES, LEAD_GROUPS, LOST_REASONS, STAGE_TYPES } from '../lib/constants.js';
 import { ActorSchema, ChangeSchema, Mixed, ObjectId, Schema, baseOptions, tenantRef } from './common.js';
 
 // One real person, identified by phone. No brand: a person can buy from several brands.
@@ -43,6 +43,14 @@ const LeadSchema = new Schema({
   stage_changed_at: { type: Date, default: Date.now },
   stage_before_lost: { type: String, default: null },      // where a reopened lead goes back to
   chat_payment_link_at: { type: Date, default: null },     // the team sent a payment link in the chat: counts as "payment link sent"
+  // qualified / hot / warm / cold / other, why, and the message that shows it (services/leadGroups.js). null = not grouped yet
+  group: {
+    type: new Schema({
+      name: { type: String, enum: LEAD_GROUPS, required: true }, reason: { type: String, default: null }, note: { type: String, default: null },
+      message_id: { type: ObjectId, ref: 'Message', default: null }, by: { type: String, enum: ['ai', 'rule', 'person'], required: true }, at: { type: Date, required: true },
+    }, { _id: false }),
+    default: null,
+  },
   fields: { type: Mixed, default: () => ({}) },           // lead-scope values, keys from field_defs
   items: { type: [LeadItemSchema], default: [] },
   lost_reason: { type: String, enum: [...LOST_REASONS, null], default: null },
@@ -65,6 +73,7 @@ LeadSchema.index({ tenant_id: 1, client_id: 1 });
 LeadSchema.index({ tenant_id: 1, 'fields.event_date': 1 });
 LeadSchema.index({ tenant_id: 1, stage_type: 1, updated_at: -1, _id: -1 });               // the Leads list, latest change first
 LeadSchema.index({ tenant_id: 1, brand_id: 1, stage_type: 1, updated_at: -1, _id: -1 });
+LeadSchema.index({ tenant_id: 1, 'group.name': 1, updated_at: -1, _id: -1 });             // the Qualified, Hot, Warm and Cold views
 
 // Append-only. Never updated or deleted; undo writes a new event
 export const eventSchema = (recordKey, collection) => {
@@ -139,6 +148,8 @@ const ConversationSchema = new Schema({
   ai_read_tried_at: { type: Date, default: null },
   backfill_round: { type: String, default: null },             // the one-time full re-read (backfillReads) this chat has had
   ai_read_error: { type: String, default: null },
+  grouped_count: { type: Number, default: null },            // message_count when its leads were last grouped (services/leadGroups.js)
+  group_failed_at: { type: Date, default: null },
   // { text, media, role } of the latest message, for the Inbox list without a lookup per chat. Absent on chats stored before
   // it existed: listInbox fills it in the first time it lists them.
   last_message: { type: Mixed, default: undefined },

@@ -9,6 +9,8 @@ export const DEFAULT_LEAD_PIPELINE = [
   { name: 'Quoted', type: 'open' }, { name: 'Awaiting payment', type: 'open' }, { name: 'Won', type: 'won' }, { name: 'Lost', type: 'lost' },
 ];
 export const STAGE_TYPES = ['open', 'won', 'lost'];
+// How close a lead is to buying, apart from its stage (services/leadGroups.js). other = refund, dispute or not a customer.
+export const LEAD_GROUPS = ['qualified', 'hot', 'warm', 'cold', 'other'];
 // The order pipeline is the agency's own fulfilment process: the same for every brand.
 export const ORDER_STAGES = ['Created', 'Spec locked', 'Measurements', 'Production', 'QC approval', 'Ready to ship', 'Dispatched', 'Delivered'];
 

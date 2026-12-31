@@ -1,6 +1,7 @@
 // Leads, gaps (the to-do list) and the audit trail
 import { Router } from 'express';
 import { badRequest } from '../lib/errors.js';
+import { LEAD_GROUPS } from '../lib/constants.js';
 import { esc } from '../lib/normalise.js';
 import { id, int, oneOf, str, todayIso } from '../lib/validate.js';
 import { Brand, Client, Lead, LeadEvent, Product, User } from '../models/index.js';
@@ -11,6 +12,7 @@ import { byId } from '../lib/fields.js';
 import { leadValue, lookingFor, neededBy, nextSteps } from '../services/home.js';
 import { createLead, getLead, markLost, moveStage, reopenLead, undoEvent, updateLead } from '../services/leads.js';
 import { recountLeads } from '../services/recount.js';
+import { setGroup } from '../services/leadGroups.js';
 import { rulesCache } from '../services/rules.js';
 import { kickWebhooks } from '../services/webhooks.js';
 
@@ -40,7 +42,7 @@ async function leadView(scope, lead) {
   const gaps = computeGaps({ recordType: 'lead', stage: lead.stage, lead, client }, rb);
   const catalogue = byId(await Product.find({ _id: { $in: lead.items.map((i) => i.product_id).filter(Boolean) } }).select('images url').lean());   // the picture and page of each matched product
   return {
-    id: lead._id, lead_no: lead.lead_no, stage: lead.stage, stage_type: lead.stage_type, version: lead.version, pipeline: rb.pipeline.stages,
+    id: lead._id, lead_no: lead.lead_no, stage: lead.stage, stage_type: lead.stage_type, version: lead.version, group: lead.group ?? null, pipeline: rb.pipeline.stages,
     brand: { id: brand._id, code: brand.code, name: brand.name }, owner: owner && { id: owner._id, name: owner.name, initials: owner.initials },
     client: clientDto(client), fields: lead.fields, items: lead.items.filter((i) => !i.removed_at).map((i) => itemDto(i, catalogue)),
     gaps, open_gap_count: gaps.length, blocking_gap_count: gaps.filter((g) => g.level === 'blocking').length, open_issue_count: lead.open_issue_count,
@@ -57,6 +59,9 @@ leadsRouter.post('/leads', async (req, res) => {
   res.status(201).json({ ...(await view(req, String(leadId))), warnings });
 });
 
+// a lost lead is no longer hot, warm or cold; a qualified one stays qualified whatever its stage
+const groupFilter = (name) => ({ 'group.name': name, ...(name === 'qualified' ? {} : { stage_type: 'open' }) });
+
 leadsRouter.get('/leads', async (req, res) => {
   const { tenantId } = req.scope;
   const q = req.query;
@@ -64,6 +69,7 @@ leadsRouter.get('/leads', async (req, res) => {
   if (q.brand) { const b = id(q.brand, 'brand'); if (!req.scope.canSeeBrand(b)) return res.json({ total: 0, leads: [] }); filter.brand_id = b; }
   if (q.stage) filter.stage = str(q.stage, 'stage', { max: 40 });
   if (q.stage_type) { const t = oneOf(q.stage_type, 'stage_type', ['open', 'won', 'lost', 'closed']); filter.stage_type = t === 'closed' ? { $in: ['won', 'lost'] } : t; }
+  if (q.group) Object.assign(filter, groupFilter(oneOf(q.group, 'group', LEAD_GROUPS)));
   if (q.owner) filter.owner_id = q.owner === 'me' ? req.scope.user._id : id(q.owner, 'owner');
   if (q.client) filter.client_id = id(q.client, 'client');
   const search = str(q.q, 'q', { max: 100 });
@@ -83,7 +89,7 @@ leadsRouter.get('/leads', async (req, res) => {
   const steps = await nextSteps(tenantId, leads, clients);
   res.json({
     total, leads: leads.map((l) => ({
-      id: l._id, lead_no: l.lead_no, stage: l.stage, stage_type: l.stage_type, version: l.version,
+      id: l._id, lead_no: l.lead_no, stage: l.stage, stage_type: l.stage_type, version: l.version, group: l.group ?? null,
       client: { id: l.client_id, name: clients.get(String(l.client_id))?.name ?? null, phone: clients.get(String(l.client_id))?.phone_e164 },
       brand: { id: l.brand_id, code: brands.get(String(l.brand_id))?.code, name: brands.get(String(l.brand_id))?.name }, owner: { id: l.owner_id, initials: users.get(String(l.owner_id))?.initials },
       event_date: l.fields.event_date ?? null, days_to_event: daysTo(l.fields.event_date), products: l.items.filter((i) => !i.removed_at).map((i) => i.product),
@@ -91,6 +97,14 @@ leadsRouter.get('/leads', async (req, res) => {
       looking_for: lookingFor(l), needed_by: neededBy(l), value: leadValue(l), next_step: steps.get(String(l._id)) ?? null,
     })),
   });
+});
+
+/** How many leads each view holds: { qualified, hot, warm, cold, other } */
+leadsRouter.get('/leads/groups', async (req, res) => {
+  const filter = { tenant_id: req.scope.tenantId, ...req.scope.brandFilter() };
+  if (req.query.brand) { const b = id(req.query.brand, 'brand'); if (!req.scope.canSeeBrand(b)) return res.json({}); filter.brand_id = b; }
+  const n = await Promise.all(LEAD_GROUPS.map((g) => Lead.countDocuments({ ...filter, ...groupFilter(g) })));
+  res.json(Object.fromEntries(LEAD_GROUPS.map((g, i) => [g, n[i]])));
 });
 
 leadsRouter.get('/leads/:id', async (req, res) => res.json(await view(req, req.params.id)));
@@ -118,6 +132,7 @@ leadsRouter.post('/leads/:id/stage', async (req, res) => {
   res.json({ ...(await view(req, req.params.id)), order_id: r.order_id ?? null });
 });
 
+leadsRouter.post('/leads/:id/group', async (req, res) => { await setGroup(req.scope, req.params.id, req.body); res.json(await view(req, req.params.id)); });
 leadsRouter.post('/leads/:id/lost', async (req, res) => { await markLost(req.scope, req.params.id, req.body); res.json(await view(req, req.params.id)); });
 leadsRouter.post('/leads/:id/reopen', async (req, res) => { await reopenLead(req.scope, req.params.id, req.body); res.json(await view(req, req.params.id)); });
 

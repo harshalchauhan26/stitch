@@ -9,6 +9,7 @@ import { startMailWorker } from './services/mail.js';
 import { startWebhookWorker } from './services/webhooks.js';
 import { startAutoProductSync } from './services/productSync.js';
 import { backfillTrust, kickInbound, startAutoAccept, startAutoReadSweep } from './services/whatsappInbound.js';
+import { startLeadGroups } from './services/leadGroups.js';
 import { startDailyAudit } from './services/qa.js';
 import { reprocessExceptions } from './services/attention.js';
 
@@ -42,3 +43,4 @@ backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
 startAutoAccept();                                // every 15 min: save AI suggestions nobody reviewed within 3 hours
 startDailyAudit();                                 // every day: the AI quality audit over every chat (the admin "AI quality" page)
 startAutoReadSweep();                              // every 4 hours: read the chats the AI has not read yet, place waiting phone replies
+startLeadGroups();                                 // every 5 min: qualified / hot / warm / cold, for leads whose chat has new messages
