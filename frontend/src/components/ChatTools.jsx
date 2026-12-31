@@ -164,9 +164,9 @@ export function ReadingChats({ admin }) {
         </div>
       ))}
       <div className="set-row">
-        <span className="set-t"><b>Wait before adding</b><span className="mut">Gives the team time to check first</span></span>
+        <span className="set-t"><b>Wait before adding</b><span className="mut">Right away saves details as soon as a chat is read. Check what was added on the Quality page.</span></span>
         <select className="inp set-sel" value={s.accept_after_hours} disabled={!admin || !s.auto_accept} aria-label="Wait before adding" onChange={(e) => save({ accept_after_hours: Number(e.target.value) })}>
-          {[1, 3, 6, 24].map((h) => <option key={h} value={h}>{plural(h, 'hour')}</option>)}
+          {[0, 1, 3, 6, 24].map((h) => <option key={h} value={h}>{h ? plural(h, 'hour') : 'Right away'}</option>)}
         </select>
       </div>
       <AiModels s={s} admin={admin} onSaved={setS} />

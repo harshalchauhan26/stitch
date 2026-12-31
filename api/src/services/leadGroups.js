@@ -147,10 +147,10 @@ export async function fillSince() {
   return rows.length;
 }
 
-/** Every 5 minutes: new messages move a lead between groups */
+/** Every minute: new messages move a lead between groups */
 export function startLeadGroups() {
   const run = () => groupLeads().then((r) => { if (r.grouped || r.failed) console.log('lead groups:', JSON.stringify(r)); }).catch((e) => console.error('lead groups:', e?.message ?? e));
   fillSince().catch((e) => console.error('lead groups since:', e?.message ?? e));
   setTimeout(run, 30_000).unref();
-  setInterval(run, 5 * 60_000).unref();
+  setInterval(run, 60_000).unref();
 }

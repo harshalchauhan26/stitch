@@ -41,8 +41,8 @@ startAutoProductSync();                           // once a day per brand: its S
 backfillTrust().then((r) => console.log('trust backfill:', JSON.stringify(r)))
   .then(reprocessExceptions).then((r) => console.log('exceptions reprocessed:', JSON.stringify(r)))
   .catch((e) => console.error('backfill:', e?.message ?? e));
-startAutoAccept();                                // every 15 min: save AI suggestions nobody reviewed within 3 hours
+startAutoAccept();                                // every 2 min: save trusted AI suggestions once each company's wait has passed (default: right away)
 startDailyAudit();                                 // every day: the AI quality audit over every chat (the admin "AI quality" page)
 startAutoReadSweep();                              // every 4 hours: read the chats the AI has not read yet, place waiting phone replies
 startChatQuality();                                // every 30 min: how good the team's replies are, for the Overview page
-startLeadGroups();                                 // every 5 min: qualified / hot / warm / cold, for leads whose chat has new messages
+startLeadGroups();                                 // every minute: qualified / hot / warm / cold, for leads whose chat has new messages

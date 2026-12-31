@@ -44,17 +44,9 @@ Rows come oldest first (by lead date). Keep asking for the next `page` while `ha
       "lead_date": "2026-12-09",
       "country": "United States",
       "lead_source": "Website",
-      "stage": "Awaiting payment",
-      "stage_type": "open",
-      "payment_link_sent": true,
-      "follow_up_date": "2026-12-18",
-      "owner": "Priya Shah",
-      "converted_by": null,
-      "lost_reason": null,
-      "notes": "Wants delivery before 20 Jan. Call [hidden] after 6pm.",
       "customer_type": "New",
       "last_updated": "2026-12-11T05:23:45.581Z",
-      "guessed": ["country", "lead_source"]
+      "guessed": ["country", "lead_source", "customer_type"]
     }
   ]
 }
@@ -69,17 +61,9 @@ Rows come oldest first (by lead date). Keep asking for the next `page` while `ha
 | `lead_date` | `YYYY-MM-DD` | The day the lead was created, India time. |
 | `country` | text | Delivery country. When the team has not set it, it is worked out from the customer's phone country code (see `guessed`). |
 | `lead_source` | text | Instagram, WhatsApp, Website, Shopify store, Referral, Walk-in or Other. `Website` when not set yet (see `guessed`). |
-| `stage` | text | Stage name, e.g. New, Qualifying, Customising, Quoted, Awaiting payment, Won, Lost. |
-| `stage_type` | text | `open`, `won` or `lost`. |
-| `payment_link_sent` | true / false | A payment link was sent: recorded on the lead, or found in a team message in the chat (Razorpay, PayU, Stripe, PayPal, UPI, Shopify invoice and similar). |
-| `follow_up_date` | `YYYY-MM-DD` or null | Next follow-up date. |
-| `owner` | text or null | Name of the team member who owns the lead. |
-| `converted_by` | text or null | Who marked the lead Won. Null until it is won. |
-| `lost_reason` | text or null | Price, Timeline, Chose competitor, No response or Other. Null unless lost. |
-| `notes` | text or null | The team's notes. Phone numbers and emails in them are replaced with `[hidden]`. |
-| `customer_type` | text or null | New, Repeat, Referral or Trade/Stylist. |
+| `customer_type` | text | New, Repeat, Referral or Trade/Stylist. `New` when the team has not set it (see `guessed`). |
 | `last_updated` | ISO date-time (UTC) | When anything on the lead last changed. Compare it with your copy to see which leads changed since your last pull. |
-| `guessed` | list | Fields Stitch filled in itself rather than the team: `country` (from the phone number), `lead_source` (Website). Empty when both were set by the team. |
+| `guessed` | list | Fields Stitch filled in itself rather than the team: `country` (from the phone number), `lead_source` (Website), `customer_type` (New). Empty when the team set all three. |
 
 ## Errors
 
@@ -92,4 +76,4 @@ Errors are JSON: `{ "error": "message", "code": "..." }`.
 
 ## Not in the feed
 
-Customer names, phone numbers, emails and addresses. Ad campaign data is planned for later.
+Customer names, phone numbers, emails and addresses. Stage, payment link, follow-up date, owner, converted by, lost reason and notes are left out until Stitch has them reliably. Ad campaign data is planned for later.

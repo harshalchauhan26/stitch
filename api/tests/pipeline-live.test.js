@@ -54,7 +54,8 @@ test('"hi" alone is read but starts no lead', async () => {
   assert.equal(list(await leads()).length, 0);
 });
 
-test('a real enquiry starts a lead with its product, and the values wait as suggestions', async () => {
+test('a real enquiry starts a lead with its product, and with a wait set the values wait as suggestions', async () => {
+  assert.equal((await t.api('PUT', '/settings/chat-reading', { accept_after_hours: 3 }, org.admin)).status, 200);
   answer = { new_items: [{ product: 'Bridal lehenga', quantity: 1, message: 1, confidence: 0.9 }],
     suggestions: [{ field: 'event_date', value: '2026-12-14', message: 1, confidence: 0.9, evidence: 'wedding on 14 Dec' }] };
   await post('Need a bridal lehenga for my wedding on 14 Dec');
@@ -77,6 +78,20 @@ test('a real enquiry starts a lead with its product, and the values wait as sugg
   const r = (await t.api('POST', `/extractions/${latest.id}/accept`, {}, org.tokens.priya)).body;
   assert.equal(r.applied, 3);
   assert.equal((await t.api('GET', `/leads/${lead.id}`, undefined, org.tokens.priya)).body.fields.budget_max, 20000000);
+  assert.equal((await t.api('PUT', '/settings/chat-reading', { accept_after_hours: 0 }, org.admin)).status, 200);
+});
+
+test('Right away (the default): a value the customer wrote is saved as soon as the chat is read; guesses still wait', async () => {
+  const first = list(await leads())[0]?.lead_no;
+  answer = { new_items: [], suggestions: [{ field: 'event_date', value: '2027-01-20', message: 0, confidence: 0.9, evidence: 'reception on 20 Jan' }] };
+  await post('Also need an outfit for the reception on 20 Jan', { from: '+919845011223', contactName: 'Ritu Menon' });
+  const lead = list(await leads()).find((l) => l.lead_no !== first);
+  const full = (await t.api('GET', `/leads/${lead.id}`, undefined, org.tokens.priya)).body;
+  assert.equal(full.fields.event_date, '2027-01-20', 'saved without waiting');
+  const [run] = (await t.api('GET', `/leads/${lead.id}/extractions`, undefined, org.tokens.priya)).body;
+  const st = Object.fromEntries(run.suggestions.map((s) => [s.field, s.status]));
+  assert.equal(st.event_date, 'accepted');
+  assert.equal(st.lead_source, 'pending', 'a guess Stitch made is never saved by itself');
 });
 
 test('with AUTO_READ=off nothing is read', async () => {

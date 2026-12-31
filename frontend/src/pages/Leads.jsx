@@ -9,6 +9,7 @@ import { dayLabel, daysTo, fromLink, inr, phone, productName } from '../lib/form
 import { openWhatsApp, who } from '../lib/inbox.js';
 import { loadPages } from '../lib/pages.js';
 import { downloadCsv } from '../lib/csv.js';
+import { useEvery } from '../lib/useEvery.js';
 
 const TABS = [['needs', 'Needs you'], ['open', 'All open'], ['board', 'Board'], ['closed', 'Won & lost'],
   ['qualified', 'Qualified'], ['hot', 'Hot'], ['warm', 'Warm'], ['cold', 'Cold']];
@@ -56,6 +57,7 @@ function LeadsList() {
       .then((r) => { setTotal(r.total); return r.leads; }), (r, rest) => { setRows(r); setMore(rest); has.current = true; }, { keep: has.current, onError: (e) => say(e.message) });
   }, [brand, closed, group, say]);
   useEffect(() => { has.current = false; setRows(null); load(); return () => cancel.current?.(); }, [load]);
+  useEvery(load);
 
   const needCount = (rows ?? []).filter((l) => l.next_step).length;
   const visible = useMemo(() => (rows ?? []).filter((l) => {

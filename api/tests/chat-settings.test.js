@@ -13,7 +13,7 @@ after(async () => { setLlm(null); await t.close(); });
 
 test('everyone sees the reading settings, only an admin changes them, and the wait is one of 1, 3, 6 or 24 hours', async () => {
   const d = ok(await t.api('GET', '/settings/chat-reading', undefined, o.tokens.priya));
-  assert.deepEqual([d.auto_read, d.read_unlinked, d.auto_accept, d.accept_after_hours], [true, true, true, 3]);
+  assert.deepEqual([d.auto_read, d.read_unlinked, d.auto_accept, d.accept_after_hours], [true, true, true, 0], 'AI values are saved right away by default');
   assert.equal((await t.api('PUT', '/settings/chat-reading', { auto_read: false }, o.tokens.priya)).status, 403);
   const s = ok(await t.api('PUT', '/settings/chat-reading', { auto_accept: false, accept_after_hours: 6 }, o.admin));
   assert.deepEqual([s.auto_read, s.auto_accept, s.accept_after_hours], [true, false, 6]);

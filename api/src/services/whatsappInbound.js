@@ -293,7 +293,8 @@ export function kickInbound() { drainInbound().catch((e) => console.error('whats
 
 // ---------------------------------------------------------------- reading new chats automatically
 
-// Customers write in bursts, so a chat is read once quiet for AUTO_READ_DELAY_MS (default 15 min). Reads run one at a time.
+// Customers write in bursts, so a chat is read once quiet for AUTO_READ_DELAY_MS (default 2 min, so the team sees details
+// within minutes). Reads run one at a time; each read only reads the lines added since the last one.
 // Off with AUTO_READ=off or without an LLM key. History chats are not auto-read.
 // Limitation: timers live in memory, so a restart drops pending reads; the sweep below catches them.
 const timers = new Map();
@@ -306,7 +307,7 @@ function readSoon(conversationId) {
   timers.set(key, setTimeout(() => {
     timers.delete(key);
     reads = reads.then(() => autoRead(conversationId)).catch((e) => console.error('auto read:', e?.message ?? e));
-  }, Number(process.env.AUTO_READ_DELAY_MS ?? 15 * 60_000)).unref());
+  }, Number(process.env.AUTO_READ_DELAY_MS ?? 2 * 60_000)).unref());
 }
 
 /** Waits until every scheduled read has run (tests) */
@@ -332,6 +333,11 @@ export async function autoRead(conversationId, { manual = false } = {}) {
   try {
     const r = await extractFromChat(await loadScope(admin), conv._id, open ? { lead_id: String(open._id) } : { create_lead: true }, { onlyIfFound: true });
     await resolveAlerts('ai', conv.tenant_id);
+    // "Wait before adding: Right away": save what the read found now; the team checks auto-added values on the Quality page
+    const s = settings ?? await chatSettings(conv.tenant_id);
+    if (process.env.AUTO_ACCEPT !== 'off' && s.auto_accept && s.accept_after_hours === 0) {
+      await acceptPending({ tenantId: conv.tenant_id, conversationId: conv._id, minConfidence: acceptThresholds(), tenantWait: true });
+    }
     return r;
   }
   catch (e) {
@@ -559,11 +565,12 @@ export async function openFields(tenantId, leadId) {
  * Accepts pending AI suggestions through decide(): all of them ("Accept all"), or only runs older than olderThanHours
  * (the automatic pass). One tenant when tenantId is given. tenantWait: also hold each run to its tenant's "Wait before adding" (the timer).
  */
-export async function acceptPending({ tenantId = null, olderThanHours = 0, minConfidence = 0, tenantWait = false } = {}) {
+export async function acceptPending({ tenantId = null, conversationId = null, olderThanHours = 0, minConfidence = 0, tenantWait = false } = {}) {
   const auto = typeof minConfidence === 'object' || minConfidence > 0;
   const out = { runs: 0, applied: 0, failed: 0 };
   const runs = await Extraction.find({
     ...(tenantId ? { tenant_id: tenantId } : {}),
+    ...(conversationId ? { conversation_id: conversationId } : {}),
     'suggestions.status': 'pending',
     ...(olderThanHours ? { created_at: { $lte: new Date(Date.now() - olderThanHours * 3_600_000) } } : {}),
   }).select('_id tenant_id brand_id lead_id conversation_id suggestions created_at').lean();
@@ -623,13 +630,13 @@ export async function backfillTrust() {
 }
 
 /**
- * Every 15 minutes: saves suggestions unreviewed for each tenant's "Wait before adding" (Settings; AUTO_ACCEPT_AFTER_HOURS is the default) that autoAcceptable allows
+ * Every 2 minutes: saves suggestions unreviewed for each tenant's "Wait before adding" (Settings; AUTO_ACCEPT_AFTER_HOURS is the default) that autoAcceptable allows
  * (thresholds from AUTO_ACCEPT_MIN_CONFIDENCE) and whose quote verify() finds. AUTO_ACCEPT=off stops it.
  */
 export function startAutoAccept() {
   if (process.env.AUTO_ACCEPT === 'off') return;
   const minConfidence = acceptThresholds();
-  // the shortest wait any tenant can pick; acceptPending then holds each run to its own tenant's wait
-  const run = () => acceptPending({ olderThanHours: 1, minConfidence, tenantWait: true }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
-  setInterval(run, 15 * 60_000).unref();
+  // acceptPending holds each run to its own tenant's wait (0 = right away)
+  const run = () => acceptPending({ minConfidence, tenantWait: true }).then((r) => { if (r.runs) console.log('auto accept:', JSON.stringify(r)); }).catch((e) => console.error('auto accept:', e?.message ?? e));
+  setInterval(run, 2 * 60_000).unref();
 }

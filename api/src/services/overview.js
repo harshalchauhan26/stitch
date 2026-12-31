@@ -15,16 +15,10 @@ const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y)
 export const replyVerdict = (slowPct, n) => (n < MIN_REPLIES ? null : slowPct <= 10 ? 'good' : slowPct <= 25 ? 'okay' : 'poor');
 const qualityVerdict = (score, n) => (n < MIN_RATED ? null : score >= 75 ? 'good' : score >= 50 ? 'okay' : 'poor');
 
-const cache = new Map();                                               // reading a month of messages takes seconds: kept 5 minutes
-/** days: 1 (today), 7 or 30, in India time. Admins only. */
+/** days: 1 (today), 7 or 30, in India time. Admins only. Counted fresh on every call: about a second for a month. */
 export async function analytics(scope, { days } = {}) {
   requireRole(scope, 'admin');
-  const n = Number(oneOf(days, 'days', ['1', '7', '30']) ?? 7), key = `${scope.tenantId}:${n}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
-  const data = await compute(scope.tenantId, n);
-  cache.set(key, { at: Date.now(), data });
-  return data;
+  return compute(scope.tenantId, Number(oneOf(days, 'days', ['1', '7', '30']) ?? 7));
 }
 
 async function compute(tenantId, days) {

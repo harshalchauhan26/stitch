@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader.jsx';
 import { Avatar, Button, GlassPanel, Pill } from '../components/ui.jsx';
@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext.jsx';
 import HomeAnalytics from './HomeAnalytics.jsx';
 import { MON, greeting, inr, parseDay, phone, plural, productName } from '../lib/format.js';
 import { who } from '../lib/inbox.js';
+import { useEvery } from '../lib/useEvery.js';
 
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -30,6 +31,7 @@ export default function Home() {
   const { user, brand, brands, brandById, say } = useApp();
   const [d, setD] = useState(null);
   const [top, setTop] = useState(null);
+  const brandNow = useRef(brand); brandNow.current = brand;               // a late answer for another brand is dropped
   const [params, setParams] = useSearchParams();
   const stats = user?.role === 'admin' && params.get('view') !== 'follow';
   useEffect(() => {
@@ -39,6 +41,12 @@ export default function Home() {
     Promise.all([api.home(q), api.followUps(q)]).then(([h, f]) => { if (live) { setD(h); setTop(f); } }).catch((e) => live && say(e.message));
     return () => { live = false; };
   }, [brand, say, stats]);
+  // live: new messages and replies reorder the list by themselves
+  useEvery(() => {
+    if (stats || !d) return;
+    const q = { brand: brand === 'ALL' ? undefined : brand };
+    Promise.all([api.home(q), api.followUps(q)]).then(([h, f]) => { if (brandNow.current === brand) { setD(h); setTop(f); } }).catch(() => {});
+  });
 
   const now = new Date();
   const header = (

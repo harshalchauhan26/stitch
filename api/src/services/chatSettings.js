@@ -5,7 +5,7 @@ import { Tenant } from '../models/index.js';
 import { llmReady, modelDefaults, modelKeys, setModels } from './llm.js';
 import { requireRole } from './scope.js';
 
-const WAIT_HOURS = [1, 3, 6, 24];
+const WAIT_HOURS = [0, 1, 3, 6, 24];                     // 0 = right away
 
 const PROVIDERS = ['openai', 'gemini', 'groq'];
 const MODEL = /^[\w.:/-]{1,80}$/;
@@ -15,7 +15,7 @@ export async function chatSettings(tenantId) {
   const s = (await Tenant.findById(tenantId).select('chat_reading').lean())?.chat_reading ?? {};
   return {
     auto_read: s.auto_read ?? true, read_unlinked: s.read_unlinked ?? true, auto_accept: s.auto_accept ?? true,
-    accept_after_hours: s.accept_after_hours ?? (Number(process.env.AUTO_ACCEPT_AFTER_HOURS) || 3),
+    accept_after_hours: s.accept_after_hours ?? (process.env.AUTO_ACCEPT_AFTER_HOURS ? Number(process.env.AUTO_ACCEPT_AFTER_HOURS) : 0),
     models: Object.fromEntries(PROVIDERS.map((p) => [p, s.models?.[p] ?? null])),
   };
 }

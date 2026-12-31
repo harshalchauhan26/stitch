@@ -52,12 +52,15 @@ export default function HomeAnalytics() {
   const { brand, brandById, say } = useApp();
   const [days, setDays] = useState(7);
   const [d, setD] = useState(null);
+  const [run, setRun] = useState(0);                                     // Refresh: counts again, keeping the old numbers on screen
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setD(null); }, [days]);
   useEffect(() => {
     let live = true;
-    setD(null);
-    api.analytics(days).then((x) => live && setD(x)).catch((e) => live && say(e.message));
+    setBusy(true);
+    api.analytics(days).then((x) => live && setD(x)).catch((e) => live && say(e.message)).finally(() => live && setBusy(false));
     return () => { live = false; };
-  }, [days, say]);
+  }, [days, run, say]);
 
   const period = (
     <div className="seg" role="group" aria-label="Period">
@@ -77,7 +80,9 @@ export default function HomeAnalytics() {
   ];
   return (
     <>
-      <div className="ha-bar">{period}<span className="mut">Reply time counts 9 am to 9 pm only. A closing “ok, thanks” does not need a reply.</span></div>
+      <div className="ha-bar">{period}<span className="mut">Reply time counts 9 am to 9 pm only. A closing “ok, thanks” does not need a reply.</span>
+        <span style={{ flexGrow: 1 }} /><span className="mut">Counted at {new Date(d.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span>
+        <Button small disabled={busy} onClick={() => setRun((n) => n + 1)}>{busy ? 'Counting…' : 'Refresh'}</Button></div>
       <div className="tiles">
         {TILES.map(([label, n, note]) => <div key={label} className="gp tile still"><span className="mut">{label}</span><span className="tile-n">{n}</span><span className="mut ha-note">{note}</span></div>)}
       </div>

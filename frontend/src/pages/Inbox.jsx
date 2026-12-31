@@ -12,6 +12,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { ago, fullDate, label as keyLabel, phone, plural, productName, readable } from '../lib/format.js';
 import { BRAND_SIDE, ITEM_TYPE, LOST_REASONS, MAIN_FIELDS, ask, fmt, openWhatsApp, showSugg, status, who } from '../lib/inbox.js';
 import { useChatDecide } from '../lib/useChatDecide.js';
+import { useEvery } from '../lib/useEvery.js';
 
 // Inbox: chat list | conversation | the lead's order panel. Chat details Stitch picked up wait in the panel until someone
 // adds or skips them; every add or skip can be undone for 5 seconds.
@@ -297,6 +298,12 @@ function ChatView({ id, row, replyRef, focusReply, onChanged, onBack }) {
   useEffect(() => { if (row?.lead?.id && !leadId) setLeadId(row.lead.id); }, [row?.lead?.id, leadId]);
   const reloadLead = useCallback(() => (leadId ? api.lead(leadId).then(setLead).catch((e) => say(e.message)) : Promise.resolve()), [leadId, say]);
   useEffect(() => { setLead(null); reloadLead(); }, [reloadLead]);
+  // new messages, new AI reads and values saved by them show up by themselves (the chat object is kept when nothing new came in)
+  useEvery(() => {
+    api.conversation(id, { limit: 500 }).then((c) => setConv((old) => (old && old.messages.length === c.messages.length ? old : c))).catch(() => {});
+    api.chatExtractions(id).then(setRuns).catch(() => {});
+    reloadLead();
+  });
   useEffect(() => { if (body.current) body.current.scrollTop = body.current.scrollHeight; }, [conv?.id, conv?.messages.length]);
   useEffect(() => { if (conv && focusReply) replyRef.current?.focus(); }, [conv, focusReply, replyRef]);
 
@@ -379,6 +386,7 @@ export default function Inbox() {
       { size: 200, keep: has.current, onError: (e) => say(e.message) });
   }, [say]);
   useEffect(() => { load(); return () => cancel.current?.(); }, [load]);
+  useEvery(load);
 
   const dated = (rows ?? []).filter((r) => (brand === 'ALL' || r.brand_id === brand) && inRange(r.last_msg_at, dates));
   const needs = dated.filter(status);

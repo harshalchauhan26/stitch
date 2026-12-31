@@ -7,6 +7,7 @@ import api from '../api/http.js';
 import { useApp } from '../context/AppContext.jsx';
 import { dueText, phone } from '../lib/format.js';
 import { BRAND_SIDE, openWhatsApp, who } from '../lib/inbox.js';
+import { useEvery } from '../lib/useEvery.js';
 
 const TABS = [['soon', 'Due soonest'], ['blocking', 'Blocking the next stage'], ['all', 'All']];
 const SOON_DAYS = 14;
@@ -41,6 +42,7 @@ export default function Gaps() {
 
   const load = useCallback(() => api.gaps({ brand: brand === 'ALL' ? undefined : brand }).then(setGaps).catch((e) => say(e.message)), [brand, say]);
   useEffect(() => { setGaps(null); load(); }, [load]);
+  useEvery(() => { if (!draft) load(); });
 
   // one entry per lead, in the API's order (blocking first, then nearest event)
   const leads = useMemo(() => {
