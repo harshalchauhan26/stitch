@@ -129,6 +129,8 @@ export default {
   dismissExtraction: (id, ids) => req('POST', `/extractions/${id}/dismiss`, { suggestion_ids: ids }),
   revertExtraction: (id, ids) => req('POST', `/extractions/${id}/revert`, { suggestion_ids: ids }),     // Undo: back to pending, earlier values restored
   inbox: (q) => req('GET', `/inbox${qs(q)}`),                                     // chats with last message, lead and status
+  analytics: (days) => req('GET', `/overview/analytics${qs({ days })}`),               // Overview, admins
+  followUps: (q) => req('GET', `/overview/follow-ups${qs(q)}`),
   home: (q) => req('GET', `/home${qs(q)}`),                                       // Home: counts, needs-you list, due this week
 
   // e-mails to the team (docs/MAILER.md), admins only

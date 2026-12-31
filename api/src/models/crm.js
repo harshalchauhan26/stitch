@@ -48,6 +48,7 @@ const LeadSchema = new Schema({
     type: new Schema({
       name: { type: String, enum: LEAD_GROUPS, required: true }, reason: { type: String, default: null }, note: { type: String, default: null },
       message_id: { type: ObjectId, ref: 'Message', default: null }, by: { type: String, enum: ['ai', 'rule', 'person'], required: true }, at: { type: Date, required: true },
+      since: { type: Date, default: null },                    // in this group since: the message that shows it, not when it was sorted
     }, { _id: false }),
     default: null,
   },
@@ -150,6 +151,7 @@ const ConversationSchema = new Schema({
   ai_read_error: { type: String, default: null },
   grouped_count: { type: Number, default: null },            // message_count when its leads were last grouped (services/leadGroups.js)
   group_failed_at: { type: Date, default: null },
+  quality: { type: Mixed, default: undefined },              // how good the team's replies are: { score, answered, clear, next_step, tip, at, count } (services/chatQuality.js)
   // { text, media, role } of the latest message, for the Inbox list without a lookup per chat. Absent on chats stored before
   // it existed: listInbox fills it in the first time it lists them.
   last_message: { type: Mixed, default: undefined },

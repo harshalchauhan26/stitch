@@ -59,7 +59,7 @@ async function readPayment(messages) {
   let j = null;
   try { j = JSON.parse(a.text.slice(a.text.indexOf('{'), a.text.lastIndexOf('}') + 1)); } catch { /* handled below */ }
   if (!j || (j.status !== 'none' && !GROUP_OF[j.status])) throw new Error(`the model gave no usable payment status (${a.model})`);
-  return { status: j.status, message_id: Number.isInteger(j.line) && at.includes(j.line) ? messages[j.line]._id : null, note: typeof j.reason === 'string' ? j.reason.slice(0, 160) : null };
+  return { status: j.status, message_id: Number.isInteger(j.line) && at.includes(j.line) ? messages[j.line]._id : null, since: Number.isInteger(j.line) && at.includes(j.line) ? messages[j.line].ts : null, note: typeof j.reason === 'string' ? j.reason.slice(0, 160) : null };
 }
 
 const DETAIL = /event_date|delivery|budget|quote|size|ship/;
@@ -76,13 +76,13 @@ export async function groupFor(lead, messages) {
   if (lead.stage_type === 'won') return { name: 'qualified', reason: 'Won', by: 'rule' };
   if (messages.some(isPay)) {
     const p = await readPayment(messages);
-    if (p.status !== 'none') return { name: GROUP_OF[p.status], reason: REASON_OF[p.status], note: p.note, message_id: p.message_id, by: 'ai' };
+    if (p.status !== 'none') return { name: GROUP_OF[p.status], reason: REASON_OF[p.status], note: p.note, message_id: p.message_id, since: p.since, by: 'ai' };
   }
   return { ...talkGroup(lead, messages), by: 'rule' };
 }
 
 // never a new "last changed" on the lead (it would reorder the Leads list), and no new version (someone may be editing it)
-const save = (leadId, group) => Lead.updateOne({ _id: leadId, 'group.by': { $ne: 'person' } }, { $set: { group: { note: null, message_id: null, ...group, at: new Date() } } }, { timestamps: false });
+const save = (lead, { since, ...group }) => Lead.updateOne({ _id: lead._id, 'group.by': { $ne: 'person' } }, { $set: { group: { note: null, message_id: null, ...group, at: new Date(), since: (lead.group?.name === group.name && lead.group.since) || since || new Date() } } }, { timestamps: false });
 
 let running = false;
 /**
@@ -110,7 +110,7 @@ export async function groupLeads({ quietMs = 120_000 } = {}) {
           const messages = await Message.find({ conversation_id: { $in: all.map((x) => x._id) } }).sort({ ts: 1, idx: 1 }).select('ts role text media').lean();
           if (!settings.get(key) && lead.stage_type !== 'won' && messages.some(isPay)) { waits = true; continue; }   // needs the AI, and reading is off
           const g = await groupFor(lead, messages);
-          await save(lead._id, g);
+          await save(lead, g);
           out.grouped++; if (g.by === 'ai') out.ai++;
         }
         if (waits) { out.left++; continue; }
@@ -132,16 +132,25 @@ export async function setGroup(scope, leadId, body = {}) {
   const name = oneOf(body.group, 'group', LEAD_GROUPS);
   await withTransaction(async (session) => {
     const lead = await getLead(scope, leadId, session);
-    const group = name ? { name, reason: 'Set by hand', note: null, message_id: null, by: 'person', at: new Date() } : null;
+    const group = name ? { name, reason: 'Set by hand', note: null, message_id: null, by: 'person', at: new Date(), since: lead.group?.name === name && lead.group.since ? lead.group.since : new Date() } : null;
     await Lead.updateOne({ _id: lead._id }, { $set: { group } }, { session, timestamps: false });
     await writeEvent(session, scope, 'lead', lead, { type: 'lead.updated', source: 'manual', changes: [{ field: 'group', scope: 'lead', old: lead.group?.name ?? null, new: name }] }, lead.version);
     if (!name) await Conversation.updateMany({ tenant_id: lead.tenant_id, 'lead_links.lead_id': lead._id }, { $set: { grouped_count: null } }, { session, timestamps: false });
   });
 }
 
+/** Once: leads grouped before "since" existed get the time of the message that shows it */
+export async function fillSince() {
+  const rows = await Lead.find({ 'group.name': { $exists: true }, 'group.since': null }).select('group').lean();
+  const ts = new Map((await Message.find({ _id: { $in: rows.map((l) => l.group.message_id).filter(Boolean) } }).select('ts').lean()).map((m) => [String(m._id), m.ts]));
+  if (rows.length) await Lead.bulkWrite(rows.map((l) => ({ updateOne: { filter: { _id: l._id, 'group.since': null }, update: { $set: { 'group.since': ts.get(String(l.group.message_id)) ?? l.group.at } }, timestamps: false } })));
+  return rows.length;
+}
+
 /** Every 5 minutes: new messages move a lead between groups */
 export function startLeadGroups() {
   const run = () => groupLeads().then((r) => { if (r.grouped || r.failed) console.log('lead groups:', JSON.stringify(r)); }).catch((e) => console.error('lead groups:', e?.message ?? e));
+  fillSince().catch((e) => console.error('lead groups since:', e?.message ?? e));
   setTimeout(run, 30_000).unref();
   setInterval(run, 5 * 60_000).unref();
 }

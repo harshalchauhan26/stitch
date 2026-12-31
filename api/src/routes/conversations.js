@@ -7,6 +7,7 @@ import { id, int, oneOf, str } from '../lib/validate.js';
 import { Conversation, Lead, LeadIssue, Message } from '../models/index.js';
 import { conversationDto, getConversation, linkLead, messageDto, unlinkLead, uploadConversation } from '../services/conversations.js';
 import { writeEvent } from '../services/events.js';
+import { analytics, followUps } from '../services/overview.js';
 import { homeView, listInbox } from '../services/home.js';
 import { getLead } from '../services/leads.js';
 
@@ -28,6 +29,8 @@ conversationsRouter.get('/conversations', async (req, res) => {
 
 // The Inbox list (each chat with its last message, lead and status) and the Home summary; both read only (services/home.js)
 conversationsRouter.get('/inbox', async (req, res) => res.json(await listInbox(req.scope, { brand: req.query.brand, limit: req.query.limit, skip: req.query.skip })));
+conversationsRouter.get('/overview/analytics', async (req, res) => res.json(await analytics(req.scope, req.query)));      // admins: reply times, reply quality and qualified leads per brand
+conversationsRouter.get('/overview/follow-ups', async (req, res) => res.json(await followUps(req.scope, req.query)));
 conversationsRouter.get('/home', async (req, res) => res.json(await homeView(req.scope, { brand: req.query.brand })));
 
 /** ?after=<idx>&limit=  pages through the messages in order */
